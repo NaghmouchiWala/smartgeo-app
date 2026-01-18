@@ -42,7 +42,8 @@ def ping() -> bool:
     try:
         get_client().admin.command("ping")
         return True
-    except Exception:
+    except Exception as e:
+        print(f"[mongo] ping failed: {e}")
         return False
 
 
