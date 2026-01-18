@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from app.services.mongo import ping, close_client
+from app.api.pages import router as pages_router
 
 
 @asynccontextmanager
@@ -20,6 +21,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.include_router(pages_router)
 
 @app.get("/health")
 def health():
