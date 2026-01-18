@@ -12,3 +12,10 @@ la priorisation des optimisations et la génération de recommandations.
 - Base de données : MongoDB
 - Frontend : React / Next.js
 - Infrastructure : Docker
+## Architecture
+L’architecture globale du système est décrite dans le document suivant :
+
+- [Architecture du système](docs/architecture.md)
+
+Ce document présente les différentes briques du système ainsi que leur rôle
+dans la pipeline d’optimisation SEO.
