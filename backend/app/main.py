@@ -1,5 +1,8 @@
+from pathlib import Path
 from dotenv import load_dotenv
-load_dotenv()
+
+ENV_PATH = Path(__file__).resolve().parents[1] / ".env"  # backend/.env
+load_dotenv(dotenv_path=ENV_PATH)
 
 from contextlib import asynccontextmanager
 
@@ -10,9 +13,14 @@ from app.api.pages import router as pages_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Startup (rien à faire ici pour l’instant)
+    # Startup
+    if ping():
+        from app.services.indexes import ensure_indexes
+        ensure_indexes()
+    else:
+        print("[mongo] Mongo down, skipping ensure_indexes")
+
     yield
-    # Shutdown
     close_client()
 
 
