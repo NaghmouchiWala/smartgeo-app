@@ -1,32 +1,56 @@
-# Architecture du système SEO Optimizer
+Architecture du système SEO Optimizer
 
-## Vue d’ensemble
-Le système vise à automatiser l’analyse SEO et la génération de recommandations
-pour des sites e-commerce de manière scalable et modulaire.
+Vue d’ensemble
 
-## Composants principaux
+Plateforme modulaire visant à automatiser l’analyse SEO et la génération de recommandations pour sites e-commerce, avec une approche progressive par sprints.
 
-### Backend (API)
-- Exposition des endpoints REST
-- Orchestration de la pipeline d’analyse
-- Centralisation des résultats et recommandations
+Composants principaux
+Backend (API)
 
-### Pipeline d’analyse SEO
-- Ingestion des pages (crawl, données externes)
-- Analyse SEO automatisée (règles, signaux techniques)
-- Scoring et priorisation des pages
+Exposition d’endpoints REST (ingestion, restitution)
 
-### Intelligence Artificielle
-- NLP et embeddings pour l’analyse sémantique
-- Génération contrôlée de recommandations et de contenu
-- Approche basée sur des modèles existants (pas d’entraînement from scratch)
+Gestion du stockage et des index
 
-### Frontend
-- Dashboard de visualisation
-- Suivi des analyses et des priorités
-- Validation humaine des recommandations
+Déclenchement des traitements (extraction / analyse) via endpoints ou jobs (selon sprint)
 
-### Infrastructure
-- Conteneurisation via Docker
-- Architecture modulaire et CMS-agnostique
-- Possibilité d’intégration avec différents CMS via connecteurs
+Couche Data (MongoDB)
+
+pages : stockage HTML brut + métadonnées (Sprint 1)
+
+page_features : signaux SEO extraits depuis le HTML (Sprint 2)
+
+issues : anomalies SEO détectées par règles (Sprint 3)
+
+runs : traçabilité des exécutions (quand extraction/analyse devient batch)
+
+Pipeline SEO (progressive)
+
+Ingestion (manuel via API, import, futur crawler)
+
+Extraction SEO (title/meta/h1/liens/images/JSON-LD…)
+
+Analyse par règles + scoring + priorisation
+
+Restitution (API + dashboard)
+
+Intelligence Artificielle (sprints futurs)
+
+NLP / embeddings pour analyse sémantique
+
+Génération contrôlée de recommandations / contenu
+
+Modèles existants (pas d’entraînement from scratch)
+
+Frontend (sprints futurs)
+
+Dashboard (visualisation, priorités, issues)
+
+Validation humaine avant application
+
+Infrastructure
+
+Docker (MongoDB, puis services)
+
+Architecture modulaire, CMS-agnostique
+
+Connecteurs CMS (futur)
