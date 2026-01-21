@@ -7,15 +7,17 @@ load_dotenv(dotenv_path=ENV_PATH)
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+
 from app.services.mongo import ping, close_client
+from app.services.indexes import ensure_indexes
 from app.api.pages import router as pages_router
+from app.api.features import router as features_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup
     if ping():
-        from app.services.indexes import ensure_indexes
         ensure_indexes()
     else:
         print("[mongo] Mongo down, skipping ensure_indexes")
@@ -29,7 +31,10 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Routers
 app.include_router(pages_router)
+app.include_router(features_router)
+
 
 @app.get("/health")
 def health():

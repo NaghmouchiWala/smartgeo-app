@@ -19,7 +19,6 @@ class Page:
     url: str
     html: str
 
-    # Optional metadata (still Sprint 1)
     source: str = "manual"  # e.g. manual, import, later: crawler
     status_code: Optional[int] = None
 

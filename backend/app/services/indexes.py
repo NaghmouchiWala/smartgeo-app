@@ -9,19 +9,44 @@ from app.services.mongo import get_db
 
 def ensure_indexes() -> None:
     """
-    Create MongoDB indexes needed for Sprint 1.
+    Create MongoDB indexes needed for the project.
     Idempotent: safe to call multiple times.
     """
     db = get_db()
-    pages = db["pages"]
 
     try:
-        # Unique URL to avoid duplicates (important for ingestion).
-        pages.create_index([("url", ASCENDING)], unique=True, name="ux_pages_url")
+   
+        pages = db["pages"]
 
-        # For sorting/pagination by creation time (latest first).
-        pages.create_index([("created_at", DESCENDING)], name="ix_pages_created_at_desc")
+        # Unique URL to avoid duplicates
+        pages.create_index(
+            [("url", ASCENDING)],
+            unique=True,
+            name="ux_pages_url",
+        )
+
+        # Sort pages by creation date (latest first)
+        pages.create_index(
+            [("created_at", DESCENDING)],
+            name="ix_pages_created_at_desc",
+        )
+
+        
+        page_features = db["page_features"]
+
+        # One features document per page
+        page_features.create_index(
+            [("page_id", ASCENDING)],
+            unique=True,
+            name="ux_page_features_page_id",
+        )
+
+        # Sort features by extraction time
+        page_features.create_index(
+            [("extracted_at", DESCENDING)],
+            name="ix_page_features_extracted_at_desc",
+        )
 
     except PyMongoError as e:
-        # In Sprint 1, simple print is enough (later: proper logging)
+       
         print(f"[mongo] ensure_indexes failed: {e}")

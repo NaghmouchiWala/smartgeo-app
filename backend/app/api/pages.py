@@ -38,8 +38,6 @@ def create_page_endpoint(payload: PageCreateRequest):
         html=payload.html,
         source=payload.source,
         status_code=payload.status_code,
-        # NB: si ton modèle Page exige created_at/updated_at,
-        # tu peux les set ici OU (mieux) dans le service.
     )
 
     try:
