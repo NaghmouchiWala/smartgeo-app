@@ -31,7 +31,7 @@ class PageCreateRequest(BaseModel):
         return v
 
 
-@router.post("")
+@router.post("/")
 def create_page_endpoint(payload: PageCreateRequest):
     page = Page(
         url=str(payload.url),
@@ -48,7 +48,7 @@ def create_page_endpoint(payload: PageCreateRequest):
     return {"id": inserted_id}
 
 
-@router.get("")
+@router.get("/")
 def list_pages_endpoint(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),

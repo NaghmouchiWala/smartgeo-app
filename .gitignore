@@ -1,18 +1,51 @@
+# ======================
 # Python
+# ======================
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.pyd
+*.egg-info/
+.eggs/
+dist/
+build/
 .venv/
-__pycache__/
-*.pyc
 
-# Node
+# ======================
+# Frontend (Next.js)
+# ======================
 node_modules/
+.next/
+out/
+build/
+.vercel/
+*.tsbuildinfo
+.pnpm-debug.log*
 
-# OS
+# ======================
+# Environment files (secrets)
+# ======================
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# ======================
+# OS / Editor
+# ======================
 .DS_Store
 Thumbs.db
+*.swp
+*.swo
 
-# VS Code
-.vscode/
+# VS Code - keep useful config, ignore personal
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
 
-# Env
-.env
-backend/.env
+# ======================
+# Test data & local artifacts
+# ======================
+Test_data/
+test_data/

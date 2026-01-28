@@ -7,6 +7,10 @@ from typing import Optional
 from pymongo import MongoClient
 from pymongo.database import Database
 
+from app.services.utils import get_logger
+
+
+logger = get_logger(__name__)
 
 # Defaults safe for local-first. Override with env vars.
 DEFAULT_MONGO_URI = "mongodb://localhost:27017"
@@ -43,7 +47,7 @@ def ping() -> bool:
         get_client().admin.command("ping")
         return True
     except Exception as e:
-        print(f"[mongo] ping failed: {e}")
+        logger.warning("Mongo ping failed: %s", e)
         return False
 
 

@@ -14,7 +14,7 @@ def utc_now() -> datetime:
 class Page:
     """
     Represents a raw e-commerce page snapshot stored in MongoDB.
-    Sprint 1 scope: store raw HTML + minimal metadata (no SEO analysis, no crawl).
+    store raw HTML + minimal metadata (no SEO analysis, no crawl).
     """
     url: str
     html: str

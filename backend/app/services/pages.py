@@ -4,8 +4,6 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Optional
 
-from bson import ObjectId
-from bson.errors import InvalidId
 from pymongo import DESCENDING
 from pymongo.collection import Collection
 from pymongo.database import Database
@@ -13,6 +11,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.models.page import Page
 from app.services.mongo import get_db
+from app.services.utils import validate_object_id, InvalidObjectIdError
 
 
 def utc_now() -> datetime:
@@ -53,12 +52,9 @@ def get_page_by_id(page_id: str, db: Optional[Database] = None) -> dict | None:
     """
     Fetch a FULL page document by Mongo _id.
     Returns None if not found.
-    Raises ValueError if page_id is not a valid ObjectId.
+    Raises InvalidObjectIdError if page_id is not a valid ObjectId.
     """
-    try:
-        oid = ObjectId(page_id)
-    except (InvalidId, TypeError):
-        raise ValueError("Invalid page id")
+    oid = validate_object_id(page_id, "page_id")
 
     col = _collection(db)
     doc = col.find_one({"_id": oid})
@@ -73,12 +69,9 @@ def get_page_html_by_id(page_id: str, db: Optional[Database] = None) -> dict | N
     """
     Fetch only url + html for a page by Mongo _id.
     Returns None if not found.
-    Raises ValueError if page_id is not a valid ObjectId.
+    Raises InvalidObjectIdError if page_id is not a valid ObjectId.
     """
-    try:
-        oid = ObjectId(page_id)
-    except (InvalidId, TypeError):
-        raise ValueError("Invalid page id")
+    oid = validate_object_id(page_id, "page_id")
 
     col = _collection(db)
     doc = col.find_one({"_id": oid}, {"url": 1, "html": 1})

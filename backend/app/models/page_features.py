@@ -15,8 +15,16 @@ class PageFeatures:
     url: str
 
     extracted_at: datetime = field(default_factory=utc_now)
-    parser_version: str = "1.0"
+    parser_version: str = "1.2"  # bump
 
+    # Must-have technical signals (cheap)
+    html_lang: str | None = None
+    charset: str | None = None
+    viewport: str | None = None
+    og_tags_count: int = 0
+    twitter_tags_count: int = 0
+
+    # Core SEO features
     title: str | None = None
     title_length: int = 0
 
@@ -40,6 +48,14 @@ class PageFeatures:
     images_missing_alt: int = 0
 
     jsonld_types: list[str] = field(default_factory=list)
+    jsonld_contexts: list[str] = field(default_factory=list)
+    jsonld_items_count: int = 0
+
+    # Flags (useful for scoring later)
+    title_missing: bool = False
+    meta_description_missing: bool = False
+    multiple_h1: bool = False
+
     errors: list[str] = field(default_factory=list)
 
     def to_mongo(self) -> dict[str, Any]:
@@ -48,6 +64,13 @@ class PageFeatures:
             "url": self.url,
             "extracted_at": self.extracted_at,
             "parser_version": self.parser_version,
+
+            "html_lang": self.html_lang,
+            "charset": self.charset,
+            "viewport": self.viewport,
+            "og_tags_count": self.og_tags_count,
+            "twitter_tags_count": self.twitter_tags_count,
+
             "title": self.title,
             "title_length": self.title_length,
             "meta_description": self.meta_description,
@@ -64,5 +87,12 @@ class PageFeatures:
             "images_total": self.images_total,
             "images_missing_alt": self.images_missing_alt,
             "jsonld_types": self.jsonld_types,
+            "jsonld_contexts": self.jsonld_contexts,
+            "jsonld_items_count": self.jsonld_items_count,
+
+            "title_missing": self.title_missing,
+            "meta_description_missing": self.meta_description_missing,
+            "multiple_h1": self.multiple_h1,
+
             "errors": self.errors,
         }
