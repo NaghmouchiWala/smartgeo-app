@@ -119,6 +119,11 @@ def calculate_priority_score(
     - severity: issue criticality.
     - ease_of_fix: quick wins favored.
 
+    FALLBACK: When no GSC data exists, uses severity-only baseline scoring:
+    - HIGH: 35-50 (prioritize critical issues even without traffic data)
+    - MEDIUM: 20-35
+    - LOW: 10-20
+
     Returns dict with 'score' (0-100) and 'raw_score' for debugging.
     Adjust _RAW_SCORE_CAP if scoring feels off for your traffic profile.
     """
@@ -134,6 +139,26 @@ def calculate_priority_score(
     # Traffic component: clicks (proven) + impressions (potential)
     traffic_component = math.log(c + 1.0) + 0.5 * math.log(imp + 1.0)
 
+    # NO GSC DATA FALLBACK: Use severity-only baseline
+    # This ensures new pages (no GSC) still get meaningful priority scores
+    if c == 0.0 and imp == 0.0:
+        # Baseline scores by severity (independent of traffic)
+        if severity == SEVERITY_HIGH:
+            base_score = 42.5  # Range 35-50
+        elif severity == SEVERITY_MEDIUM:
+            base_score = 27.5  # Range 20-35
+        elif severity == SEVERITY_LOW:
+            base_score = 15.0  # Range 10-20
+        else:
+            base_score = 10.0  # Unknown severity
+
+        # Apply ease factor to modulate within range
+        score = base_score * ease_w
+        score = round(min(100.0, max(0.0, score)), 2)
+        
+        return {"score": score, "raw_score": round(score / 10.0, 4)}
+
+    # NORMAL PATH: GSC data exists, use full formula
     raw_score = traffic_component * opp_factor * sev_w * ease_w
 
     # Normalize to 0-100 using configurable cap
