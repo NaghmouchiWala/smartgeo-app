@@ -21,14 +21,21 @@ def ensure_indexes() -> None:
     try:
         pages = db["pages"]
 
-        # Unique URL to avoid duplicates
+        # Unique URL per project (allows same URL in different projects)
         pages.create_index(
-            [("url", ASCENDING)],
+            [("project_id", ASCENDING), ("url", ASCENDING)],
             unique=True,
-            name="ux_pages_url",
+            name="ux_pages_project_id_url",
         )
 
-        # Sort pages by creation date (latest first)
+        # Compound index for listing pages by project sorted by creation date
+        # Also serves as project_id filter (Mongo uses index prefix)
+        pages.create_index(
+            [("project_id", ASCENDING), ("created_at", DESCENDING)],
+            name="ix_pages_project_id_created_at_desc",
+        )
+
+        # Sort pages by creation date (latest first) - global fallback
         pages.create_index(
             [("created_at", DESCENDING)],
             name="ix_pages_created_at_desc",
@@ -92,14 +99,21 @@ def ensure_indexes() -> None:
         # --- ACTIONS ---
         actions = db["actions"]
 
-        # One latest action per (page_id, type)
+        # One latest action per (project_id, page_id, type) - multi-tenant aware
         actions.create_index(
-            [("page_id", ASCENDING), ("type", ASCENDING)],
+            [("project_id", ASCENDING), ("page_id", ASCENDING), ("type", ASCENDING)],
             unique=True,
-            name="ux_actions_page_id_type",
+            name="ux_actions_project_page_type",
         )
 
-        # Filter/list by status quickly
+        # Compound index for prioritized listing (project + status + sort)
+        # Also serves as project_id filter (Mongo uses index prefix)
+        actions.create_index(
+            [("project_id", ASCENDING), ("status", ASCENDING), ("updated_at", DESCENDING)],
+            name="ix_actions_project_status_updated_at_desc",
+        )
+
+        # Filter/list by status quickly (fallback/legacy)
         actions.create_index(
             [("status", ASCENDING), ("updated_at", DESCENDING)],
             name="ix_actions_status_updated_at_desc",
@@ -134,7 +148,40 @@ def ensure_indexes() -> None:
             name="ix_gsc_history_created_at_desc",
         )
 
+        # ----------------------------------------------------------------
+        # Users collection (auth)
+        # ----------------------------------------------------------------
+        users = db["users"]
+        users.create_index(
+            [("email", ASCENDING)],
+            unique=True,
+            name="ux_users_email",
+        )
+        users.create_index(
+            [("created_at", DESCENDING)],
+            name="ix_users_created_at_desc",
+        )
 
+        # ----------------------------------------------------------------
+        # Projects collection (Sprint 4)
+        # ----------------------------------------------------------------
+        projects = db["projects"]
+        # Unique constraint: one project per (owner, base_url)
+        projects.create_index(
+            [("owner_user_id", ASCENDING), ("base_url", ASCENDING)],
+            unique=True,
+            name="ux_projects_owner_base_url",
+        )
+        projects.create_index(
+            [("owner_user_id", ASCENDING)],
+            name="ix_projects_owner_user_id",
+        )
+        projects.create_index(
+            [("created_at", DESCENDING)],
+            name="ix_projects_created_at_desc",
+        )
+
+        logger.info("All indexes ensured successfully")
 
     except PyMongoError as e:
         logger.error("ensure_indexes failed: %s", e)
