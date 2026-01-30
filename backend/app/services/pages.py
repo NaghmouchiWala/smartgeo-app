@@ -11,7 +11,10 @@ from pymongo.errors import DuplicateKeyError
 
 from app.models.page import Page
 from app.services.mongo import get_db
-from app.services.utils import validate_object_id, InvalidObjectIdError
+from app.services.utils import validate_object_id, get_logger
+
+
+logger = get_logger(__name__)
 
 
 def utc_now() -> datetime:
@@ -25,13 +28,26 @@ def _collection(db: Optional[Database] = None) -> Collection:
 
 class DuplicateUrlError(Exception):
     """Raised when inserting a page with an URL that already exists."""
-    pass
+    def __init__(
+        self, 
+        message: str, 
+        index_name: str | None = None, 
+        key_value: dict | None = None,
+        existing_id: str | None = None,
+    ):
+        super().__init__(message)
+        self.index_name = index_name
+        self.key_value = key_value
+        self.existing_id = existing_id  # ID of the existing document (if found)
 
 
 def create_page(page: Page, db: Optional[Database] = None) -> str:
     """
     Insert a raw page snapshot into MongoDB.
     Backend guarantees ingestion timestamps.
+    
+    Raises DuplicateUrlError if (project_id, url) already exists.
+    The error includes existing_id if the duplicate document can be found.
     """
     col = _collection(db)
     doc = page.to_mongo()
@@ -43,8 +59,46 @@ def create_page(page: Page, db: Optional[Database] = None) -> str:
     try:
         result = col.insert_one(doc)
         return str(result.inserted_id)
-    except DuplicateKeyError:
-        raise DuplicateUrlError("URL already exists")
+    except DuplicateKeyError as e:
+        # Extract index name and key from error for debugging
+        # e.details = {'keyPattern': {...}, 'keyValue': {...}, ...}
+        details = getattr(e, 'details', {}) or {}
+        index_name = None
+        key_value = details.get('keyValue')
+        
+        # Try to get index name from error message
+        error_msg = str(e)
+        if 'index:' in error_msg:
+            # Format: "... index: index_name dup key: ..."
+            try:
+                index_name = error_msg.split('index:')[1].split('dup key')[0].strip()
+            except (IndexError, AttributeError):
+                pass
+        
+        # Try to find the existing document ID for actionable debugging
+        existing_id = None
+        try:
+            existing_doc = col.find_one(
+                {"project_id": page.project_id, "url": page.url},
+                {"_id": 1}  # Only fetch _id for efficiency
+            )
+            if existing_doc:
+                existing_id = str(existing_doc["_id"])
+        except Exception as lookup_err:
+            logger.warning(f"Failed to lookup existing doc after DuplicateKeyError: {lookup_err}")
+        
+        logger.warning(
+            f"DuplicateKeyError on page insert: "
+            f"project_id={page.project_id}, url={page.url}, "
+            f"index={index_name}, keyValue={key_value}, existing_id={existing_id}"
+        )
+        
+        raise DuplicateUrlError(
+            f"URL already exists: {page.url}",
+            index_name=index_name,
+            key_value=key_value,
+            existing_id=existing_id,
+        )
 
 
 
@@ -82,20 +136,45 @@ def get_page_html_by_id(page_id: str, db: Optional[Database] = None) -> dict | N
     return doc
 
 
+def get_page_by_url(
+    project_id: str,
+    url: str,
+    db: Optional[Database] = None,
+) -> dict | None:
+    """
+    Fetch a page by project_id + URL.
+    Returns None if not found.
+    Used for re-bootstrap scenarios where we need to find existing page.
+    """
+    col = _collection(db)
+    doc = col.find_one({"project_id": project_id, "url": url})
+    if doc is None:
+        return None
+
+    doc["id"] = str(doc.pop("_id"))
+    return doc
+
+
 def list_pages(
+    project_id: str,
     limit: int = 20,
     offset: int = 0,
     db: Optional[Database] = None,
 ) -> list[dict]:
     """
-    List pages with basic pagination.
+    List pages for a specific project with pagination.
     Sorted by created_at DESC (latest first).
     Excludes html to avoid big payloads.
+    
+    Args:
+        project_id: Required - filter by project for multi-tenant isolation
     """
     col = _collection(db)
+    
+    query = {"project_id": project_id}
 
     cursor = (
-        col.find({}, {"html": 0})
+        col.find(query, {"html": 0})
         .sort("created_at", DESCENDING)
         .skip(offset)
         .limit(limit)
