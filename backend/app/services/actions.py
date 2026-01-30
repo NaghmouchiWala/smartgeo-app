@@ -1,15 +1,11 @@
 from __future__ import annotations
-
 from datetime import datetime, timezone
 from typing import Optional, Any
 import hashlib
 import json
-
-from bson import ObjectId
 from pymongo.collection import Collection
 from pymongo.database import Database
 from pymongo import DESCENDING
-
 from app.services.mongo import get_db
 from app.services.utils import validate_object_id
 
@@ -60,6 +56,7 @@ def upsert_action_proposals(
     page_id: str,
     url: str,
     actions: list[dict[str, Any]],
+    project_id: str,
     source_audit_history_id: Optional[str] = None,
     db: Optional[Database] = None,
 ) -> list[str]:
@@ -67,6 +64,10 @@ def upsert_action_proposals(
     Upsert actions as "latest proposal" per (page_id, type).
     - If action is already APPROVED/APPLIED -> keep it (do not overwrite).
     - If REJECTED -> allow re-propose (set back to PROPOSED).
+    
+    Args:
+        project_id: Required - links actions to a project for multi-tenant isolation
+        
     Returns list of action document ids (as strings).
     """
     validate_object_id(page_id, "page_id")
@@ -84,8 +85,8 @@ def upsert_action_proposals(
         payload = a.get("payload") or {}
         fingerprint = _compute_fingerprint(a_type, target, payload)
 
-        # Current behavior: 1 action per (page_id, type)
-        existing = col.find_one({"page_id": page_id, "type": a_type})
+        # Current behavior: 1 action per (project_id, page_id, type) for multi-tenant isolation
+        existing = col.find_one({"project_id": project_id, "page_id": page_id, "type": a_type})
 
         if existing and existing.get("status") in FINAL_STATUSES:
             # Keep approved/applied actions untouched
@@ -105,6 +106,7 @@ def upsert_action_proposals(
         doc = {
             "page_id": page_id,
             "url": url,
+            "project_id": project_id,  # Multi-tenant isolation
             "type": a_type,
             "target": target,
             "payload": payload,
@@ -139,11 +141,7 @@ def upsert_action_proposals(
 
 
 def get_action(action_id: str, db: Optional[Database] = None) -> dict | None:
-    try:
-        oid = ObjectId(action_id)
-    except (InvalidId, TypeError):
-        raise ValueError("Invalid action id")
-
+    oid = validate_object_id(action_id, "action_id")
     doc = _col(db).find_one({"_id": oid})
     if doc is None:
         return None
@@ -152,12 +150,19 @@ def get_action(action_id: str, db: Optional[Database] = None) -> dict | None:
 
 
 def list_actions(
+    project_id: str,
     status: Optional[str] = None,
     limit: int = 20,
     offset: int = 0,
     db: Optional[Database] = None,
 ) -> list[dict]:
-    q: dict[str, Any] = {}
+    """
+    List actions for a specific project.
+    
+    Args:
+        project_id: Required - filter by project for multi-tenant isolation
+    """
+    q: dict[str, Any] = {"project_id": project_id}
     if status:
         q["status"] = status
 
@@ -175,22 +180,27 @@ def list_actions(
         items.append(doc)
     return items
 
-
 def approve_action(action_id: str, db: Optional[Database] = None) -> dict | None:
-    doc = get_action(action_id, db=db)
+    oid = validate_object_id(action_id, "action_id")
+
+    doc = _col(db).find_one({"_id": oid})
     if doc is None:
         return None
 
     now = _utc_now()
     _col(db).update_one(
-        {"_id": ObjectId(action_id)},
+        {"_id": oid},
         {"$set": {"status": STATUS_APPROVED, "approved_at": now, "updated_at": now}},
     )
     return get_action(action_id, db=db)
 
 
+
+
 def reject_action(action_id: str, reason: Optional[str] = None, db: Optional[Database] = None) -> dict | None:
-    doc = get_action(action_id, db=db)
+    oid = validate_object_id(action_id, "action_id")
+
+    doc = _col(db).find_one({"_id": oid})
     if doc is None:
         return None
 
@@ -199,5 +209,142 @@ def reject_action(action_id: str, reason: Optional[str] = None, db: Optional[Dat
     if reason:
         set_fields["rejection_reason"] = reason
 
-    _col(db).update_one({"_id": ObjectId(action_id)}, {"$set": set_fields})
+    _col(db).update_one({"_id": oid}, {"$set": set_fields})
     return get_action(action_id, db=db)
+
+
+def list_actions_with_priority(
+    project_id: str,
+    status: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+    db: Optional[Database] = None,
+) -> list[dict]:
+    """
+    List actions enriched with priority score from GSC metrics.
+    Returns actions sorted by priority_score DESC (highest first).
+    
+    Actions without GSC metrics get a default low score.
+    
+    Performance: Uses bulk fetch ($in) for GSC metrics to avoid N+1 queries.
+    
+    Args:
+        project_id: Required - filter by project for multi-tenant isolation
+        status: Filter by status (default: PROPOSED)
+    """
+    from app.services.gsc import get_gsc_metrics_bulk
+    from app.services.priority_scorer import calculate_priority_score
+    
+    # 1) Get actions (default to PROPOSED if no status filter)
+    q: dict[str, Any] = {"project_id": project_id}  # Always filter by project
+    if status:
+        q["status"] = status
+    else:
+        q["status"] = STATUS_PROPOSED  # prioritization makes sense for pending actions
+    
+    # Fetch more than (limit + offset) to allow for sorting before pagination
+    fetch_limit = (limit + offset) * 2
+    # Sort by updated_at DESC to leverage compound index (project_id, status, updated_at)
+    cursor = _col(db).find(q).sort("updated_at", DESCENDING).limit(fetch_limit)
+    
+    actions: list[dict] = []
+    page_ids: list[str] = []
+    seen_page_ids: set[str] = set()  # O(1) lookup for dedup
+    
+    for doc in cursor:
+        doc["id"] = str(doc.pop("_id"))
+        actions.append(doc)
+        page_id = doc.get("page_id")
+        if page_id and page_id not in seen_page_ids:
+            seen_page_ids.add(page_id)
+            page_ids.append(page_id)
+    
+    # 2) Bulk fetch GSC metrics for all page_ids (avoids N+1)
+    gsc_metrics_map = get_gsc_metrics_bulk(page_ids, db=db) if page_ids else {}
+    
+    # 3) Compute priority score for each action
+    for doc in actions:
+        page_id = doc.get("page_id")
+        gsc_metrics = gsc_metrics_map.get(page_id) if page_id else None
+        
+        severity = _infer_severity_from_action(doc)
+        ease = _infer_ease_from_action(doc)
+        
+        if gsc_metrics:
+            score_result = calculate_priority_score(
+                clicks=gsc_metrics.get("clicks"),
+                impressions=gsc_metrics.get("impressions"),
+                ctr=gsc_metrics.get("ctr"),
+                position=gsc_metrics.get("position"),
+                severity=severity,
+                ease_of_fix=ease,
+            )
+        else:
+            # No GSC data: use severity-only scoring (fallback)
+            score_result = calculate_priority_score(
+                clicks=0,
+                impressions=0,
+                ctr=None,
+                position=None,
+                severity=severity,
+                ease_of_fix=ease,
+            )
+        
+        doc["priority_score"] = score_result["score"]
+        doc["priority_raw"] = score_result["raw_score"]
+        doc["gsc_metrics"] = {
+            "clicks": gsc_metrics.get("clicks") if gsc_metrics else None,
+            "impressions": gsc_metrics.get("impressions") if gsc_metrics else None,
+            "position": gsc_metrics.get("position") if gsc_metrics else None,
+        }
+    
+    # 4) Sort by priority_score DESC, then updated_at DESC (tie-breaker for stable ordering)
+    actions.sort(
+        key=lambda x: (
+            x.get("priority_score", 0),
+            x.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc),
+        ),
+        reverse=True,
+    )
+
+    return actions[offset : offset + limit]
+
+
+def _infer_severity_from_action(action: dict) -> str:
+    """
+    Infer severity from action type.
+    
+    Sprint 4 V0: severity derived from action.type heuristic.
+    Future: will come from audit rule metadata (source_rule.severity).
+    """
+    action_type = action.get("type", "")
+    
+    # HIGH: critical for rankings and CTR
+    high_severity_types = {"UPDATE_TITLE", "ADD_H1", "SET_CANONICAL"}
+    # MEDIUM: important but less direct impact
+    medium_severity_types = {"UPDATE_META_DESCRIPTION", "SET_HTML_LANG"}
+    
+    if action_type in high_severity_types:
+        return "HIGH"
+    if action_type in medium_severity_types:
+        return "MEDIUM"
+    return "LOW"
+
+
+def _infer_ease_from_action(action: dict) -> str:
+    """
+    Infer ease of fix from action type.
+    
+    Sprint 4 V0: ease derived from action.type heuristic.
+    Future: will come from audit rule metadata (source_rule.ease_of_fix).
+    
+    Most SEO fixes are EASY (simple text/attribute changes).
+    """
+    action_type = action.get("type", "")
+    
+    # EASY: simple text or meta changes
+    easy_types = {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION", "SET_CANONICAL", "SET_HTML_LANG"}
+    
+    if action_type in easy_types:
+        return "EASY"
+    return "MEDIUM"

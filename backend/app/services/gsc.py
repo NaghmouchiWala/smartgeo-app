@@ -60,7 +60,14 @@ def upsert_gsc_metrics_for_page(
         "updated_at": now,
     }
 
-    latest.update_one({"page_id": page_id}, {"$set": doc}, upsert=True)
+    latest.update_one(
+        {"page_id": page_id}, 
+        {
+            "$set": doc,
+            "$setOnInsert": {"created_at": now},  # preserve first insertion time
+        }, 
+        upsert=True
+    )
 
     # History: upsert on (page_id, date) to avoid duplicates on re-run
     date_str = metrics_date.isoformat() if metrics_date else now.date().isoformat()
@@ -85,3 +92,24 @@ def get_gsc_metrics_latest(page_id: str, db: Optional[Database] = None) -> dict 
         return None
     doc["id"] = str(doc.pop("_id"))
     return doc
+
+
+def get_gsc_metrics_bulk(page_ids: list[str], db: Optional[Database] = None) -> dict[str, dict]:
+    """
+    Bulk fetch GSC metrics for multiple page_ids.
+    Returns a dict mapping page_id -> metrics document.
+    
+    Performance: Single query with $in instead of N queries.
+    """
+    if not page_ids:
+        return {}
+    
+    col = _latest_col(db)
+    cursor = col.find({"page_id": {"$in": page_ids}})
+    
+    result: dict[str, dict] = {}
+    for doc in cursor:
+        doc["id"] = str(doc.pop("_id"))
+        result[doc["page_id"]] = doc
+    
+    return result

@@ -1,0 +1,248 @@
+"use client"
+
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { X } from "lucide-react"
+
+interface Action {
+  id: string
+  page_id: string
+  url: string
+  type: string
+  status: "PROPOSED" | "APPROVED" | "REJECTED" | "APPLIED"
+  priority_score: number
+  gsc_metrics?: {
+    clicks?: number
+    impressions?: number
+    position?: number
+  }
+  updated_at: string
+  created_at: string
+  rationale?: string
+  payload?: {
+    current?: string
+    proposed?: string
+  }
+}
+
+interface ActionDrawerProps {
+  action: Action | null
+  isOpen: boolean
+  onClose: () => void
+  onApprove?: (actionId: string) => void
+  onReject?: (actionId: string) => void
+}
+
+export function DashboardActionDrawer({
+  action,
+  isOpen,
+  onClose,
+  onApprove,
+  onReject,
+}: ActionDrawerProps) {
+  if (!isOpen || !action) return null
+
+  return (
+    <>
+      {/* Overlay */}
+      <div
+        className="fixed inset-0 bg-black/50 z-40 transition-opacity"
+        onClick={onClose}
+      />
+
+      {/* Drawer */}
+      <div className="fixed right-0 top-0 bottom-0 w-full max-w-lg bg-background border-l border-border shadow-lg z-50 overflow-y-auto">
+        {/* Header */}
+        <div className="sticky top-0 bg-background border-b border-border p-6 flex items-center justify-between">
+          <div>
+            <h2 className="text-xl font-bold">Action Details</h2>
+            <p className="text-sm text-muted-foreground mt-1">{action.type}</p>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-2 hover:bg-muted rounded-lg transition-colors"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Content */}
+        <div className="p-6 space-y-6">
+          {/* Status and Priority */}
+          <div className="grid grid-cols-2 gap-4">
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-xs font-medium text-muted-foreground uppercase">
+                  Status
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <Badge
+                  variant={
+                    action.status === "PROPOSED"
+                      ? "secondary"
+                      : action.status === "APPROVED"
+                        ? "default"
+                        : "outline"
+                  }
+                >
+                  {action.status}
+                </Badge>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-xs font-medium text-muted-foreground uppercase">
+                  Priority Score
+                </CardTitle>
+              </CardHeader>
+              <CardContent>
+                <div className="text-2xl font-bold">{action.priority_score}</div>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* URL */}
+          <div>
+            <label className="text-sm font-medium text-muted-foreground uppercase">URL</label>
+            <p className="mt-2 p-3 bg-muted rounded-lg font-mono text-sm break-all">
+              {action.url}
+            </p>
+          </div>
+
+          {/* Page ID */}
+          <div>
+            <label className="text-sm font-medium text-muted-foreground uppercase">Page ID</label>
+            <p className="mt-2 p-3 bg-muted rounded-lg font-mono text-sm text-muted-foreground">
+              {action.page_id}
+            </p>
+          </div>
+
+          {/* GSC Metrics */}
+          {action.gsc_metrics && (
+            <div>
+              <label className="text-sm font-medium text-muted-foreground uppercase">
+                GSC Metrics
+              </label>
+              <div className="mt-2 grid grid-cols-3 gap-2">
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-xs text-muted-foreground">Clicks</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="text-lg font-bold">
+                      {action.gsc_metrics.clicks || "—"}
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-xs text-muted-foreground">Impressions</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="text-lg font-bold">
+                      {action.gsc_metrics.impressions || "—"}
+                    </div>
+                  </CardContent>
+                </Card>
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-xs text-muted-foreground">Position</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <div className="text-lg font-bold">
+                      {action.gsc_metrics.position
+                        ? action.gsc_metrics.position.toFixed(1)
+                        : "—"}
+                    </div>
+                  </CardContent>
+                </Card>
+              </div>
+            </div>
+          )}
+
+          {/* Rationale */}
+          {action.rationale && (
+            <div>
+              <label className="text-sm font-medium text-muted-foreground uppercase">
+                Rationale
+              </label>
+              <p className="mt-2 p-3 bg-muted rounded-lg text-sm leading-relaxed">
+                {action.rationale}
+              </p>
+            </div>
+          )}
+
+          {/* Current vs Proposed */}
+          {action.payload && (
+            <div className="space-y-4">
+              {action.payload.current && (
+                <div>
+                  <label className="text-sm font-medium text-muted-foreground uppercase">
+                    Current
+                  </label>
+                  <pre className="mt-2 p-3 bg-muted rounded-lg text-xs overflow-auto max-h-32">
+                    {action.payload.current}
+                  </pre>
+                </div>
+              )}
+
+              {action.payload.proposed && (
+                <div>
+                  <label className="text-sm font-medium text-muted-foreground uppercase">
+                    Proposed
+                  </label>
+                  <pre className="mt-2 p-3 bg-primary/5 border border-primary/20 rounded-lg text-xs overflow-auto max-h-32 font-mono">
+                    {action.payload.proposed}
+                  </pre>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Timestamps */}
+          <div className="grid grid-cols-2 gap-4 text-xs text-muted-foreground">
+            <div>
+              <p className="font-medium uppercase mb-1">Created</p>
+              <p>{new Date(action.created_at).toLocaleString()}</p>
+            </div>
+            <div>
+              <p className="font-medium uppercase mb-1">Updated</p>
+              <p>{new Date(action.updated_at).toLocaleString()}</p>
+            </div>
+          </div>
+
+          {/* Actions */}
+          <div className="flex gap-3 pt-4 border-t border-border">
+            {action.status === "PROPOSED" && (
+              <>
+                <Button
+                  onClick={() => onApprove?.(action.id)}
+                  className="flex-1"
+                  disabled={!onApprove}
+                >
+                  Approve
+                </Button>
+                <Button
+                  onClick={() => onReject?.(action.id)}
+                  variant="outline"
+                  className="flex-1"
+                  disabled={!onReject}
+                >
+                  Reject
+                </Button>
+              </>
+            )}
+            {action.status !== "PROPOSED" && (
+              <p className="text-xs text-muted-foreground py-2">
+                Action is {action.status.toLowerCase()}
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  )
+}
