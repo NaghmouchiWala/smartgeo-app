@@ -39,7 +39,7 @@ export function HeroSection() {
           </h1>
           
           {/* Subtitle - action & ROI oriented */}
-          <p className="text-xl sm:text-2xl text-primary font-medium mb-10">
+            <p className="text-xl sm:text-2xl text-primary font-medium mb-10">
             Built for scale. Designed for impact.
           </p>
           

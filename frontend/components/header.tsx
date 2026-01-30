@@ -47,11 +47,11 @@ export function Header() {
                 FR
               </button>
             </div>
-            <Button variant="ghost" size="sm">
-              Sign In
+            <Button variant="ghost" size="sm" asChild>
+              <Link href="/login">Sign In</Link>
             </Button>
-            <Button size="sm">
-              Start Free Audit
+            <Button size="sm" asChild>
+              <Link href="/login">Start Free Trial</Link>
             </Button>
           </div>
 
@@ -83,11 +83,11 @@ export function Header() {
                 FAQ
               </Link>
               <div className="flex flex-col gap-2 pt-4 border-t border-border">
-                <Button variant="ghost" size="sm" className="justify-start">
-                  Sign In
+                <Button variant="ghost" size="sm" className="justify-start" asChild>
+                  <Link href="/login">Sign In</Link>
                 </Button>
-                <Button size="sm">
-                  Start Free Audit
+                <Button size="sm" asChild>
+                  <Link href="/login">Start Free Trial</Link>
                 </Button>
               </div>
             </nav>
