@@ -1,49 +1,177 @@
-# SEO Optimizer
+﻿# SEO Master - AI-First SEO Automation
 
-Projet de Fin d’Études (PFE) — Plateforme d’automatisation SEO pour sites e-commerce.
+Projet de Fin d''Études (PFE)  Plateforme d''automatisation SEO multi-tenant pour sites web.
 
-## Objectif global
-Ce projet vise à concevoir une plateforme intelligente permettant :
-- l’ingestion de pages e-commerce,
-- l’extraction et l’analyse automatisée de signaux SEO,
-- la priorisation des optimisations,
-- et la génération de recommandations actionnables.
+##  Objectif
 
-Le développement est réalisé de manière **progressive**, selon une approche par **sprints**, afin de garantir la robustesse, la scalabilité et l’explicabilité du système.
+Plateforme SaaS intelligente permettant :
+- **L''audit automatisé** de pages web avec détection d''issues SEO
+- **L''extraction de 30+ signaux SEO** (meta tags, headings, structured data, etc.)
+- **La priorisation ROI-oriented** des optimisations (scoring basé sur GSC + severity)
+- **La génération d''action proposals** prêtes à être validées et appliquées
+- **Multi-tenant** : isolation complète des projets par utilisateur
 
----
-
-## État actuel du projet
-**Sprint 0 & Sprint 1 — Terminés**
-
-Le repository couvre actuellement :
-- la mise en place de l’architecture backend,
-- l’ingestion et le stockage fiable de pages HTML brutes,
-- l’exposition d’API REST stables,
-- la gestion des index, de la validation et des conflits.
-
-Aucune analyse SEO ni logique d’intelligence artificielle n’est encore implémentée à ce stade.
-Ces fonctionnalités seront introduites dans les sprints suivants.
+**Statut actuel:** Sprint 4 terminé  Application full-stack fonctionnelle en production.
 
 ---
 
-## Stack technique
+##  Fonctionnalités implémentées (Sprint 0-4)
 
-### Stack actuelle
-- Backend : Python 3.12 / FastAPI
-- Base de données : MongoDB 7 (Docker, volume persistant)
-- Infrastructure : Docker
+###  Authentication & Projects
+- Système d''authentification JWT (signup, login, protected routes)
+- Gestion multi-tenant des projets
+- Onboarding avec bootstrap automatique
 
-### Stack prévue (sprints futurs)
-- Analyse SEO : règles heuristiques + NLP
-- IA : embeddings, scoring, génération de recommandations
-- Frontend : React / Next.js
+###  Audit Engine
+- Extraction de 30+ features SEO (title, meta, headings, images, JSON-LD, etc.)
+- Moteur d''audit basé sur règles (14+ règles implémentées)
+- Scoring de pages (0-100) avec pénalités par severity
+- Génération automatique d''action proposals (UPDATE_TITLE, ADD_H1, ADD_ALT_TEXT, etc.)
+
+###  Priority Scoring
+- Scoring ROI-oriented basé sur GSC metrics (clicks, impressions, position)
+- Fallback intelligent pour pages sans données GSC (severity-only scoring)
+- Opportunity factor (positions 4-15 = quick wins zone)
+
+###  Dashboard Full-Stack
+- **Overview:** KPIs, priority distribution, actions by type, top prioritized actions
+- **Actions:** Liste des actions proposées/approved avec filtres
+- **Audit:** Résumé des issues par severity
+- **Insights:** (à venir - Sprint 5)
+- Charts interactifs avec Recharts
+
+###  GSC Metrics Storage
+- API d'ingestion manuelle de métriques GSC (POST /gsc/pages/{id}/metrics)
+- Storage avec pattern latest + history
+- Bulk fetching pour éviter N+1 queries
+- Métriques: clicks, impressions, CTR, position moyenne
+- **Note:** OAuth2 + auto-sync Google Search Console → Sprint 5
+
+###  URL Normalization
+- Normalisation centralisée et conservative
+- Gestion des cas edge (IPv6, default ports, explicit http://)
+- Tracking des URLs (requested, fetched, normalized)
+- Enhanced DuplicateUrlError avec existing_id
 
 ---
 
-## Architecture
-L’architecture globale du système est décrite dans le document suivant :
+##  Stack Technique
 
-- [Architecture du système](docs/architecture.md)
+**Backend:**
+- Python 3.12, FastAPI, Motor (async MongoDB driver)
+- JWT authentication avec bcrypt
+- httpx pour fetching, BeautifulSoup pour parsing
 
-Ce document présente les différentes briques du système et leur rôle dans la pipeline globale d’optimisation SEO.
+**Frontend:**
+- Next.js 16 (App Router), React, TypeScript
+- TailwindCSS + shadcn/ui components
+- Recharts pour data visualization
+
+**Database:**
+- MongoDB 7 avec indexes multi-tenant
+- Collections: users, projects, pages, page_features, audits, action_proposals
+
+**Infrastructure:**
+- Docker (MongoDB container)
+- Volumes persistants pour data
+
+---
+
+##  Installation & Setup
+
+### Prerequisites
+- Python 3.12+
+- Node.js 18+ & pnpm
+- Docker Desktop (pour MongoDB)
+- Git
+
+### 1. Clone & Install
+
+``````bash
+git clone https://github.com/Galylio-ai/Automatisation-SEO-.git
+cd seo-optimizer
+
+# Backend
+cd backend
+python -m venv .venv
+.venv\Scripts\activate  # Windows
+pip install -r requirements.txt
+
+# Frontend
+cd ../frontend
+pnpm install
+``````
+
+### 2. Start MongoDB
+
+``````bash
+docker-compose up -d
+``````
+
+### 3. Run Backend
+
+``````bash
+cd backend
+.venv\Scripts\activate
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+``````
+
+### 4. Run Frontend
+
+``````bash
+cd frontend
+pnpm dev
+``````
+
+Application disponible sur **http://localhost:3000**
+
+---
+
+##  Documentation
+
+- [Architecture du système](docs/architecture.md) - Vue d''ensemble technique
+- [Authentication Guide](frontend/AUTHENTICATION_GUIDE.md) - Implémentation auth
+- [Implementation Summary](frontend/IMPLEMENTATION_SUMMARY.md) - Sprint 4 recap
+
+---
+
+##  Roadmap
+
+###  Sprint 0-1: Foundation
+- Architecture backend + MongoDB
+- Ingestion pages + indexes
+
+###  Sprint 2-3: Audit Engine
+- Feature extraction
+- Rule-based audit system
+- Scoring engine
+
+###  Sprint 4: Multi-Tenant & Dashboard (CURRENT)
+- Auth system (JWT)
+- Projects + Bootstrap
+- Dashboard full-stack
+- GSC integration
+- Priority scoring avec fallback
+
+###  Sprint 5: Discovery & Scale
+- Sitemap.xml ingestion
+- BFS crawl pour découverte de pages
+- Batch processing pour 100k+ pages
+- Rate limiting & async jobs
+
+###  Sprint 6: AI-Powered Recommendations
+- LLM integration pour génération de copy
+- Embeddings pour semantic similarity
+- A/B testing suggestions
+
+---
+
+##  Auteurs
+
+Projet de Fin d''Études  ESPRIT 2025-2026
+
+---
+
+##  License
+
+Propriétaire  Galylio.ai

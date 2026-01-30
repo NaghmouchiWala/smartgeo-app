@@ -14,13 +14,13 @@ build/
 # ======================
 # Frontend (Next.js)
 # ======================
-node_modules/
-.next/
-out/
-build/
-.vercel/
-*.tsbuildinfo
-.pnpm-debug.log*
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/build/
+frontend/.vercel/
+frontend/*.tsbuildinfo
+frontend/.pnpm-debug.log*
 
 # ======================
 # Environment files (secrets)
@@ -47,5 +47,4 @@ Thumbs.db
 # ======================
 # Test data & local artifacts
 # ======================
-Test_data/
 test_data/
