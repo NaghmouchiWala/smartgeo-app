@@ -14,6 +14,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.services.mongo import get_db
 from app.services.utils import get_logger, validate_object_id, normalize_url
+from app.services.log_context import set_project_id
 
 
 logger = get_logger(__name__)
@@ -22,7 +23,7 @@ COLLECTION = "projects"
 
 
 def _col(db: Optional[Database] = None):
-    database = db or get_db()
+    database = db if db is not None else get_db()
     return database[COLLECTION]
 
 
@@ -173,5 +174,7 @@ def ensure_user_has_access(user_id: str, project_id: str, db: Optional[Database]
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied to this project",
         )
-    
+
+    # Store in request context for logging/correlation.
+    set_project_id(project_id)
     return project

@@ -8,16 +8,16 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
 
 from app.services.gsc import (
     upsert_gsc_metrics_for_page,
     get_gsc_metrics_latest,
 )
-from app.services.pages import get_page_by_id
 from app.services.serializers import isoify
-from app.services.utils import InvalidObjectIdError
+from app.services.auth import get_current_user
+from app.services.access import get_page_and_assert_user_access
 
 
 router = APIRouter(prefix="/gsc", tags=["gsc"])
@@ -37,7 +37,11 @@ class GSCMetricsInput(BaseModel):
 
 
 @router.post("/pages/{page_id}/metrics")
-def ingest_gsc_metrics(page_id: str, payload: GSCMetricsInput):
+def ingest_gsc_metrics(
+    page_id: str,
+    payload: GSCMetricsInput,
+    current_user: dict = Depends(get_current_user),
+):
     """
     Ingest GSC metrics for a specific page.
     
@@ -45,27 +49,21 @@ def ingest_gsc_metrics(page_id: str, payload: GSCMetricsInput):
     - Stores metrics in latest + history collections
     - Idempotent: re-ingesting same date updates existing record
     """
-    # 1) Validate page exists
-    try:
-        page = get_page_by_id(page_id)
-    except InvalidObjectIdError:
-        raise HTTPException(status_code=422, detail="Invalid page_id format")
-    
-    if page is None:
-        raise HTTPException(status_code=404, detail="Page not found")
+    page = get_page_and_assert_user_access(user_id=current_user["id"], page_id=page_id)
     
     # 2) Store metrics
     try:
         upsert_gsc_metrics_for_page(
             page_id=page_id,
             url=page["url"],
+            project_id=page["project_id"],
             clicks=payload.clicks,
             impressions=payload.impressions,
             ctr=payload.ctr,
             position=payload.position,
             metrics_date=payload.metrics_date,
         )
-    except InvalidObjectIdError:
+    except ValueError:
         raise HTTPException(status_code=422, detail="Invalid page_id")
     
     return {
@@ -77,13 +75,18 @@ def ingest_gsc_metrics(page_id: str, payload: GSCMetricsInput):
 
 
 @router.get("/pages/{page_id}/metrics")
-def get_gsc_metrics(page_id: str):
+def get_gsc_metrics(
+    page_id: str,
+    current_user: dict = Depends(get_current_user),
+):
     """
     Get latest GSC metrics for a page.
     """
+    page = get_page_and_assert_user_access(user_id=current_user["id"], page_id=page_id)
+
     try:
-        metrics = get_gsc_metrics_latest(page_id)
-    except InvalidObjectIdError:
+        metrics = get_gsc_metrics_latest(page_id, project_id=page["project_id"])
+    except ValueError:
         raise HTTPException(status_code=422, detail="Invalid page_id format")
     
     if metrics is None:

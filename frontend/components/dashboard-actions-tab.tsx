@@ -186,7 +186,7 @@ export function DashboardActionsTab({ projectId, onActionClick }: { projectId: s
                     >
                       <td className="py-3 px-2">
                         <div className="flex items-center gap-2">
-                          <div className="w-2 h-8 bg-gradient-to-r from-red-500 to-green-500 rounded-full" style={{
+                          <div className="w-2 h-8 bg-linear-to-r from-red-500 to-green-500 rounded-full" style={{
                             background: `linear-gradient(to right, #ef4444, #22c55e)`,
                             opacity: Math.min(action.priority_score / 100, 1)
                           }} />

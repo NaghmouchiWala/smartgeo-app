@@ -28,9 +28,9 @@ export function DashboardSidebar({ activeTab, onTabChange, userName, onLogout }:
       <div className="p-6 border-b border-border">
         <Link href="/" className="flex items-center gap-2">
           <div className="w-10 h-10 bg-primary rounded-lg flex items-center justify-center">
-            <span className="text-primary-foreground font-bold text-lg">SM</span>
+            <span className="text-primary-foreground font-bold text-xl">1</span>
           </div>
-          <span className="font-semibold text-foreground text-lg">SEO Master</span>
+          <span className="font-semibold text-foreground text-lg">Click SEO</span>
         </Link>
       </div>
 

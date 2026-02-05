@@ -6,6 +6,7 @@ Sprint 4: Multi-project support with JWT protection.
 from __future__ import annotations
 
 from datetime import datetime
+from urllib.parse import urljoin
 
 import httpx
 from pydantic import BaseModel, Field
@@ -20,6 +21,8 @@ from app.services.projects import (
 from app.services.auth import get_current_user
 from app.services.utils import get_logger
 from app.services.utils import normalize_url
+from app.services.ssrf import assert_safe_public_http_url
+from app.middleware.rate_limit import rate_limit_bootstrap
 from app.models.page import Page
 from app.services.pages import create_page, get_page_by_url, DuplicateUrlError
 from app.services.extractors.html_seo import extract_features
@@ -161,14 +164,19 @@ class BootstrapResponse(BaseModel):
 # HTTP timeout for fetching external pages
 HTTP_TIMEOUT = 15.0
 
-# User-Agent for fetching pages (some sites block default httpx UA)
-HTTP_USER_AGENT = (
-    "Mozilla/5.0 (compatible; SEOMasterBot/1.0; +https://seomaster.io/bot)"
+# User-Agent for fetching pages (browser-like to avoid blocks)
+HTTP_USER_AGENT = "Mozilla/5.0 (compatible; 1ClickSEO/1.0)"
+
+# Max HTML size to prevent DoS (2MB)
+MAX_HTML_BYTES = 2_000_000
+MAX_REDIRECTS = 10
+
+
+@router.post(
+    "/{project_id}/bootstrap",
+    response_model=BootstrapResponse,
 )
-
-
-@router.post("/{project_id}/bootstrap", response_model=BootstrapResponse)
-def bootstrap_project(
+async def bootstrap_project(
     project_id: str,
     current_user: dict = Depends(get_current_user),
 ):
@@ -179,10 +187,17 @@ def bootstrap_project(
     This is the first step after creating a project - it populates the
     dashboard with initial data.
     
+    Rate limited: 10 per hour (free) / 100 per hour (pro).
+    
     Returns 403 if user doesn't own the project.
     Returns 404 if project doesn't exist.
+    Returns 429 if rate limit exceeded.
     Returns 502 if homepage cannot be fetched.
     """
+    # Rate limit check (expensive operation)
+    user_plan = current_user.get("plan", "free")
+    await rate_limit_bootstrap(current_user["id"], project_id, user_plan)
+    
     # 1) Verify access
     project = ensure_user_has_access(current_user["id"], project_id)
     requested_url = project["base_url"]
@@ -197,9 +212,53 @@ def bootstrap_project(
     }
     
     try:
-        with httpx.Client(timeout=HTTP_TIMEOUT, follow_redirects=True) as client:
-            response = client.get(requested_url, headers=headers)
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=False) as client:
+            url_to_fetch = requested_url
+            response: httpx.Response | None = None
+
+            for _ in range(MAX_REDIRECTS + 1):
+                # SSRF defense: validate destination BEFORE each request (strict in production).
+                try:
+                    assert_safe_public_http_url(url_to_fetch)
+                except ValueError as e:
+                    raise HTTPException(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        detail=f"Unsafe URL for bootstrap fetch: {e}",
+                    )
+
+                response = await client.get(url_to_fetch, headers=headers)
+
+                # Manual redirect handling so we can validate each hop (prevents SSRF via redirects).
+                if response.status_code in (301, 302, 303, 307, 308):
+                    location = response.headers.get("location")
+                    if not location:
+                        break
+                    url_to_fetch = urljoin(str(response.url), location)
+                    continue
+
+                break
+
+            if response is None:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Bootstrap fetch failed (no response).",
+                )
+
+            if response.status_code in (301, 302, 303, 307, 308):
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail=f"Too many redirects (>{MAX_REDIRECTS}).",
+                )
+
             response.raise_for_status()
+
+            # Anti-DoS: limit HTML size
+            if len(response.content) > MAX_HTML_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail=f"Page too large (>{MAX_HTML_BYTES // 1_000_000}MB). Cannot process.",
+                )
+
             html = response.text
             fetched_url = str(response.url)  # Final URL after redirects
             status_code = response.status_code
@@ -287,7 +346,7 @@ def bootstrap_project(
     
     # 5) Extract features (use normalized URL for consistency)
     extracted = extract_features(html, normalized_url)
-    upsert_features(page_id=page_id, url=normalized_url, extracted=extracted)
+    upsert_features(page_id=page_id, url=normalized_url, project_id=project_id, extracted=extracted)
     
     # 6) Run audit (includes scoring + action generation)
     features_for_audit = {
@@ -298,7 +357,7 @@ def bootstrap_project(
     audit = run_audit(features_for_audit)
     
     # 7) Store audit
-    history_id = upsert_audit(audit)
+    history_id = upsert_audit(audit=audit, project_id=project_id)
     
     # 8) Create action proposals
     action_ids = upsert_action_proposals(

@@ -50,6 +50,12 @@ def ensure_indexes() -> None:
             name="ux_page_features_page_id",
         )
 
+        # Multi-tenant queries (latest features by project)
+        page_features.create_index(
+            [("project_id", ASCENDING), ("extracted_at", DESCENDING)],
+            name="ix_page_features_project_id_extracted_at_desc",
+        )
+
         # Sort features by extraction time
         page_features.create_index(
             [("extracted_at", DESCENDING)],
@@ -63,6 +69,12 @@ def ensure_indexes() -> None:
         page_features_history.create_index(
             [("page_id", ASCENDING), ("extracted_at", DESCENDING)],
             name="ix_pfh_page_id_extracted_at_desc",
+        )
+
+        # Multi-tenant queries (history by project)
+        page_features_history.create_index(
+            [("project_id", ASCENDING), ("page_id", ASCENDING), ("extracted_at", DESCENDING)],
+            name="ix_pfh_project_id_page_id_extracted_at_desc",
         )
 
         # Optional: global sorting by extracted_at if you ever list history globally
@@ -87,6 +99,12 @@ def ensure_indexes() -> None:
             name="ix_page_audits_created_at_desc",
         )
 
+        # Multi-tenant listing (latest audits by project)
+        page_audits.create_index(
+            [("project_id", ASCENDING), ("created_at", DESCENDING)],
+            name="ix_page_audits_project_id_created_at_desc",
+        )
+
         # --- AUDITS HISTORY ---
         page_audits_history = db["page_audits_history"]
 
@@ -94,6 +112,12 @@ def ensure_indexes() -> None:
         page_audits_history.create_index(
             [("page_id", ASCENDING), ("created_at", DESCENDING)],
             name="ix_page_audits_history_page_id_created_at_desc",
+        )
+
+        # Multi-tenant history queries
+        page_audits_history.create_index(
+            [("project_id", ASCENDING), ("page_id", ASCENDING), ("created_at", DESCENDING)],
+            name="ix_page_audits_history_project_id_page_id_created_at_desc",
         )
 
         # --- ACTIONS ---
@@ -127,6 +151,10 @@ def ensure_indexes() -> None:
             name="ux_gsc_latest_page_id",
         )
         gsc_latest.create_index(
+            [("project_id", ASCENDING), ("updated_at", DESCENDING)],
+            name="ix_gsc_latest_project_id_updated_at_desc",
+        )
+        gsc_latest.create_index(
             [("updated_at", DESCENDING)],
             name="ix_gsc_latest_updated_at_desc",
         )
@@ -142,6 +170,10 @@ def ensure_indexes() -> None:
         gsc_history.create_index(
             [("page_id", ASCENDING), ("date", DESCENDING)],
             name="ix_gsc_history_page_id_date_desc",
+        )
+        gsc_history.create_index(
+            [("project_id", ASCENDING), ("page_id", ASCENDING), ("date", DESCENDING)],
+            name="ix_gsc_history_project_id_page_id_date_desc",
         )
         gsc_history.create_index(
             [("created_at", DESCENDING)],

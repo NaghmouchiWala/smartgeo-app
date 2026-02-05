@@ -21,6 +21,7 @@ from app.services.actions import (
 from app.services.serializers import isoify
 from app.services.auth import get_current_user
 from app.services.projects import ensure_user_has_access
+from app.api.deps import rate_limit_current_user
 
 
 router = APIRouter(prefix="/actions", tags=["actions"])
@@ -35,6 +36,7 @@ def list_prioritized_actions(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0, description="Pagination offset"),
     current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
 ):
     """
     List actions sorted by priority score (highest first).
@@ -95,6 +97,7 @@ def list_actions_endpoint(
 def get_action_endpoint(
     action_id: str,
     current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
 ):
     """Get action by ID. Verifies user owns the project this action belongs to."""
     try:

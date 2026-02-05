@@ -1,4 +1,4 @@
-﻿# SEO Master - AI-First SEO Automation
+﻿# 1 Click SEO - AI-First SEO Automation
 
 Projet de Fin d''Études (PFE)  Plateforme d''automatisation SEO multi-tenant pour sites web.
 
@@ -11,7 +11,7 @@ Plateforme SaaS intelligente permettant :
 - **La génération d''action proposals** prêtes à être validées et appliquées
 - **Multi-tenant** : isolation complète des projets par utilisateur
 
-**Statut actuel:** Sprint 4 terminé  Application full-stack fonctionnelle en production.
+**Statut actuel:** Sprint 4 terminé — Application full-stack sécurisée et prête pour le déploiement.
 
 ---
 
@@ -113,6 +113,10 @@ docker-compose up -d
 ``````bash
 cd backend
 .venv\Scripts\activate
+# Local dev
+# - ENV=development
+# Production
+# - ENV=production (recommended)
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ``````
 
@@ -130,6 +134,8 @@ Application disponible sur **http://localhost:3000**
 ##  Documentation
 
 - [Architecture du système](docs/architecture.md) - Vue d''ensemble technique
+- [Guide de déploiement](docs/deployment.md) - Configuration production et sécurité
+- [Stratégie de rétention](docs/data_retention.md) - HTML + history (Sprint 4)
 - [Authentication Guide](frontend/AUTHENTICATION_GUIDE.md) - Implémentation auth
 - [Implementation Summary](frontend/IMPLEMENTATION_SUMMARY.md) - Sprint 4 recap
 

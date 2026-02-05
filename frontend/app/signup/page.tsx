@@ -109,22 +109,22 @@ export default function SignupPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-primary/5 via-background to-accent/5 flex items-center justify-center px-4 py-12">
+    <div className="min-h-screen bg-linear-to-br from-primary/5 via-background to-accent/5 flex items-center justify-center px-4 py-12">
       <div className="w-full max-w-md">
         {/* Logo */}
         <div className="flex items-center justify-center mb-8">
           <Link href="/" className="flex items-center gap-2">
             <div className="w-10 h-10 bg-primary rounded-lg flex items-center justify-center">
-              <span className="text-primary-foreground font-bold text-lg">SM</span>
+              <span className="text-primary-foreground font-bold text-xl">1</span>
             </div>
-            <span className="font-semibold text-foreground text-xl">SEO Master</span>
+            <span className="font-semibold text-foreground text-xl">Click SEO</span>
           </Link>
         </div>
 
         <Card className="border-border/50 shadow-lg">
           <CardHeader className="space-y-2">
             <CardTitle className="text-2xl font-bold">Create your account</CardTitle>
-            <CardDescription>Join SEO Master to get started</CardDescription>
+            <CardDescription>Join 1Click SEO to get started</CardDescription>
           </CardHeader>
 
           <CardContent>

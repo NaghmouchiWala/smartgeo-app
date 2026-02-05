@@ -14,9 +14,9 @@ export function Header() {
         <div className="flex items-center justify-between h-16">
           <Link href="/" className="flex items-center gap-2">
             <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center">
-              <span className="text-primary-foreground font-bold text-sm">SM</span>
+              <span className="text-primary-foreground font-bold text-base">1</span>
             </div>
-            <span className="font-semibold text-foreground text-lg">SEO Master</span>
+            <span className="font-semibold text-foreground text-lg">Click SEO</span>
           </Link>
 
           <nav className="hidden md:flex items-center gap-8">

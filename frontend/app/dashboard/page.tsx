@@ -51,7 +51,6 @@ export default function DashboardPage() {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [dateRange, setDateRange] = useState("7days")
   const [siteFilter, setSiteFilter] = useState("all")
-  const demoUser = { name: "Demo User" } // Temporary declaration for demonstration purposes
 
   useEffect(() => {
     // Check if user is authenticated and has a project

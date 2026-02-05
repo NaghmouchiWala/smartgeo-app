@@ -21,7 +21,7 @@ FINAL_STATUSES = {STATUS_APPROVED, STATUS_APPLIED}
 
 
 def _col(db: Optional[Database] = None) -> Collection:
-    database = db or get_db()
+    database = db if db is not None else get_db()
     return database[COLLECTION]
 
 
@@ -260,7 +260,7 @@ def list_actions_with_priority(
             page_ids.append(page_id)
     
     # 2) Bulk fetch GSC metrics for all page_ids (avoids N+1)
-    gsc_metrics_map = get_gsc_metrics_bulk(page_ids, db=db) if page_ids else {}
+    gsc_metrics_map = get_gsc_metrics_bulk(page_ids, project_id=project_id, db=db) if page_ids else {}
     
     # 3) Compute priority score for each action
     for doc in actions:

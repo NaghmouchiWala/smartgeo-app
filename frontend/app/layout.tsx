@@ -8,7 +8,7 @@ const _geist = Geist({ subsets: ["latin"] });
 const _geistMono = Geist_Mono({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: 'SEO Master - Turn SEO Insights Into Revenue',
+  title: "1Click SEO - Turn SEO Insights Into Revenue",
   description: 'Enterprise SEO platform that audits large catalogs, prioritizes fixes by projected revenue, and applies changes only after human approval.',
   generator: 'v0.app',
   icons: {

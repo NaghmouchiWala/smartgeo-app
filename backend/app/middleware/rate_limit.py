@@ -1,0 +1,270 @@
+"""
+Redis-based Rate Limiting for 1Click SEO SaaS.
+
+Production-ready implementation using Redis INCR + EXPIRE pattern.
+Supports multiple instances and survives restarts.
+
+Three essential limits:
+1. Login (anti brute-force) - per IP
+2. Bootstrap (expensive) - per user+project
+3. API Global - per user
+"""
+
+import os
+from typing import Optional
+from functools import lru_cache
+
+import redis.asyncio as redis
+from redis.exceptions import ConnectionError as RedisConnectionError, RedisError
+from fastapi import HTTPException, Request, status
+
+from app.config.limits import get_limit
+from app.services.env import is_prod_env
+from app.services.utils import get_logger
+
+logger = get_logger(__name__)
+
+
+# ==============================================================================
+# Redis Connection
+# ==============================================================================
+
+@lru_cache()
+def get_redis_url() -> str:
+    """Get Redis URL from environment."""
+    return os.getenv("REDIS_URL", "redis://localhost:6379/0")
+
+
+# Global Redis client (lazy initialized)
+_redis_client: Optional[redis.Redis] = None
+
+
+async def get_redis() -> redis.Redis:
+    """Get or create Redis async client."""
+    global _redis_client
+    if _redis_client is None:
+        _redis_client = redis.from_url(
+            get_redis_url(),
+            encoding="utf-8",
+            decode_responses=True,
+        )
+        # Test connection
+        try:
+            await _redis_client.ping()
+            logger.info("✅ Redis connected successfully")
+        except (RedisConnectionError, RedisError) as e:
+            logger.error(f"❌ Redis connection failed: {e}")
+            raise
+    return _redis_client
+
+
+async def close_redis():
+    """Close Redis connection (call on shutdown)."""
+    global _redis_client
+    if _redis_client is not None:
+        # redis-py asyncio deprecates `close()` in favor of `aclose()` (>=5.0.1).
+        aclose = getattr(_redis_client, "aclose", None)
+        if callable(aclose):
+            await aclose()
+        else:
+            await _redis_client.close()
+        _redis_client = None
+        logger.info("Redis connection closed")
+
+
+# ==============================================================================
+# Core Rate Limiting Function
+# ==============================================================================
+
+async def check_rate_limit(
+    key: str,
+    limit: int,
+    window_seconds: int,
+    error_message: str = "Rate limit exceeded"
+) -> int:
+    """
+    Check if request is within rate limit using Redis INCR + EXPIRE.
+    
+    Args:
+        key: Unique identifier for the rate limit bucket
+        limit: Maximum requests allowed in window
+        window_seconds: Time window in seconds
+        error_message: Message to show when limit exceeded
+    
+    Returns:
+        Current request count
+    
+    Raises:
+        HTTPException 429 if limit exceeded
+    """
+    try:
+        r = await get_redis()
+        
+        # Atomic increment
+        current = await r.incr(key)
+        
+        # Set expiry only on first request (when count is 1)
+        if current == 1:
+            await r.expire(key, window_seconds)
+        
+        # Check limit
+        if current > limit:
+            # Get TTL for Retry-After header
+            ttl = await r.ttl(key)
+            
+            # Edge case: TTL = -1 means no expiry (shouldn't happen, but defensive)
+            if ttl == -1:
+                await r.expire(key, window_seconds)
+                ttl = window_seconds
+            
+            logger.warning(f"Rate limit exceeded: {key} ({current}/{limit})")
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail={
+                    "error": error_message,
+                    "limit": limit,
+                    "window_seconds": window_seconds,
+                    "retry_after": ttl if ttl > 0 else window_seconds,
+                },
+                headers={"Retry-After": str(ttl if ttl > 0 else window_seconds)}
+            )
+        
+        return current
+        
+    except (RedisConnectionError, RedisError) as e:
+        logger.error(f"Redis unavailable: {e}")
+        # Fail-closed in production, fail-open in dev
+        if is_prod_env():
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Rate limiter unavailable. Please try again later."
+            )
+        return 0
+
+
+# ==============================================================================
+# Rate Limit Decorators / Dependencies
+# ==============================================================================
+
+def get_client_ip(request: Request) -> str:
+    """Extract client IP from request, considering proxies."""
+    # Check X-Forwarded-For header (set by reverse proxies)
+    forwarded = request.headers.get("X-Forwarded-For")
+    if forwarded:
+        # Take first IP (original client)
+        return forwarded.split(",")[0].strip()
+    
+    # Check X-Real-IP header
+    real_ip = request.headers.get("X-Real-IP")
+    if real_ip:
+        return real_ip.strip()
+    
+    # Fallback to direct client
+    return request.client.host if request.client else "unknown"
+
+
+async def rate_limit_login(request: Request) -> int:
+    """
+    Rate limit login attempts - Anti brute-force protection.
+    
+    Limit: 10 attempts per minute per IP (free tier)
+    Key format: rl:login:{ip}
+    """
+    ip = get_client_ip(request)
+    key = f"rl:login:{ip}"
+    
+    # Use free tier limit (login is pre-auth)
+    limit = get_limit("free", "login_per_minute_per_ip")
+    
+    return await check_rate_limit(
+        key=key,
+        limit=limit,
+        window_seconds=60,
+        error_message="Too many login attempts. Please try again later."
+    )
+
+
+async def rate_limit_bootstrap(user_id: str, project_id: str, plan: str = "free") -> int:
+    """
+    Rate limit bootstrap/scrape operations - Expensive operations.
+    
+    Limit: 10 per hour (free) / 100 per hour (pro)
+    Key format: rl:bootstrap:{user_id}:{project_id}
+    """
+    key = f"rl:bootstrap:{user_id}:{project_id}"
+    limit = get_limit(plan, "bootstrap_per_hour")
+    
+    return await check_rate_limit(
+        key=key,
+        limit=limit,
+        window_seconds=3600,  # 1 hour
+        error_message="Bootstrap limit reached. Upgrade to Pro for more."
+    )
+
+
+async def rate_limit_api(user_id: str, plan: str = "free") -> int:
+    """
+    Global API rate limit per user.
+    
+    Limit: 60 per minute (free) / 600 per minute (pro)
+    Key format: rl:api:{user_id}
+    """
+    key = f"rl:api:{user_id}"
+    limit = get_limit(plan, "api_per_minute")
+    
+    return await check_rate_limit(
+        key=key,
+        limit=limit,
+        window_seconds=60,
+        error_message="API rate limit exceeded. Please slow down or upgrade."
+    )
+
+
+# ==============================================================================
+# Legacy compatibility (for existing code)
+# ==============================================================================
+
+async def check_bootstrap_rate_limit_async(request: Request):
+    """
+    Legacy async rate limit check for bootstrap.
+    
+    Extracts project_id from path params.
+    NOTE: For full protection, use rate_limit_bootstrap with user_id.
+    """
+    project_id = request.path_params.get("project_id", "unknown")
+    # Use project_id as pseudo user_id for backward compatibility
+    await rate_limit_bootstrap(
+        user_id=project_id,
+        project_id=project_id,
+        plan="free"
+    )
+
+
+# ==============================================================================
+# Utility Functions
+# ==============================================================================
+
+async def get_rate_limit_status(key: str) -> dict:
+    """Get current rate limit status for a key (for debugging/monitoring)."""
+    try:
+        r = await get_redis()
+        current = await r.get(key)
+        ttl = await r.ttl(key)
+        return {
+            "key": key,
+            "current": int(current) if current else 0,
+            "ttl_seconds": ttl if ttl > 0 else 0,
+        }
+    except (RedisConnectionError, RedisError):
+        return {"key": key, "error": "Redis unavailable"}
+
+
+async def reset_rate_limit(key: str) -> bool:
+    """Reset a rate limit key (admin use only)."""
+    try:
+        r = await get_redis()
+        await r.delete(key)
+        logger.info(f"Rate limit reset: {key}")
+        return True
+    except (RedisConnectionError, RedisError):
+        return False

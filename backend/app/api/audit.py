@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Depends
 
 from app.services.features import get_features_by_page_id
 from app.services.audit_engine import run_audit
@@ -12,16 +12,26 @@ from app.services.audits import (
 )
 from app.services.actions import upsert_action_proposals
 from app.services.serializers import isoify
+from app.services.auth import get_current_user
+from app.services.projects import ensure_user_has_access
+from app.services.access import get_page_and_assert_user_access
+from app.api.deps import rate_limit_current_user
 
 
 router = APIRouter(prefix="/audit", tags=["audit"])
 
-
 @router.post("/pages/{page_id}")
-def audit_page(page_id: str):
+def audit_page(
+    page_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    page = get_page_and_assert_user_access(user_id=current_user["id"], page_id=page_id)
+    project_id = page["project_id"]
+
     # 1) load latest features
     try:
-        features = get_features_by_page_id(page_id)
+        features = get_features_by_page_id(page_id, project_id=project_id)
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid page id")
 
@@ -30,10 +40,11 @@ def audit_page(page_id: str):
 
     # 2) run audit (pure)
     audit = run_audit(features)
+    audit["project_id"] = project_id
 
     # 3) store (latest + history)
     try:
-        history_id = upsert_audit(audit)
+        history_id = upsert_audit(audit=audit, project_id=project_id)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
 
@@ -42,6 +53,7 @@ def audit_page(page_id: str):
         url=audit.get("url"),
         actions=audit.get("actions", []),
         source_audit_history_id=history_id,
+        project_id=project_id,
     )
 
     # 4) return summary
@@ -61,9 +73,15 @@ def audit_page(page_id: str):
 
 
 @router.get("/pages/{page_id}")
-def get_audit_latest(page_id: str):
+def get_audit_latest(
+    page_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    page = get_page_and_assert_user_access(user_id=current_user["id"], page_id=page_id)
+
     try:
-        doc = get_audit_by_page_id(page_id)
+        doc = get_audit_by_page_id(page_id, project_id=page["project_id"])
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid page id")
 
@@ -77,7 +95,10 @@ def get_audit_latest(page_id: str):
 def get_audit_history(
     page_id: str,
     limit: int = Query(default=20, ge=1, le=200),
+    current_user: dict = Depends(get_current_user),
 ):
+    get_page_and_assert_user_access(user_id=current_user["id"], page_id=page_id)
+
     try:
         items = list_audit_history(page_id=page_id, limit=limit)
     except ValueError:
@@ -88,9 +109,12 @@ def get_audit_history(
 
 @router.get("/")
 def list_audits_endpoint(
+    project_id: str = Query(..., min_length=1, description="Project ID (required for multi-tenant)"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    current_user: dict = Depends(get_current_user),
 ):
-    items = list_audits(limit=limit, offset=offset)
-    return {"items": isoify(items), "limit": limit, "offset": offset}
+    ensure_user_has_access(current_user["id"], project_id)
+    items = list_audits(project_id=project_id, limit=limit, offset=offset)
+    return {"items": isoify(items), "limit": limit, "offset": offset, "project_id": project_id}
 

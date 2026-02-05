@@ -22,7 +22,7 @@ def utc_now() -> datetime:
 
 
 def _collection(db: Optional[Database] = None) -> Collection:
-    database = db or get_db()
+    database = db if db is not None else get_db()
     return database["pages"]
 
 
@@ -119,6 +119,22 @@ def get_page_by_id(page_id: str, db: Optional[Database] = None) -> dict | None:
     return doc
 
 
+def get_page_access_info_by_id(page_id: str, db: Optional[Database] = None) -> dict | None:
+    """
+    Fetch only the fields needed for authorization (project_id) and lightweight usage (url).
+    Avoids pulling full HTML content.
+    """
+    oid = validate_object_id(page_id, "page_id")
+
+    col = _collection(db)
+    doc = col.find_one({"_id": oid}, {"project_id": 1, "url": 1})
+    if doc is None:
+        return None
+
+    doc["id"] = str(doc.pop("_id"))
+    return doc
+
+
 def get_page_html_by_id(page_id: str, db: Optional[Database] = None) -> dict | None:
     """
     Fetch only url + html for a page by Mongo _id.
@@ -128,7 +144,7 @@ def get_page_html_by_id(page_id: str, db: Optional[Database] = None) -> dict | N
     oid = validate_object_id(page_id, "page_id")
 
     col = _collection(db)
-    doc = col.find_one({"_id": oid}, {"url": 1, "html": 1})
+    doc = col.find_one({"_id": oid}, {"url": 1, "html": 1, "project_id": 1})
     if doc is None:
         return None
 

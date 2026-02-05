@@ -51,6 +51,35 @@ def ping() -> bool:
         return False
 
 
+def get_primary_status() -> dict:
+    """
+    Return replica-set readiness information.
+
+    This is used by /health to detect misconfigured replica sets (e.g. no PRIMARY),
+    which breaks transactions and "readPreference=primary" behavior.
+    """
+    try:
+        # "hello" is the modern isMaster. Works on MongoDB 5+.
+        hello = get_client().admin.command({"hello": 1})
+        is_primary = bool(
+            hello.get("isWritablePrimary")
+            or hello.get("ismaster")
+            or hello.get("isMaster")
+        )
+        return {
+            "ok": True,
+            "is_primary": is_primary,
+            "set_name": hello.get("setName"),
+        }
+    except Exception as e:
+        return {
+            "ok": False,
+            "is_primary": False,
+            "set_name": None,
+            "error": str(e),
+        }
+
+
 def close_client() -> None:
     """
     Close client on shutdown.

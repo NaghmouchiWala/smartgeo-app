@@ -1,0 +1,45 @@
+services:
+  mongo:
+    image: mongo:7
+    container_name: seo_mongo
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-root}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:-rootpassword}
+      REPLSET_NAME: rs0
+    entrypoint: ["/bin/bash", "/docker/mongo-entrypoint.sh"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - mongo_data:/data/db
+      - mongo_keyfile:/data/keyfile
+      - ./docker/mongo-entrypoint.sh:/docker/mongo-entrypoint.sh:ro
+    networks:
+      - internal
+
+  redis:
+    image: redis:7-alpine
+    container_name: seo_redis
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - internal
+
+volumes:
+  mongo_data:
+  redis_data:
+  mongo_keyfile:
+
+networks:
+  internal:
+    internal: true

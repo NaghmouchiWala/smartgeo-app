@@ -16,7 +16,9 @@ from pymongo.collection import Collection
 from pymongo.database import Database
 
 from app.services.mongo import get_db
+from app.services.env import is_prod_env
 from app.services.utils import get_logger
+from app.services.log_context import set_user_id
 
 
 logger = get_logger(__name__)
@@ -33,9 +35,14 @@ USERS_COLLECTION = "users"
 # Password hashing
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
+if is_prod_env():
+    # Hard fail if secret is missing or left at the development default.
+    if not os.getenv("JWT_SECRET_KEY") or SECRET_KEY == "dev-secret-change-in-prod":
+        raise RuntimeError("JWT_SECRET_KEY must be set to a strong value when ENV=production")
+
 
 def _col(db: Optional[Database] = None) -> Collection:
-    database = db or get_db()
+    database = db if db is not None else get_db()
     return database[USERS_COLLECTION]
 
 
@@ -212,5 +219,7 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found",
         )
-    
+
+    # Store in request context for logging/correlation.
+    set_user_id(user_id)
     return user

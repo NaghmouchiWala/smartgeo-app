@@ -1,10 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  typescript: {
-    ignoreBuildErrors: true,
-  },
+  // TypeScript build errors are now checked properly
   images: {
-    unoptimized: true,
+    // Enable image optimization for production (disable for dev if needed)
+    unoptimized: process.env.NODE_ENV === 'development',
   },
 }
 

@@ -6,7 +6,7 @@ Sprint 4: MVP endpoints for demo.
 from __future__ import annotations
 
 from pydantic import BaseModel, EmailStr, Field
-from fastapi import APIRouter, HTTPException, status, Depends
+from fastapi import APIRouter, HTTPException, status, Depends, Request
 
 from app.services.auth import (
     create_user,
@@ -15,6 +15,7 @@ from app.services.auth import (
     get_current_user,
 )
 from app.services.utils import get_logger
+from app.middleware.rate_limit import rate_limit_login
 
 
 logger = get_logger(__name__)
@@ -78,10 +79,15 @@ def signup(req: SignupRequest):
 
 
 @router.post("/login", response_model=AuthResponse)
-def login(req: LoginRequest):
+async def login(req: LoginRequest, request: Request):
     """
     Authenticate user and return access token.
+    
+    Rate limited: 10 attempts per minute per IP (anti brute-force).
     """
+    # Rate limit check (anti brute-force)
+    await rate_limit_login(request)
+    
     user = authenticate_user(req.email, req.password)
     
     if not user:

@@ -2,14 +2,15 @@
 
 import { Button } from "@/components/ui/button"
 import { ArrowRight, Search, Shield } from "lucide-react"
+import { StatBanner } from "@/components/stat-banner"
 
 export function HeroSection() {
   return (
-    <section className="relative pt-32 pb-24 lg:pt-44 lg:pb-36 overflow-hidden">
+    <section className="relative pt-32 pb-12 lg:pt-44 lg:pb-16 overflow-hidden">
       {/* Multi-layer gradient background like AlliAI */}
       <div className="absolute inset-0">
         {/* Base gradient - lavender to cream */}
-        <div className="absolute inset-0 bg-gradient-to-br from-indigo-50/90 via-background to-amber-50/70" />
+        <div className="absolute inset-0 bg-linear-to-br from-indigo-50/90 via-background to-amber-50/70" />
         {/* Accent blob left */}
         <div className="absolute -top-24 -left-24 w-96 h-96 bg-indigo-100/50 rounded-full blur-3xl" />
         {/* Accent blob right */}
@@ -59,7 +60,7 @@ export function HeroSection() {
           </div>
           
           {/* CTAs */}
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-4">
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-16">
             <Button size="lg" className="text-base px-8 h-14 font-semibold rounded-xl shadow-sm">
               Start Free Audit
               <ArrowRight className="w-4 h-4 ml-2" />
@@ -70,6 +71,9 @@ export function HeroSection() {
           </div>
         </div>
       </div>
+      
+      {/* Striking stat banner below hero */}
+      <StatBanner />
     </section>
   )
 }

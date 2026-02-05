@@ -14,12 +14,14 @@ from app.services.pages import (
     DuplicateUrlError,
     create_page,
     get_page_by_id,
+    get_page_access_info_by_id,
     get_page_html_by_id,
     list_pages,
 )
 from app.services.auth import get_current_user
 from app.services.projects import ensure_user_has_access
 from app.services.utils import normalize_url
+from app.api.deps import rate_limit_current_user
 
 router = APIRouter(prefix="/pages", tags=["pages"])
 
@@ -79,6 +81,7 @@ def list_pages_endpoint(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
 ):
     """List pages for a project. Requires JWT auth and project access."""
     # Verify user has access to this project
@@ -98,20 +101,24 @@ def get_page_endpoint(
     current_user: dict = Depends(get_current_user),
 ):
     """Get a page by ID. Verifies user owns the project this page belongs to."""
+    # Fast access check first (avoid loading heavy HTML for unauthorized users)
     try:
-        doc = get_page_by_id(page_id)
+        access_info = get_page_access_info_by_id(page_id)
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid page id")
 
-    if doc is None:
+    if access_info is None:
         raise HTTPException(status_code=404, detail="Page not found")
 
-    # Verify user has access to this page's project
-    project_id = doc.get("project_id")
+    project_id = access_info.get("project_id")
     if not project_id:
         raise HTTPException(status_code=403, detail="Page has no project association")
     ensure_user_has_access(current_user["id"], project_id)
 
+    # Load full doc (authorized)
+    doc = get_page_by_id(page_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Page not found")
     return doc
 
 
@@ -119,26 +126,25 @@ def get_page_endpoint(
 def get_page_html_endpoint(
     page_id: str,
     current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
 ):
     """Get page HTML by ID. Verifies user owns the project this page belongs to."""
-    # First get full page to check project ownership
+    # Access check first (avoid loading heavy HTML for unauthorized users)
     try:
-        full_doc = get_page_by_id(page_id)
+        access_info = get_page_access_info_by_id(page_id)
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid page id")
 
-    if full_doc is None:
+    if access_info is None:
         raise HTTPException(status_code=404, detail="Page not found")
 
-    # Verify user has access to this page's project
-    project_id = full_doc.get("project_id")
+    project_id = access_info.get("project_id")
     if not project_id:
         raise HTTPException(status_code=403, detail="Page has no project association")
     ensure_user_has_access(current_user["id"], project_id)
 
-    # Return only url + html (lighter payload)
-    return {
-        "id": full_doc["id"],
-        "url": full_doc["url"],
-        "html": full_doc["html"],
-    }
+    page = get_page_html_by_id(page_id)
+    if page is None:
+        raise HTTPException(status_code=404, detail="Page not found")
+
+    return {"id": page["id"], "url": page["url"], "html": page["html"]}

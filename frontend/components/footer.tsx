@@ -9,9 +9,9 @@ export function Footer() {
           <div className="col-span-2 md:col-span-1">
             <Link href="/" className="flex items-center gap-2 mb-4">
               <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center">
-                <span className="text-primary-foreground font-bold text-sm">SM</span>
+                <span className="text-primary-foreground font-bold text-base">1</span>
               </div>
-              <span className="font-semibold text-foreground text-lg">SEO Master</span>
+              <span className="font-semibold text-foreground text-lg">Click SEO</span>
             </Link>
             <p className="text-sm text-muted-foreground">
               Enterprise SEO platform for revenue-driven optimization.
@@ -94,7 +94,7 @@ export function Footer() {
         
         <div className="border-t border-border pt-8 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p className="text-sm text-muted-foreground">
-            © {new Date().getFullYear()} SEO Master. All rights reserved.
+            © {new Date().getFullYear()} Galylio. All rights reserved.
           </p>
           <div className="flex items-center gap-4">
             <Link href="#" className="text-muted-foreground hover:text-foreground transition-colors">

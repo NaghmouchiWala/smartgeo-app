@@ -13,6 +13,8 @@ from urllib.parse import urlparse, urlunparse
 from bson import ObjectId
 from bson.errors import InvalidId
 
+from app.services.log_context import ContextFilter
+
 
 # --- Logging setup ---
 # Use __name__ for module-level loggers in other files:
@@ -27,10 +29,15 @@ def get_logger(name: str) -> logging.Logger:
     logger = logging.getLogger(name)
     if not logger.handlers:
         handler = logging.StreamHandler()
-        handler.setFormatter(logging.Formatter(
-            "[%(asctime)s] [%(levelname)s] [%(name)s] %(message)s",
-            datefmt="%Y-%m-%d %H:%M:%S",
-        ))
+        handler.addFilter(ContextFilter())
+        handler.setFormatter(
+            logging.Formatter(
+                "[%(asctime)s] [%(levelname)s] [%(name)s] "
+                "[rid=%(request_id)s uid=%(user_id)s pid=%(project_id)s] "
+                "%(message)s",
+                datefmt="%Y-%m-%d %H:%M:%S",
+            )
+        )
         logger.addHandler(handler)
         logger.setLevel(logging.INFO)
     return logger

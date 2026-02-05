@@ -11,7 +11,7 @@ const faqs = [
   {
     question: "Do you apply changes automatically?",
     answer:
-      "No. SEO Master never applies changes without your explicit approval. Every recommendation passes through a validation queue where you can review, approve, or reject each action. You maintain full control over what gets deployed to your site.",
+      "No. 1Click SEO never applies changes without your explicit approval. Every recommendation passes through a validation queue where you can review, approve, or reject each action. You maintain full control over what gets deployed to your site.",
   },
   {
     question: "Which CMS platforms are supported?",
@@ -26,7 +26,7 @@ const faqs = [
   {
     question: "Is this based on generative AI?",
     answer:
-      "No. SEO Master uses deterministic rules and lightweight NLP for analysis—not generative AI. We don't generate content or make unpredictable changes. Every recommendation is based on established SEO best practices with transparent, explainable scoring.",
+      "No. 1Click SEO uses deterministic rules and lightweight NLP for analysis—not generative AI. We don't generate content or make unpredictable changes. Every recommendation is based on established SEO best practices with transparent, explainable scoring.",
   },
 ]
 
@@ -39,7 +39,7 @@ export function FAQSection() {
             Frequently asked questions
           </h2>
           <p className="text-lg text-muted-foreground">
-            Everything you need to know about SEO Master.
+            Everything you need to know about 1Click SEO.
           </p>
         </div>
         

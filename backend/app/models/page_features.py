@@ -13,6 +13,7 @@ def utc_now() -> datetime:
 class PageFeatures:
     page_id: str
     url: str
+    project_id: str
 
     extracted_at: datetime = field(default_factory=utc_now)
     parser_version: str = "1.2"  # bump
@@ -62,6 +63,7 @@ class PageFeatures:
         return {
             "page_id": self.page_id,
             "url": self.url,
+            "project_id": self.project_id,
             "extracted_at": self.extracted_at,
             "parser_version": self.parser_version,
 
