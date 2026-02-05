@@ -174,7 +174,9 @@ Application disponible sur **http://localhost:3000**
 
 ##  Auteurs
 
-Projet de Fin d''Études  ESPRIT 2025-2026
+Mohamed Wassim Azaiez
+Étudiant ingénieur – Data Science & Business Intelligence
+ESPRIT – Année universitaire 2025–2026
 
 ---
 
