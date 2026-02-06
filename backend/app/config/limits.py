@@ -14,6 +14,9 @@ PLAN_LIMITS = {
         # Resource limits
         "pages_per_project": 200,
         "projects_per_user": 3,
+        "crawl_max_urls_total": 500,
+        "crawl_concurrency": 3,
+        "crawl_discovery_budget_ratio": 0.2,
     },
     "pro": {
         # Rate limits
@@ -24,6 +27,9 @@ PLAN_LIMITS = {
         # Resource limits
         "pages_per_project": 20000,
         "projects_per_user": 50,
+        "crawl_max_urls_total": 5000,
+        "crawl_concurrency": 5,
+        "crawl_discovery_budget_ratio": 0.2,
     },
 }
 
@@ -31,7 +37,7 @@ PLAN_LIMITS = {
 DEFAULT_PLAN = "free"
 
 
-def get_limit(plan: str, limit_key: str) -> int:
+def get_limit(plan: str, limit_key: str):
     """Get a specific limit for a plan with fallback to free tier."""
     plan_config = PLAN_LIMITS.get(plan, PLAN_LIMITS["free"])
     return plan_config.get(limit_key, PLAN_LIMITS["free"].get(limit_key, 0))

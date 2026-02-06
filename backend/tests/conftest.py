@@ -35,6 +35,8 @@ def test_env() -> Iterator[dict[str, str]]:
         "ALLOWED_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000",
         # Intentionally invalid to make rate limiter fail-open in dev during tests.
         "REDIS_URL": "redis://localhost:6390/0",
+        # Keep integration tests deterministic unless a test explicitly enables worker behavior.
+        "CRAWL_WORKER_ENABLED": "0",
     }
 
     for k, v in env.items():

@@ -213,6 +213,50 @@ def ensure_indexes() -> None:
             name="ix_projects_created_at_desc",
         )
 
+        # ----------------------------------------------------------------
+        # Crawl jobs (Sprint 5)
+        # ----------------------------------------------------------------
+        crawl_jobs = db["crawl_jobs"]
+        crawl_jobs.create_index(
+            [("project_id", ASCENDING), ("created_at", DESCENDING)],
+            name="ix_crawl_jobs_project_id_created_at_desc",
+        )
+        crawl_jobs.create_index(
+            [("status", ASCENDING), ("updated_at", DESCENDING)],
+            name="ix_crawl_jobs_status_updated_at_desc",
+        )
+        crawl_jobs.create_index(
+            [("project_id", ASCENDING)],
+            unique=True,
+            partialFilterExpression={"status": {"$in": ["QUEUED", "RUNNING"]}},
+            name="ux_crawl_jobs_project_active",
+        )
+
+        crawl_queue = db["crawl_job_urls"]
+        crawl_queue.create_index(
+            [("job_id", ASCENDING), ("url_key", ASCENDING)],
+            unique=True,
+            name="ux_crawl_queue_job_id_url_key",
+        )
+        crawl_queue.create_index(
+            [
+                ("job_id", ASCENDING),
+                ("state", ASCENDING),
+                ("next_retry_at", ASCENDING),
+                ("priority", DESCENDING),
+                ("updated_at", ASCENDING),
+            ],
+            name="ix_crawl_queue_claim",
+        )
+        crawl_queue.create_index(
+            [("job_id", ASCENDING), ("state", ASCENDING), ("updated_at", DESCENDING)],
+            name="ix_crawl_queue_job_state_updated_at_desc",
+        )
+        crawl_queue.create_index(
+            [("job_id", ASCENDING), ("sources", ASCENDING), ("state", ASCENDING)],
+            name="ix_crawl_queue_job_sources_state",
+        )
+
         logger.info("All indexes ensured successfully")
 
     except PyMongoError as e:

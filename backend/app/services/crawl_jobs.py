@@ -1,0 +1,357 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+
+from pymongo import DESCENDING, ReturnDocument
+from pymongo.collection import Collection
+from pymongo.database import Database
+from pymongo.errors import DuplicateKeyError
+
+from app.config.limits import get_limit
+from app.services.mongo import get_db
+from app.services.utils import validate_object_id
+
+
+COLLECTION = "crawl_jobs"
+
+STATUS_QUEUED = "QUEUED"
+STATUS_RUNNING = "RUNNING"
+STATUS_DONE = "DONE"
+STATUS_FAILED = "FAILED"
+STATUS_CANCELLED = "CANCELLED"
+
+TERMINAL_STATUSES = {STATUS_DONE, STATUS_FAILED, STATUS_CANCELLED}
+
+JOB_HEARTBEAT_SECONDS = 15
+JOB_LEASE_SECONDS = 90
+
+
+def _col(db: Optional[Database] = None) -> Collection:
+    database = db if db is not None else get_db()
+    return database[COLLECTION]
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _build_default_config(plan: str, base_url: str) -> dict[str, Any]:
+    return {
+        "max_urls_total": get_limit(plan, "crawl_max_urls_total"),
+        "max_depth": 3,
+        "concurrency": get_limit(plan, "crawl_concurrency"),
+        "allow_subdomains": False,
+        "respect_robots": True,
+        "sitemap_only": False,
+        "crawl_discovery_budget_ratio": get_limit(plan, "crawl_discovery_budget_ratio"),
+        "params_policy": {
+            "mode": "allowlist",
+            "allow_params": ["page", "p", "paged"],
+            "pagination_max": 10,
+        },
+        "seed_url": base_url,
+    }
+
+
+def _empty_stats() -> dict[str, Any]:
+    return {
+        "discovered_total": 0,
+        "queued_total": 0,
+        "fetched_ok": 0,
+        "failed": 0,
+        "skipped": 0,
+        "extracted_done": 0,
+        "audits_done": 0,
+        "actions_created": 0,
+        "sitemap_discovered": 0,
+        "crawl_discovered": 0,
+        "noise_rejected_count": 0,
+        "missing_from_sitemap_count": 0,
+        "not_crawlable_from_sitemap_count": 0,
+        "consecutive_fail": 0,
+    }
+
+
+def create_crawl_job(
+    *,
+    project_id: str,
+    created_by_user_id: str,
+    plan: str,
+    base_url: str,
+    payload: dict[str, Any],
+    db: Optional[Database] = None,
+) -> dict[str, Any]:
+    validate_object_id(project_id, "project_id")
+    validate_object_id(created_by_user_id, "created_by_user_id")
+
+    config = _build_default_config(plan, base_url)
+    plan_max_urls = int(get_limit(plan, "crawl_max_urls_total"))
+    plan_max_concurrency = int(get_limit(plan, "crawl_concurrency"))
+
+    strategy = str(payload.get("strategy", "HYBRID")).upper()
+    if strategy not in {"HYBRID", "SITEMAP_ONLY"}:
+        raise ValueError("Invalid crawl strategy")
+
+    if payload.get("max_urls_total") is not None:
+        max_urls_total = int(payload["max_urls_total"])
+        config["max_urls_total"] = max(10, min(max_urls_total, plan_max_urls))
+
+    if payload.get("max_depth") is not None:
+        config["max_depth"] = max(0, min(int(payload["max_depth"]), 10))
+
+    if payload.get("concurrency") is not None:
+        concurrency = int(payload["concurrency"])
+        config["concurrency"] = max(1, min(concurrency, plan_max_concurrency))
+
+    if payload.get("allow_subdomains") is not None:
+        config["allow_subdomains"] = bool(payload["allow_subdomains"])
+
+    if payload.get("respect_robots") is not None:
+        config["respect_robots"] = bool(payload["respect_robots"])
+
+    if payload.get("sitemap_only") is not None:
+        config["sitemap_only"] = bool(payload["sitemap_only"])
+        if config["sitemap_only"]:
+            strategy = "SITEMAP_ONLY"
+
+    if payload.get("crawl_discovery_budget_ratio") is not None:
+        ratio = float(payload["crawl_discovery_budget_ratio"])
+        config["crawl_discovery_budget_ratio"] = max(0.0, min(ratio, 1.0))
+
+    if payload.get("params_policy") is not None:
+        params_policy = payload.get("params_policy") or {}
+        allow_params_raw = params_policy.get("allow_params") or ["page", "p", "paged"]
+        allow_params = sorted(
+            {
+                str(value).strip().lower()
+                for value in allow_params_raw
+                if str(value).strip()
+            }
+        )
+        pagination_max = int(params_policy.get("pagination_max", 10))
+        config["params_policy"] = {
+            "mode": "allowlist",
+            "allow_params": allow_params or ["page", "p", "paged"],
+            "pagination_max": max(1, min(pagination_max, 100)),
+        }
+    now = _utc_now()
+    doc: dict[str, Any] = {
+        "project_id": project_id,
+        "created_by_user_id": created_by_user_id,
+        "status": STATUS_QUEUED,
+        "strategy": strategy,
+        "seed_url": config["seed_url"],
+        "config": config,
+        "stats": _empty_stats(),
+        "errors_sample": [],
+        "missing_from_sitemap_sample": [],
+        "not_crawlable_from_sitemap_sample": [],
+        "created_at": now,
+        "updated_at": now,
+        "started_at": None,
+        "finished_at": None,
+        "cancel_requested_at": None,
+        "locked_by": None,
+        "lease_expires_at": None,
+        "heartbeat_at": None,
+    }
+
+    try:
+        result = _col(db).insert_one(doc)
+    except DuplicateKeyError as exc:
+        raise ValueError("A crawl job is already active for this project") from exc
+
+    doc["id"] = str(result.inserted_id)
+    return doc
+
+
+def list_crawl_jobs(
+    *,
+    project_id: str,
+    limit: int = 20,
+    offset: int = 0,
+    db: Optional[Database] = None,
+) -> list[dict[str, Any]]:
+    validate_object_id(project_id, "project_id")
+    cursor = (
+        _col(db)
+        .find({"project_id": project_id})
+        .sort("created_at", DESCENDING)
+        .skip(offset)
+        .limit(limit)
+    )
+    docs: list[dict[str, Any]] = []
+    for doc in cursor:
+        doc["id"] = str(doc.pop("_id"))
+        docs.append(doc)
+    return docs
+
+
+def get_crawl_job(
+    *,
+    project_id: str,
+    job_id: str,
+    db: Optional[Database] = None,
+) -> dict[str, Any] | None:
+    validate_object_id(project_id, "project_id")
+    oid = validate_object_id(job_id, "job_id")
+    doc = _col(db).find_one({"_id": oid, "project_id": project_id})
+    if doc is None:
+        return None
+    doc["id"] = str(doc.pop("_id"))
+    return doc
+
+
+def request_cancel_crawl_job(
+    *,
+    project_id: str,
+    job_id: str,
+    db: Optional[Database] = None,
+) -> dict[str, Any] | None:
+    validate_object_id(project_id, "project_id")
+    oid = validate_object_id(job_id, "job_id")
+    now = _utc_now()
+    doc = _col(db).find_one_and_update(
+        {
+            "_id": oid,
+            "project_id": project_id,
+            "status": {"$nin": list(TERMINAL_STATUSES)},
+        },
+        {"$set": {"cancel_requested_at": now, "updated_at": now}},
+        return_document=ReturnDocument.AFTER,
+    )
+    if doc is None:
+        return None
+    doc["id"] = str(doc.pop("_id"))
+    return doc
+
+
+def claim_next_job(
+    *,
+    worker_id: str,
+    db: Optional[Database] = None,
+) -> dict[str, Any] | None:
+    now = _utc_now()
+    lease_until = now + timedelta(seconds=JOB_LEASE_SECONDS)
+    query = {
+        "$or": [
+            {"status": STATUS_QUEUED},
+            {
+                "status": STATUS_RUNNING,
+                "lease_expires_at": {"$lt": now},
+            },
+        ]
+    }
+    update = {
+        "$set": {
+            "status": STATUS_RUNNING,
+            "locked_by": worker_id,
+            "lease_expires_at": lease_until,
+            "heartbeat_at": now,
+            "updated_at": now,
+            "started_at": now,
+        }
+    }
+    doc = _col(db).find_one_and_update(
+        query,
+        update,
+        sort=[("created_at", 1)],
+        return_document=ReturnDocument.AFTER,
+    )
+    if doc is None:
+        return None
+    doc["id"] = str(doc.pop("_id"))
+    return doc
+
+
+def heartbeat_job(*, job_id: str, worker_id: str, db: Optional[Database] = None) -> bool:
+    oid = validate_object_id(job_id, "job_id")
+    now = _utc_now()
+    lease_until = now + timedelta(seconds=JOB_LEASE_SECONDS)
+    updated = _col(db).update_one(
+        {"_id": oid, "status": STATUS_RUNNING, "locked_by": worker_id},
+        {
+            "$set": {
+                "heartbeat_at": now,
+                "lease_expires_at": lease_until,
+                "updated_at": now,
+            }
+        },
+    )
+    return updated.modified_count == 1
+
+
+def is_cancel_requested(*, job_id: str, db: Optional[Database] = None) -> bool:
+    oid = validate_object_id(job_id, "job_id")
+    doc = _col(db).find_one({"_id": oid}, {"cancel_requested_at": 1})
+    return bool(doc and doc.get("cancel_requested_at"))
+
+
+def increment_job_stats(
+    *,
+    job_id: str,
+    increments: dict[str, int],
+    db: Optional[Database] = None,
+) -> None:
+    oid = validate_object_id(job_id, "job_id")
+    now = _utc_now()
+    inc_payload = {f"stats.{key}": value for key, value in increments.items()}
+    _col(db).update_one({"_id": oid}, {"$inc": inc_payload, "$set": {"updated_at": now}})
+
+
+def set_job_stats(
+    *,
+    job_id: str,
+    values: dict[str, Any],
+    db: Optional[Database] = None,
+) -> None:
+    oid = validate_object_id(job_id, "job_id")
+    now = _utc_now()
+    set_payload = {f"stats.{key}": value for key, value in values.items()}
+    set_payload["updated_at"] = now
+    _col(db).update_one({"_id": oid}, {"$set": set_payload})
+
+
+def append_error_sample(
+    *,
+    job_id: str,
+    error_item: dict[str, Any],
+    db: Optional[Database] = None,
+) -> None:
+    oid = validate_object_id(job_id, "job_id")
+    _col(db).update_one(
+        {"_id": oid},
+        {
+            "$push": {
+                "errors_sample": {
+                    "$each": [error_item],
+                    "$slice": -50,
+                }
+            },
+            "$set": {"updated_at": _utc_now()},
+        },
+    )
+
+
+def finalize_job(
+    *,
+    job_id: str,
+    status: str,
+    db: Optional[Database] = None,
+) -> bool:
+    oid = validate_object_id(job_id, "job_id")
+    now = _utc_now()
+    result = _col(db).update_one(
+        {"_id": oid, "status": STATUS_RUNNING},
+        {
+            "$set": {
+                "status": status,
+                "finished_at": now,
+                "updated_at": now,
+                "lease_expires_at": None,
+                "locked_by": None,
+            }
+        },
+    )
+    return result.modified_count == 1

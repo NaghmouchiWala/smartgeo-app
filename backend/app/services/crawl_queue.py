@@ -1,0 +1,319 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional
+
+from pymongo import ASCENDING, ReturnDocument
+from pymongo.collection import Collection
+from pymongo.database import Database
+
+from app.services.mongo import get_db
+from app.services.utils import validate_object_id
+from app.services.url_policy import compute_url_priority, make_url_key, normalize_candidate_url
+
+
+COLLECTION = "crawl_job_urls"
+
+URL_STATE_PENDING = "PENDING"
+URL_STATE_FETCHING = "FETCHING"
+URL_STATE_FETCHED = "FETCHED"
+URL_STATE_EXTRACTED = "EXTRACTED"
+URL_STATE_AUDITED = "AUDITED"
+URL_STATE_ACTIONED = "ACTIONED"
+URL_STATE_FAILED = "FAILED"
+URL_STATE_SKIPPED = "SKIPPED"
+
+FETCH_ACTIVE_STATES = {URL_STATE_PENDING, URL_STATE_FETCHING}
+
+URL_LOCK_SECONDS = 120
+URL_MAX_ATTEMPTS = 3
+RETRY_BACKOFF_SECONDS = (10, 30, 120)
+
+
+def _col(db: Optional[Database] = None) -> Collection:
+    database = db if db is not None else get_db()
+    return database[COLLECTION]
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def enqueue_url(
+    *,
+    job_id: str,
+    project_id: str,
+    raw_url: str,
+    source: str,
+    depth: int,
+    params_policy: dict[str, Any],
+    db: Optional[Database] = None,
+) -> dict[str, Any] | None:
+    validate_object_id(job_id, "job_id")
+    validate_object_id(project_id, "project_id")
+    normalized = normalize_candidate_url(raw_url)
+    if not normalized:
+        return None
+
+    url_key = make_url_key(
+        normalized,
+        allow_params=params_policy.get("allow_params", []),
+        pagination_max=params_policy.get("pagination_max", 10),
+    )
+    now = _utc_now()
+    priority = compute_url_priority(
+        url=normalized,
+        depth=depth,
+        source=source,
+        has_query=("?" in normalized),
+    )
+
+    doc = _col(db).find_one_and_update(
+        {"job_id": job_id, "url_key": url_key},
+        {
+            "$setOnInsert": {
+                "job_id": job_id,
+                "project_id": project_id,
+                "url": raw_url,
+                "url_normalized": normalized,
+                "url_key": url_key,
+                "state": URL_STATE_PENDING,
+                "depth": depth,
+                "priority": priority,
+                "attempts": 0,
+                "next_retry_at": now,
+                "http_status": None,
+                "content_type": None,
+                "content_length": None,
+                "url_fetched": None,
+                "error_code": None,
+                "error_detail": None,
+                "page_id": None,
+                "discovered_at": now,
+                "locked_by": None,
+                "locked_until": None,
+            },
+            "$set": {"updated_at": now},
+            "$addToSet": {"sources": source},
+        },
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    if doc is None:
+        return None
+    doc["id"] = str(doc.pop("_id"))
+    return doc
+
+
+def claim_next_url(
+    *,
+    job_id: str,
+    worker_id: str,
+    db: Optional[Database] = None,
+) -> dict[str, Any] | None:
+    now = _utc_now()
+    lock_until = now + timedelta(seconds=URL_LOCK_SECONDS)
+    doc = _col(db).find_one_and_update(
+        {
+            "job_id": job_id,
+            "state": URL_STATE_PENDING,
+            "next_retry_at": {"$lte": now},
+            "$or": [{"locked_until": None}, {"locked_until": {"$lt": now}}],
+        },
+        {
+            "$set": {
+                "state": URL_STATE_FETCHING,
+                "locked_by": worker_id,
+                "locked_until": lock_until,
+                "updated_at": now,
+            },
+            "$inc": {"attempts": 1},
+        },
+        sort=[("priority", -1), ("updated_at", ASCENDING)],
+        return_document=ReturnDocument.AFTER,
+    )
+    if doc is None:
+        return None
+    doc["id"] = str(doc.pop("_id"))
+    return doc
+
+
+def renew_url_lock(
+    *,
+    job_id: str,
+    url_key: str,
+    worker_id: str,
+    db: Optional[Database] = None,
+) -> None:
+    now = _utc_now()
+    _col(db).update_one(
+        {"job_id": job_id, "url_key": url_key, "locked_by": worker_id},
+        {"$set": {"locked_until": now + timedelta(seconds=URL_LOCK_SECONDS), "updated_at": now}},
+    )
+
+
+def transition_url_state(
+    *,
+    job_id: str,
+    url_key: str,
+    state: str,
+    worker_id: str,
+    extra: dict[str, Any] | None = None,
+    keep_lock: bool = True,
+    db: Optional[Database] = None,
+) -> None:
+    now = _utc_now()
+    payload = {"state": state, "updated_at": now}
+    if extra:
+        payload.update(extra)
+    if keep_lock:
+        payload["locked_until"] = now + timedelta(seconds=URL_LOCK_SECONDS)
+        payload["locked_by"] = worker_id
+    else:
+        payload["locked_until"] = None
+        payload["locked_by"] = None
+    _col(db).update_one({"job_id": job_id, "url_key": url_key}, {"$set": payload})
+
+
+def mark_retry_or_fail(
+    *,
+    job_id: str,
+    url_key: str,
+    attempts: int,
+    error_code: str,
+    error_detail: str,
+    retryable: bool,
+    db: Optional[Database] = None,
+) -> str:
+    now = _utc_now()
+    if retryable and attempts < URL_MAX_ATTEMPTS:
+        backoff = RETRY_BACKOFF_SECONDS[min(attempts - 1, len(RETRY_BACKOFF_SECONDS) - 1)]
+        _col(db).update_one(
+            {"job_id": job_id, "url_key": url_key},
+            {
+                "$set": {
+                    "state": URL_STATE_PENDING,
+                    "next_retry_at": now + timedelta(seconds=backoff),
+                    "error_code": error_code,
+                    "error_detail": error_detail[:500],
+                    "updated_at": now,
+                    "locked_by": None,
+                    "locked_until": None,
+                }
+            },
+        )
+        return URL_STATE_PENDING
+
+    _col(db).update_one(
+        {"job_id": job_id, "url_key": url_key},
+        {
+            "$set": {
+                "state": URL_STATE_FAILED,
+                "error_code": error_code,
+                "error_detail": error_detail[:500],
+                "updated_at": now,
+                "locked_by": None,
+                "locked_until": None,
+            }
+        },
+    )
+    return URL_STATE_FAILED
+
+
+def mark_skipped(
+    *,
+    job_id: str,
+    url_key: str,
+    error_code: str,
+    error_detail: str = "",
+    extra: dict[str, Any] | None = None,
+    db: Optional[Database] = None,
+) -> None:
+    now = _utc_now()
+    payload: dict[str, Any] = {
+        "state": URL_STATE_SKIPPED,
+        "error_code": error_code,
+        "error_detail": error_detail[:500] if error_detail else None,
+        "updated_at": now,
+        "locked_by": None,
+        "locked_until": None,
+    }
+    if extra:
+        payload.update(extra)
+    _col(db).update_one({"job_id": job_id, "url_key": url_key}, {"$set": payload})
+
+
+def pending_or_fetching_count(*, job_id: str, db: Optional[Database] = None) -> int:
+    return _col(db).count_documents({"job_id": job_id, "state": {"$in": list(FETCH_ACTIVE_STATES)}})
+
+
+def count_job_urls(*, job_id: str, db: Optional[Database] = None) -> int:
+    return _col(db).count_documents({"job_id": job_id})
+
+
+def list_job_errors(
+    *,
+    job_id: str,
+    limit: int,
+    offset: int,
+    db: Optional[Database] = None,
+) -> list[dict[str, Any]]:
+    cursor = (
+        _col(db)
+        .find({"job_id": job_id, "state": {"$in": [URL_STATE_FAILED, URL_STATE_SKIPPED]}})
+        .sort("updated_at", -1)
+        .skip(offset)
+        .limit(limit)
+    )
+    rows: list[dict[str, Any]] = []
+    for doc in cursor:
+        doc["id"] = str(doc.pop("_id"))
+        rows.append(doc)
+    return rows
+
+
+def list_job_urls(
+    *,
+    job_id: str,
+    limit: int,
+    offset: int,
+    state: str | None = None,
+    source: str | None = None,
+    db: Optional[Database] = None,
+) -> list[dict[str, Any]]:
+    query: dict[str, Any] = {"job_id": job_id}
+    if state:
+        query["state"] = state
+    if source:
+        query["sources"] = source
+    cursor = _col(db).find(query).sort("updated_at", -1).skip(offset).limit(limit)
+    rows: list[dict[str, Any]] = []
+    for doc in cursor:
+        doc["id"] = str(doc.pop("_id"))
+        rows.append(doc)
+    return rows
+
+
+def compute_coverage_stats(*, job_id: str, db: Optional[Database] = None) -> dict[str, int | float]:
+    col = _col(db)
+    missing_from_sitemap = col.count_documents(
+        {
+            "job_id": job_id,
+            "$and": [{"sources": "CRAWL"}, {"sources": {"$ne": "SITEMAP"}}],
+        }
+    )
+    not_crawlable_from_sitemap = col.count_documents(
+        {
+            "job_id": job_id,
+            "sources": "SITEMAP",
+            "state": {"$in": [URL_STATE_FAILED, URL_STATE_SKIPPED]},
+        }
+    )
+    total = col.count_documents({"job_id": job_id})
+    skipped = col.count_documents({"job_id": job_id, "state": URL_STATE_SKIPPED})
+    noise_ratio = float(skipped / total) if total else 0.0
+    return {
+        "missing_from_sitemap_count": missing_from_sitemap,
+        "not_crawlable_from_sitemap_count": not_crawlable_from_sitemap,
+        "noise_ratio": noise_ratio,
+    }

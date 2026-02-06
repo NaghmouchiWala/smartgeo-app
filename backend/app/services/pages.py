@@ -3,11 +3,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Optional
+from hashlib import sha256
 
 from pymongo import DESCENDING
 from pymongo.collection import Collection
 from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError
+from pymongo import ReturnDocument
 
 from app.models.page import Page
 from app.services.mongo import get_db
@@ -169,6 +171,55 @@ def get_page_by_url(
 
     doc["id"] = str(doc.pop("_id"))
     return doc
+
+
+def upsert_page_latest(
+    *,
+    project_id: str,
+    url: str,
+    html: str,
+    source: str,
+    status_code: int | None,
+    url_requested: str | None,
+    url_fetched: str | None,
+    content_type: str | None,
+    content_length: int | None,
+    html_truncated: bool,
+    html_sha256: str | None = None,
+    db: Optional[Database] = None,
+) -> str:
+    """
+    Upsert latest page snapshot by (project_id, url).
+    Used by crawl pipeline to make scans rerunnable and idempotent.
+    """
+    validate_object_id(project_id, "project_id")
+    now = utc_now()
+    col = _collection(db)
+    digest = html_sha256 or sha256(html.encode("utf-8", errors="ignore")).hexdigest()
+
+    doc = col.find_one_and_update(
+        {"project_id": project_id, "url": url},
+        {
+            "$setOnInsert": {"created_at": now},
+            "$set": {
+                "url": url,
+                "project_id": project_id,
+                "html": html,
+                "source": source,
+                "status_code": status_code,
+                "url_requested": url_requested,
+                "url_fetched": url_fetched,
+                "content_type": content_type,
+                "content_length": content_length,
+                "html_truncated": html_truncated,
+                "html_sha256": digest,
+                "updated_at": now,
+            },
+        },
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    return str(doc["_id"])
 
 
 def list_pages(
