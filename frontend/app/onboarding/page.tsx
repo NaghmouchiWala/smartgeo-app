@@ -2,7 +2,7 @@
 
 import React from "react"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
@@ -12,6 +12,27 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { fetchJSON } from "@/lib/api-client"
 import { getUser, setProjectId, isAuthenticated, logout, getProjectId } from "@/lib/auth"
 import { ArrowRight, Globe } from "lucide-react"
+import { QuickScanProgress } from "@/components/quick-scan-progress"
+import { OnboardingSteps, type VisualStepId } from "@/components/onboarding-steps"
+
+type OnboardingStep = "PROJECT_CREATED" | "SCAN_RUNNING" | "SCAN_DONE" | "SCAN_FAILED" | "READY"
+
+type OnboardingStatus = {
+  step: OnboardingStep
+  progress: number
+  error?: string | null
+  job_id?: string | null
+  pages_scanned?: number
+  actions_generated?: number
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+const toVisualStep = (isBootstrapping: boolean, scanStep: OnboardingStep): VisualStepId => {
+  if (!isBootstrapping) return "WEBSITE"
+  if (scanStep === "SCAN_DONE" || scanStep === "READY") return "READY"
+  return "SCAN"
+}
 
 export default function OnboardingPage() {
   const router = useRouter()
@@ -22,8 +43,24 @@ export default function OnboardingPage() {
   const [error, setError] = useState("")
   const [user, setUser] = useState<{ name: string; email: string } | null>(null)
   const [isInitializing, setIsInitializing] = useState(true)
+  const [scanStep, setScanStep] = useState<OnboardingStep>("PROJECT_CREATED")
+  const [scanProgress, setScanProgress] = useState(0)
+  const [scanError, setScanError] = useState<string | null>(null)
+  const [pagesScanned, setPagesScanned] = useState(0)
+  const [actionsGenerated, setActionsGenerated] = useState(0)
+  const mountedRef = useRef(true)
 
   useEffect(() => {
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    const isSwitchMode =
+      typeof window !== "undefined" &&
+      new URLSearchParams(window.location.search).get("mode") === "switch"
+
     // Check if user is authenticated
     if (!isAuthenticated()) {
       router.push("/login")
@@ -31,8 +68,16 @@ export default function OnboardingPage() {
     }
 
     // If user already has a project in localStorage, skip onboarding
-    if (getProjectId()) {
+    // unless we're explicitly switching website from dashboard.
+    if (!isSwitchMode && getProjectId()) {
       router.push("/dashboard")
+      return
+    }
+
+    if (isSwitchMode) {
+      const currentUser = getUser()
+      setUser(currentUser)
+      setIsInitializing(false)
       return
     }
 
@@ -68,6 +113,43 @@ export default function OnboardingPage() {
       return true
     } catch {
       return false
+    }
+  }
+
+  const monitorQuickScan = async (projectId: string) => {
+    // Max 5 minutes polling (100 * 3s)
+    for (let i = 0; i < 100; i += 1) {
+      const statusRes = await fetchJSON<OnboardingStatus>(`/projects/${projectId}/onboarding-status`)
+      if (!mountedRef.current) return
+
+      if (!statusRes.error && statusRes.data) {
+        const data = statusRes.data
+        setScanStep(data.step)
+        setScanProgress(data.progress ?? 0)
+        setScanError(data.error ?? null)
+        setPagesScanned(data.pages_scanned ?? 0)
+        setActionsGenerated(data.actions_generated ?? 0)
+
+        if (data.step === "SCAN_DONE" || data.step === "READY") {
+          await sleep(800)
+          if (mountedRef.current) {
+            router.push("/dashboard")
+          }
+          return
+        }
+
+        if (data.step === "SCAN_FAILED") {
+          return
+        }
+      }
+
+      await sleep(3000)
+      if (!mountedRef.current) return
+    }
+
+    // Timeout fallback: don't block user onboarding forever.
+    if (mountedRef.current) {
+      router.push("/dashboard")
     }
   }
 
@@ -123,23 +205,30 @@ export default function OnboardingPage() {
       // Store project ID
       setProjectId(data.id)
 
-      // Bootstrap the project (fetch homepage, create initial data)
+      // Launch quick scan for fast activation in Sprint 6A.
       setIsBootstrapping(true)
-      const bootstrapRes = await fetchJSON(`/projects/${data.id}/bootstrap`, undefined, {
+      setScanStep("SCAN_RUNNING")
+      setScanProgress(0)
+      setScanError(null)
+      setPagesScanned(0)
+      setActionsGenerated(0)
+
+      const quickScanRes = await fetchJSON(`/projects/${data.id}/quick-scan`, undefined, {
         method: "POST",
       })
-      setIsBootstrapping(false)
-
-      if (bootstrapRes.error) {
-        // Non-blocking: project is created, bootstrap can be retried later
-        console.warn("Bootstrap warning:", bootstrapRes.error)
+      if (quickScanRes.error) {
+        // Non-blocking fallback: project is created, user can continue.
+        console.warn("Quick scan warning:", quickScanRes.error)
+        setIsBootstrapping(false)
+        router.push("/dashboard")
+        return
       }
 
-      // Redirect to dashboard
-      router.push("/dashboard")
+      void monitorQuickScan(data.id)
     } catch (err) {
       setError("Failed to create website. Please try again.")
       setIsLoading(false)
+      setIsBootstrapping(false)
     }
   }
 
@@ -167,89 +256,102 @@ export default function OnboardingPage() {
           </Link>
         </div>
 
-        <Card className="border-border/50 shadow-lg">
-          <CardHeader className="space-y-2">
-            <div className="flex items-center gap-2 mb-2">
-              <div className="w-8 h-8 bg-primary/10 rounded-lg flex items-center justify-center">
-                <Globe className="w-4 h-4 text-primary" />
-              </div>
-              <CardTitle className="text-2xl font-bold">Add Your Website</CardTitle>
-            </div>
-            <CardDescription>
-              {user ? `Hi ${user.name}! Let's set up your first website for SEO optimization.` : "Let's get started with your first website"}
-            </CardDescription>
-          </CardHeader>
+        <OnboardingSteps currentStep={toVisualStep(isBootstrapping, scanStep)} className="mb-4" />
 
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {error && (
-                <div className="p-3 bg-destructive/10 text-destructive border border-destructive/20 rounded-lg text-sm">
-                  {error}
+        {isBootstrapping ? (
+          <QuickScanProgress
+            step={scanStep}
+            progress={scanProgress}
+            pagesScanned={pagesScanned}
+            actionsGenerated={actionsGenerated}
+            error={scanError}
+            onContinue={() => router.push("/dashboard")}
+          />
+        ) : (
+          <Card className="border-border/50 shadow-lg">
+            <CardHeader className="space-y-2">
+              <div className="flex items-center gap-2 mb-2">
+                <div className="w-8 h-8 bg-primary/10 rounded-lg flex items-center justify-center">
+                  <Globe className="w-4 h-4 text-primary" />
                 </div>
-              )}
-
-              <div className="space-y-2">
-                <Label htmlFor="projectName" className="text-sm font-medium">
-                  Website Name
-                </Label>
-                <Input
-                  id="projectName"
-                  type="text"
-                  placeholder="My Business"
-                  value={projectName}
-                  onChange={(e) => setProjectName(e.target.value)}
-                  required
-                  className="h-10"
-                />
-                <p className="text-xs text-muted-foreground">What do you call this website?</p>
+                <CardTitle className="text-2xl font-bold">Add Your Website</CardTitle>
               </div>
+              <CardDescription>
+                {user ? `Hi ${user.name}! Let's set up your first website for SEO optimization.` : "Let's get started with your first website"}
+              </CardDescription>
+            </CardHeader>
 
-              <div className="space-y-2">
-                <Label htmlFor="baseUrl" className="text-sm font-medium">
-                  Website URL
-                </Label>
-                <Input
-                  id="baseUrl"
-                  type="text"
-                  placeholder="example.com"
-                  value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                  required
-                  className="h-10"
-                />
-                <p className="text-xs text-muted-foreground">The root domain (e.g., example.com or https://example.com)</p>
-              </div>
-
-              <Button
-                type="submit"
-                className="w-full h-11 font-semibold text-base"
-                disabled={isLoading || isBootstrapping}
-              >
-                {isBootstrapping ? "Analyzing your website..." : isLoading ? "Creating project..." : "Continue"}
-                <ArrowRight className="w-4 h-4 ml-2" />
-              </Button>
-            </form>
-
-            <div className="mt-6 pt-6 border-t border-border text-center text-sm">
-              <div className="flex items-center justify-between">
-                {user && (
-                  <span className="text-muted-foreground text-xs">
-                    Signed in as <span className="font-medium text-foreground">{user.email}</span>
-                  </span>
+            <CardContent>
+              <form onSubmit={handleSubmit} className="space-y-4">
+                {error && (
+                  <div className="p-3 bg-destructive/10 text-destructive border border-destructive/20 rounded-lg text-sm">
+                    {error}
+                  </div>
                 )}
-                <button
-                  onClick={() => {
-                    logout()
-                    router.push("/login")
-                  }}
-                  className="text-xs text-primary hover:text-primary/80 font-medium transition-colors"
+
+                <div className="space-y-2">
+                  <Label htmlFor="projectName" className="text-sm font-medium">
+                    Website Name
+                  </Label>
+                  <Input
+                    id="projectName"
+                    type="text"
+                    placeholder="My Business"
+                    value={projectName}
+                    onChange={(e) => setProjectName(e.target.value)}
+                    required
+                    className="h-10"
+                  />
+                  <p className="text-xs text-muted-foreground">What do you call this website?</p>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="baseUrl" className="text-sm font-medium">
+                    Website URL
+                  </Label>
+                  <Input
+                    id="baseUrl"
+                    type="text"
+                    placeholder="example.com"
+                    value={baseUrl}
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                    required
+                    className="h-10"
+                  />
+                  <p className="text-xs text-muted-foreground">The root domain (e.g., example.com or https://example.com)</p>
+                </div>
+
+                <Button
+                  type="submit"
+                  className="w-full h-11 font-semibold text-base"
+                  disabled={isLoading || isBootstrapping}
                 >
-                  Sign out
-                </button>
+                  {isLoading ? "Creating project..." : "Continue"}
+                  <ArrowRight className="w-4 h-4 ml-2" />
+                </Button>
+              </form>
+
+              <div className="mt-6 pt-6 border-t border-border text-center text-sm">
+                <div className="flex items-center justify-between">
+                  {user && (
+                    <span className="text-muted-foreground text-xs">
+                      Signed in as <span className="font-medium text-foreground">{user.email}</span>
+                    </span>
+                  )}
+                  <button
+                    onClick={() => {
+                      logout()
+                      router.push("/login")
+                    }}
+                    className="text-xs text-primary hover:text-primary/80 font-medium transition-colors"
+                  >
+                    Sign out
+                  </button>
+                </div>
               </div>
-            </div>
-          </CardContent>
-        </Card>
+            </CardContent>
+          </Card>
+        )}
       </div>
     </div>
   )

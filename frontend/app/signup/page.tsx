@@ -147,7 +147,7 @@ export default function SignupPage() {
                 </div>
                 <div>
                   <p className="font-semibold text-foreground mb-1">Account created successfully!</p>
-                  <p className="text-sm text-muted-foreground">Redirecting to login...</p>
+                  <p className="text-sm text-muted-foreground">Redirecting to onboarding...</p>
                 </div>
               </div>
             ) : (

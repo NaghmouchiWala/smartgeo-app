@@ -48,7 +48,7 @@ export function SearchEverywhereSection() {
               </p>
               
               <p className="text-lg leading-relaxed text-foreground/80">
-                SEO is no longer about rankings — it's about being chosen by AI at the moment of decision.
+                SEO is no longer about rankings — it&apos;s about being chosen by AI at the moment of decision.
               </p>
               
               <p className="text-lg leading-relaxed text-foreground/80">
@@ -69,7 +69,7 @@ export function SearchEverywhereSection() {
             {/* Closing - stronger emphasis */}
             <div className="space-y-3 pt-2">
               <p className="text-lg font-semibold text-foreground">
-                That's why we built an AI-first SEO platform.
+                That&apos;s why we built an AI-first SEO platform.
               </p>
               <p className="text-lg leading-relaxed text-foreground/85">
                 To help teams navigate the future of search with clarity, scale, and impact.

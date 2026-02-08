@@ -1,0 +1,323 @@
+"use client"
+
+import { useState, useEffect } from "react"
+import { useRouter, useSearchParams } from "next/navigation"
+import { Button } from "@/components/ui/button"
+import { DashboardSidebar } from "@/components/dashboard-sidebar"
+import { DashboardOverviewTab } from "@/components/dashboard-overview-tab"
+import { DashboardActionsTab } from "@/components/dashboard-actions-tab"
+import { DashboardAuditTab } from "@/components/dashboard-audit-tab"
+import { DashboardInsightsTab } from "@/components/dashboard-insights-tab"
+import { DashboardCrawlTab } from "@/components/dashboard-crawl-tab"
+import { DashboardPagesTab } from "@/components/dashboard-pages-tab"
+import { DashboardActionDrawer } from "@/components/dashboard-action-drawer"
+import { Menu } from "lucide-react"
+import {
+  clearProjectId,
+  isAuthenticated,
+  getProjectId,
+  getUser,
+  logout,
+  setProjectId as setStoredProjectId,
+} from "@/lib/auth"
+import { fetchJSON } from "@/lib/api-client"
+import { useToast } from "@/hooks/use-toast"
+import { ProjectSwitcher } from "@/components/project-switcher"
+
+interface User {
+  id: string
+  name: string
+  email: string
+}
+
+interface Project {
+  id: string
+  name: string
+  base_url: string
+}
+
+interface Action {
+  id: string
+  page_id: string
+  url: string
+  type: string
+  status: "PROPOSED" | "APPROVED" | "REJECTED" | "APPLIED"
+  priority_score: number
+  gsc_metrics?: {
+    clicks?: number
+    impressions?: number
+    position?: number
+  }
+  updated_at: string
+  created_at: string
+  rationale?: string
+  payload?: {
+    current?: string
+    proposed?: string
+  }
+}
+
+export function DashboardContent() {
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const { toast } = useToast()
+  const [user, setUser] = useState<User | null>(null)
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null)
+  const [projects, setProjects] = useState<Project[]>([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [activeTab, setActiveTab] = useState(searchParams?.get("tab") || "overview")
+  const [selectedAction, setSelectedAction] = useState<Action | null>(null)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [refreshTrigger, setRefreshTrigger] = useState(0)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+
+  useEffect(() => {
+    const pid = getProjectId()
+    const isAuth = isAuthenticated()
+    const currentUser = getUser()
+
+    if (!isAuth || !pid) {
+      router.push("/login")
+      return
+    }
+
+    setUser(currentUser)
+    setActiveProjectId(pid)
+    setIsLoading(false)
+  }, [router])
+
+  useEffect(() => {
+    const loadProjects = async () => {
+      if (!activeProjectId) return
+
+      const response = await fetchJSON<Project[]>("/projects")
+      if (response.error) {
+        toast({
+          title: "Unable to load projects",
+          description: response.error,
+          variant: "destructive",
+        })
+        return
+      }
+      setProjects(response.data ?? [])
+    }
+
+    loadProjects()
+  }, [activeProjectId, toast])
+
+  if (isLoading) {
+    return <div>Loading...</div>
+  }
+
+  if (!user || !activeProjectId) {
+    return null
+  }
+
+  const handleLogout = () => {
+    logout()
+    router.push("/login")
+  }
+
+  const handleActionClick = (action: Action) => {
+    setSelectedAction(action)
+    setDrawerOpen(true)
+  }
+
+  const handleChangeWebsite = () => {
+    clearProjectId()
+    router.push("/onboarding?mode=switch")
+  }
+
+  const handleProjectSwitch = (projectId: string) => {
+    if (projectId === activeProjectId) return
+
+    setStoredProjectId(projectId)
+    setActiveProjectId(projectId)
+    setSelectedAction(null)
+    setDrawerOpen(false)
+    setRefreshTrigger((prev) => prev + 1)
+
+    toast({
+      title: "Website switched",
+      description: "Dashboard data has been refreshed for the selected project.",
+    })
+  }
+
+  const handleTabChange = (tab: string) => {
+    setActiveTab(tab)
+    // Update URL with new tab
+    const params = new URLSearchParams(searchParams?.toString() || "")
+    params.set("tab", tab)
+    router.push(`/dashboard?${params.toString()}`, { scroll: false })
+  }
+
+  const handleApproveAction = async (actionId: string) => {
+    try {
+      const res = await fetchJSON(`/actions/${actionId}/approve`, {}, { method: "POST" })
+      
+      if (res.error) {
+        toast({
+          title: "Failed to approve action",
+          description: res.error,
+          variant: "destructive"
+        })
+        return
+      }
+
+      toast({
+        title: "Action approved",
+        description: "The action has been successfully approved."
+      })
+
+      // Close drawer and refresh actions list
+      setDrawerOpen(false)
+      setSelectedAction(null)
+      setRefreshTrigger(prev => prev + 1)
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: error instanceof Error ? error.message : "An unexpected error occurred",
+        variant: "destructive"
+      })
+    }
+  }
+
+  const handleRejectAction = async (actionId: string) => {
+    try {
+      const res = await fetchJSON(`/actions/${actionId}/reject`, {}, { method: "POST" })
+      
+      if (res.error) {
+        toast({
+          title: "Failed to reject action",
+          description: res.error,
+          variant: "destructive"
+        })
+        return
+      }
+
+      toast({
+        title: "Action rejected",
+        description: "The action has been rejected."
+      })
+
+      // Close drawer and refresh actions list
+      setDrawerOpen(false)
+      setSelectedAction(null)
+      setRefreshTrigger(prev => prev + 1)
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: error instanceof Error ? error.message : "An unexpected error occurred",
+        variant: "destructive"
+      })
+    }
+  }
+
+  const tabLabels: Record<string, { label: string; description: string }> = {
+    overview: { label: "Overview", description: "Dashboard overview and top actions" },
+    actions: { label: "Actions", description: "Action queue and prioritization" },
+    audit: { label: "Audit", description: "SEO audit summary and issues" },
+    insights: { label: "Insights", description: "Search insights and opportunities" },
+    pages: { label: "Pages", description: "Page inventory and snapshot" },
+    crawl: { label: "Crawl", description: "Site scan jobs and coverage" },
+  }
+
+  return (
+    <div className="flex h-screen w-full bg-background overflow-hidden">
+      {/* Sidebar */}
+      <DashboardSidebar
+        activeTab={activeTab}
+        onTabChange={handleTabChange}
+        userName={user?.name}
+        onLogout={handleLogout}
+        mobileOpen={mobileMenuOpen}
+        onMobileClose={() => setMobileMenuOpen(false)}
+      />
+
+      {/* Main content */}
+      <main className="flex-1 min-w-0 lg:ml-64 overflow-y-auto">
+        {/* Top bar */}
+        <div className="fixed top-0 right-0 lg:left-64 left-0 h-16 bg-background/80 backdrop-blur-md border-b border-border z-30 flex items-center justify-between px-6">
+          <div className="flex items-center gap-4">
+            {/* Mobile hamburger */}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="lg:hidden"
+              onClick={() => setMobileMenuOpen(true)}
+            >
+              <Menu className="h-5 w-5" />
+            </Button>
+            
+            <div>
+              <h1 className="text-lg font-bold">{tabLabels[activeTab]?.label || activeTab}</h1>
+              <p className="text-xs text-muted-foreground">{tabLabels[activeTab]?.description}</p>
+            </div>
+          </div>
+
+          {/* Right side buttons */}
+          <div className="flex items-center gap-3">
+            <ProjectSwitcher
+              projects={projects}
+              value={activeProjectId}
+              onChange={handleProjectSwitch}
+              onAddWebsite={handleChangeWebsite}
+            />
+          </div>
+        </div>
+
+        {/* Tab content */}
+        <div className="mt-16 pb-8 w-full">
+          {activeTab === "overview" && activeProjectId && (
+            <DashboardOverviewTab 
+              projectId={activeProjectId} 
+              onActionClick={handleActionClick}
+              refreshTrigger={refreshTrigger}
+            />
+          )}
+
+          {activeTab === "actions" && activeProjectId && (
+            <DashboardActionsTab 
+              projectId={activeProjectId} 
+              onActionClick={handleActionClick}
+              refreshTrigger={refreshTrigger}
+            />
+          )}
+
+          {activeTab === "audit" && activeProjectId && (
+            <DashboardAuditTab projectId={activeProjectId} />
+          )}
+
+          {activeTab === "insights" && activeProjectId && (
+            <DashboardInsightsTab projectId={activeProjectId} />
+          )}
+
+          {activeTab === "crawl" && activeProjectId && (
+            <DashboardCrawlTab projectId={activeProjectId} />
+          )}
+
+          {activeTab === "pages" && activeProjectId && (
+            <DashboardPagesTab onNavigateToCrawl={() => handleTabChange("crawl")} />
+          )}
+
+          {!["overview", "actions", "audit", "insights", "crawl", "pages"].includes(activeTab) && (
+            <div className="p-12 text-center">
+              <p className="text-muted-foreground">
+                {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)} section coming soon
+              </p>
+            </div>
+          )}
+        </div>
+      </main>
+
+      {/* Action Detail Drawer */}
+      <DashboardActionDrawer
+        action={selectedAction}
+        isOpen={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        onApprove={handleApproveAction}
+        onReject={handleRejectAction}
+      />
+    </div>
+  )
+}
