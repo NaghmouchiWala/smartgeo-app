@@ -17,6 +17,7 @@ from app.api.auth import router as auth_router
 from app.api.crawl_jobs import router as crawl_jobs_router
 from app.api.features import router as features_router
 from app.api.gsc import router as gsc_router
+from app.api.onboarding import router as onboarding_router
 from app.api.pages import router as pages_router
 from app.api.projects import router as projects_router
 from app.middleware.rate_limit import close_redis, get_redis
@@ -91,6 +92,7 @@ app.include_router(audit_router)
 app.include_router(actions_router)
 app.include_router(gsc_router)
 app.include_router(crawl_jobs_router)
+app.include_router(onboarding_router)
 
 
 @app.exception_handler(StarletteHTTPException)

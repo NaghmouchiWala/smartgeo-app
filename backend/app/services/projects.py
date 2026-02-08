@@ -6,6 +6,7 @@ Sprint 4: MVP project scoping for SaaS.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from ipaddress import ip_address
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -15,6 +16,7 @@ from pymongo.errors import DuplicateKeyError
 from app.services.mongo import get_db
 from app.services.utils import get_logger, validate_object_id, normalize_url
 from app.services.log_context import set_project_id
+from app.services.ssrf import assert_safe_public_http_url
 
 
 logger = get_logger(__name__)
@@ -39,15 +41,50 @@ def normalize_base_url(url: str) -> str:
     Additional validation:
     - Ensures domain exists
     """
-    # Use centralized normalization
-    normalized = normalize_url(url)
-    
-    # Validate netloc exists
-    parsed = urlparse(normalized)
-    if not parsed.netloc:
+    raw = (url or "").strip()
+    if not raw:
+        raise ValueError("URL is required")
+
+    candidate = raw
+    if not candidate.startswith(("http://", "https://")):
+        candidate = f"https://{candidate}"
+
+    parsed_candidate = urlparse(candidate)
+    scheme = (parsed_candidate.scheme or "").lower()
+    if scheme not in {"http", "https"}:
+        raise ValueError("URL must start with http:// or https://")
+
+    hostname = parsed_candidate.hostname
+    if not hostname or "." not in hostname:
         raise ValueError(f"Invalid URL: missing domain in '{url}'")
-    
-    return normalized
+
+    if hostname.lower() == "localhost":
+        raise ValueError("Unsafe URL: localhost is not allowed")
+
+    host_ip = None
+    try:
+        host_ip = ip_address(hostname)
+    except ValueError:
+        # Hostname is not a direct IP literal: keep flow.
+        host_ip = None
+
+    if host_ip is not None and (
+        host_ip.is_private
+        or host_ip.is_loopback
+        or host_ip.is_link_local
+        or host_ip.is_multicast
+        or host_ip.is_reserved
+        or host_ip.is_unspecified
+    ):
+        raise ValueError(f"Unsafe URL: private or local IP '{hostname}' is not allowed")
+
+    # Keep production-grade SSRF checks (DNS resolution + public IP validation).
+    try:
+        assert_safe_public_http_url(candidate)
+    except ValueError as e:
+        raise ValueError(f"Unsafe URL: {e}")
+
+    return normalize_url(candidate)
 
 
 def create_project(
