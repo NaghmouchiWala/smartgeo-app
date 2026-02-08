@@ -1,0 +1,142 @@
+// ── Crawl Job Types ──────────────────────────────────────────────
+
+export type CrawlStrategy = "HYBRID" | "SITEMAP_ONLY"
+
+export type JobStatus = "QUEUED" | "RUNNING" | "DONE" | "FAILED" | "CANCELLED"
+
+export interface ParamsPolicy {
+  mode: "allowlist"
+  allow_params: string[]
+  pagination_max: number
+}
+
+export interface CreateCrawlJobPayload {
+  strategy: CrawlStrategy
+  max_urls_total: number | null
+  max_depth: number
+  concurrency: number | null
+  allow_subdomains: boolean
+  respect_robots: boolean
+  sitemap_only: boolean
+  crawl_discovery_budget_ratio: number | null
+  params_policy: ParamsPolicy
+}
+
+export interface CrawlJobStats {
+  discovered_total?: number
+  queued_total?: number
+  fetched_ok?: number
+  failed?: number
+  skipped?: number
+  extracted_done?: number
+  audits_done?: number
+  actions_created?: number
+  sitemap_discovered?: number
+  crawl_discovered?: number
+  missing_from_sitemap_count?: number
+  not_crawlable_from_sitemap_count?: number
+  noise_ratio?: number
+  consecutive_fail?: number
+}
+
+export interface CrawlJobConfig {
+  strategy?: CrawlStrategy
+  max_urls_total?: number | null
+  max_depth?: number
+  concurrency?: number | null
+  allow_subdomains?: boolean
+  respect_robots?: boolean
+  sitemap_only?: boolean
+  crawl_discovery_budget_ratio?: number | null
+  params_policy?: ParamsPolicy
+  [key: string]: unknown
+}
+
+export interface CrawlJob {
+  id: string
+  project_id: string
+  status: JobStatus
+  strategy: CrawlStrategy
+  config: CrawlJobConfig
+  stats: CrawlJobStats
+  created_at: string
+  updated_at: string
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface CancelJobResponse {
+  job_id: string
+  status: JobStatus
+  cancel_requested_at: string
+}
+
+// ── URL types ────────────────────────────────────────────────────
+
+export type UrlState =
+  | "PENDING"
+  | "FETCHING"
+  | "FETCHED"
+  | "EXTRACTED"
+  | "AUDITED"
+  | "ACTIONED"
+  | "FAILED"
+  | "SKIPPED"
+
+export type UrlSource = "SITEMAP" | "CRAWL"
+
+export interface CrawlUrlItem {
+  url: string
+  url_normalized?: string
+  url_key: string
+  state: UrlState
+  sources?: string[]
+  depth?: number
+  attempts?: number
+  priority?: number
+  http_status?: number | null
+  content_type?: string | null
+  updated_at: string
+}
+
+export interface CrawlUrlsResponse {
+  items: CrawlUrlItem[]
+  limit: number
+  offset: number
+}
+
+// ── Error types ──────────────────────────────────────────────────
+
+export interface CrawlErrorItem {
+  url: string
+  url_normalized?: string
+  url_key: string
+  state: "FAILED" | "SKIPPED"
+  error_code: string | null
+  error_detail: string | null
+  updated_at: string
+}
+
+export interface CrawlErrorsResponse {
+  items: CrawlErrorItem[]
+  limit: number
+  offset: number
+}
+
+// ── Default form values ──────────────────────────────────────────
+
+export const DEFAULT_CRAWL_FORM: CreateCrawlJobPayload = {
+  strategy: "HYBRID",
+  max_urls_total: null,
+  max_depth: 3,
+  concurrency: null,
+  allow_subdomains: false,
+  respect_robots: true,
+  sitemap_only: false,
+  crawl_discovery_budget_ratio: null,
+  params_policy: {
+    mode: "allowlist",
+    allow_params: ["page", "p", "paged"],
+    pagination_max: 10,
+  },
+}

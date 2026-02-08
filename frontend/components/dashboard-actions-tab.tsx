@@ -38,7 +38,15 @@ interface ActionsResponse {
 
 type SortField = "priority_score" | "updated_at"
 
-export function DashboardActionsTab({ projectId, onActionClick }: { projectId: string; onActionClick?: (action: Action) => void }) {
+export function DashboardActionsTab({ 
+  projectId, 
+  onActionClick,
+  refreshTrigger = 0 
+}: { 
+  projectId: string
+  onActionClick?: (action: Action) => void
+  refreshTrigger?: number
+}) {
   const [actions, setActions] = useState<Action[]>([])
   const [filteredActions, setFilteredActions] = useState<Action[]>([])
   const [status, setStatus] = useState<"PROPOSED" | "APPROVED" | "REJECTED" | "APPLIED">("PROPOSED")
@@ -72,7 +80,7 @@ export function DashboardActionsTab({ projectId, onActionClick }: { projectId: s
     }
 
     loadActions()
-  }, [status, projectId])
+  }, [status, projectId, refreshTrigger])
 
   // Filter and sort actions
   useEffect(() => {

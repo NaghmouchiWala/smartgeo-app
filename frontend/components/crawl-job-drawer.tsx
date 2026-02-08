@@ -1,0 +1,291 @@
+"use client"
+
+import { useState, useEffect, useRef, useCallback } from "react"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
+import { Switch } from "@/components/ui/switch"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { X, RefreshCw, Ban, Loader2 } from "lucide-react"
+import { getCrawlJob, cancelCrawlJob } from "@/lib/crawl-api"
+import { StatusBadge, shortId } from "@/components/crawl-job-table"
+import { CrawlUrlsTab } from "@/components/crawl-urls-tab"
+import { CrawlErrorsTab } from "@/components/crawl-errors-tab"
+import type { CrawlJob, CrawlJobStats, CrawlJobConfig } from "@/lib/crawl-types"
+
+interface CrawlJobDrawerProps {
+  projectId: string
+  jobId: string | null
+  isOpen: boolean
+  onClose: () => void
+  onJobUpdated?: () => void
+  onToast?: (msg: string, variant?: "default" | "destructive") => void
+}
+
+// ── Stats KPI grid ───────────────────────────────────────────────
+
+const STAT_LABELS: { key: keyof CrawlJobStats; label: string }[] = [
+  { key: "discovered_total", label: "Discovered" },
+  { key: "queued_total", label: "Queued" },
+  { key: "fetched_ok", label: "Fetched OK" },
+  { key: "failed", label: "Failed" },
+  { key: "skipped", label: "Skipped" },
+  { key: "extracted_done", label: "Extracted" },
+  { key: "audits_done", label: "Audits" },
+  { key: "actions_created", label: "Actions Created" },
+  { key: "sitemap_discovered", label: "Sitemap Found" },
+  { key: "crawl_discovered", label: "Crawl Found" },
+  { key: "missing_from_sitemap_count", label: "Missing from Sitemap" },
+  { key: "not_crawlable_from_sitemap_count", label: "Not Crawlable (Sitemap)" },
+  { key: "noise_ratio", label: "Noise Ratio" },
+  { key: "consecutive_fail", label: "Consec. Fail" },
+]
+
+function StatsGrid({ stats }: { stats: CrawlJobStats }) {
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+      {STAT_LABELS.map(({ key, label }) => {
+        const val = stats[key]
+        const display =
+          val === undefined || val === null
+            ? "\u2014"
+            : key === "noise_ratio"
+              ? `${((val as number) * 100).toFixed(1)}%`
+              : String(val)
+
+        return (
+          <Card key={key} className="shadow-none">
+            <CardHeader className="p-3 pb-1">
+              <CardTitle className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
+                {label}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-3 pt-0">
+              <p className="text-lg font-bold">{display}</p>
+            </CardContent>
+          </Card>
+        )
+      })}
+    </div>
+  )
+}
+
+// ── Config section ───────────────────────────────────────────────
+
+function ConfigSection({ config }: { config: CrawlJobConfig }) {
+  const entries = Object.entries(config).filter(([, v]) => v !== undefined)
+
+  return (
+    <div className="space-y-2">
+      {entries.map(([key, value]) => {
+        let display: string
+        if (typeof value === "boolean") {
+          display = value ? "Yes" : "No"
+        } else if (typeof value === "object" && value !== null) {
+          if (key === "params_policy") {
+            const pp = value as { allow_params?: string[]; pagination_max?: number }
+            display = `allow: [${pp.allow_params?.join(", ")}] | max: ${pp.pagination_max}`
+          } else {
+            display = JSON.stringify(value)
+          }
+        } else {
+          display = value === null ? "Auto" : String(value)
+        }
+
+        return (
+          <div key={key} className="flex items-start justify-between gap-4 py-1.5 border-b border-border last:border-b-0">
+            <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide min-w-35">
+              {key.replace(/_/g, " ")}
+            </span>
+            <span className="text-sm text-foreground text-right">{display}</span>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+// ── Main Drawer ──────────────────────────────────────────────────
+
+export function CrawlJobDrawer({
+  projectId,
+  jobId,
+  isOpen,
+  onClose,
+  onJobUpdated,
+  onToast,
+}: CrawlJobDrawerProps) {
+  const [job, setJob] = useState<CrawlJob | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
+  const [autoRefresh, setAutoRefresh] = useState(true)
+  const [activeTab, setActiveTab] = useState("urls")
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  const isRunning = job?.status === "RUNNING" || job?.status === "QUEUED"
+
+  const fetchJob = useCallback(async () => {
+    if (!projectId || !jobId) return
+    const res = await getCrawlJob(projectId, jobId)
+    if (res.data) {
+      setJob(res.data)
+    } else if (res.error) {
+      onToast?.(res.error, "destructive")
+    }
+    setLoading(false)
+  }, [projectId, jobId, onToast])
+
+  // Initial load
+  useEffect(() => {
+    if (isOpen && jobId) {
+      setLoading(true)
+      setJob(null)
+      fetchJob()
+    }
+  }, [isOpen, jobId, fetchJob])
+
+  // Polling
+  useEffect(() => {
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current)
+      intervalRef.current = null
+    }
+
+    if (isOpen && autoRefresh && isRunning) {
+      intervalRef.current = setInterval(fetchJob, 3000)
+    }
+
+    return () => {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current)
+      }
+    }
+  }, [isOpen, autoRefresh, isRunning, fetchJob])
+
+  const handleCancel = async () => {
+    if (!projectId || !jobId) return
+    setCancelling(true)
+    const res = await cancelCrawlJob(projectId, jobId)
+    if (res.error) {
+      onToast?.(res.error, "destructive")
+    } else {
+      onToast?.("Cancel requested")
+      fetchJob()
+      onJobUpdated?.()
+    }
+    setCancelling(false)
+  }
+
+  if (!isOpen || !jobId) return null
+
+  return (
+    <>
+      {/* Overlay */}
+      <div className="fixed inset-0 bg-black/50 z-40 transition-opacity" onClick={onClose} />
+
+      {/* Drawer */}
+      <div className="fixed right-0 top-0 bottom-0 w-full max-w-2xl bg-background border-l border-border shadow-lg z-50 overflow-y-auto">
+        {/* Header */}
+        <div className="sticky top-0 bg-background border-b border-border p-6 flex items-center justify-between z-10">
+          <div>
+            <h2 className="text-xl font-bold">Crawl Job Details</h2>
+            {job && (
+              <p className="text-sm text-muted-foreground mt-1 font-mono">{shortId(job.id)}</p>
+            )}
+          </div>
+          <button onClick={onClose} className="p-2 hover:bg-muted rounded-lg transition-colors">
+            <X className="h-5 w-5" />
+            <span className="sr-only">Close drawer</span>
+          </button>
+        </div>
+
+        {/* Top Controls */}
+        <div className="px-6 py-3 border-b border-border flex items-center justify-between flex-wrap gap-3">
+          <div className="flex items-center gap-4">
+            <label className="flex items-center gap-2 text-sm">
+              <Switch
+                checked={autoRefresh}
+                onCheckedChange={setAutoRefresh}
+              />
+              <span className="text-xs text-muted-foreground">Auto-refresh</span>
+            </label>
+            <Button variant="outline" size="sm" onClick={fetchJob}>
+              <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
+              Refresh
+            </Button>
+          </div>
+          {isRunning && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleCancel}
+              disabled={cancelling}
+              className="text-destructive border-destructive/30 hover:bg-destructive/10"
+            >
+              {cancelling ? (
+                <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+              ) : (
+                <Ban className="h-3.5 w-3.5 mr-1.5" />
+              )}
+              Cancel Job
+            </Button>
+          )}
+        </div>
+
+        {/* Content */}
+        <div className="p-6 space-y-6">
+          {loading || !job ? (
+            <div className="space-y-4">
+              <div className="grid grid-cols-3 gap-3">
+                {[...Array(6)].map((_, i) => (
+                  <Skeleton key={i} className="h-16 w-full rounded-lg" />
+                ))}
+              </div>
+              <Skeleton className="h-40 w-full" />
+            </div>
+          ) : (
+            <>
+              {/* Status line */}
+              <div className="flex items-center gap-3">
+                <StatusBadge status={job.status} />
+                <Badge variant="outline" className="text-xs">{job.strategy}</Badge>
+                <span className="text-xs text-muted-foreground">
+                  Created {new Date(job.created_at).toLocaleString()}
+                </span>
+              </div>
+
+              {/* Stats KPI grid */}
+              <div>
+                <h3 className="text-sm font-medium text-muted-foreground uppercase mb-3">Statistics</h3>
+                <StatsGrid stats={job.stats} />
+              </div>
+
+              {/* Config */}
+              <div>
+                <h3 className="text-sm font-medium text-muted-foreground uppercase mb-3">Configuration</h3>
+                <div className="p-4 bg-muted/50 rounded-lg">
+                  <ConfigSection config={job.config} />
+                </div>
+              </div>
+
+              {/* Tabs: URLs & Errors */}
+              <Tabs value={activeTab} onValueChange={setActiveTab}>
+                <TabsList>
+                  <TabsTrigger value="urls">URLs</TabsTrigger>
+                  <TabsTrigger value="errors">Errors</TabsTrigger>
+                </TabsList>
+                <TabsContent value="urls" className="mt-4">
+                  <CrawlUrlsTab projectId={projectId} jobId={job.id} />
+                </TabsContent>
+                <TabsContent value="errors" className="mt-4">
+                  <CrawlErrorsTab projectId={projectId} jobId={job.id} />
+                </TabsContent>
+              </Tabs>
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  )
+}

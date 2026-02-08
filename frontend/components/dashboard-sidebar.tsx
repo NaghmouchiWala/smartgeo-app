@@ -3,13 +3,16 @@
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
-import { LogOut, BarChart3, Zap, TrendingUp, UserSquare as AlertSquare, FileText, Settings } from "lucide-react"
+import { Sheet, SheetContent } from "@/components/ui/sheet"
+import { LogOut, BarChart3, Zap, TrendingUp, UserSquare as AlertSquare, FileText, Settings, Radar } from "lucide-react"
 
 interface SidebarProps {
   activeTab: string
   onTabChange: (tab: string) => void
   userName?: string
   onLogout: () => void
+  mobileOpen?: boolean
+  onMobileClose?: () => void
 }
 
 const navItems = [
@@ -18,12 +21,13 @@ const navItems = [
   { id: "insights", label: "Insights", icon: TrendingUp },
   { id: "audit", label: "Audit", icon: AlertSquare },
   { id: "pages", label: "Pages", icon: FileText },
+  { id: "crawl", label: "Crawl", icon: Radar },
   { id: "settings", label: "Settings", icon: Settings },
 ]
 
-export function DashboardSidebar({ activeTab, onTabChange, userName, onLogout }: SidebarProps) {
-  return (
-    <aside className="fixed left-0 top-0 h-screen w-64 bg-card border-r border-border flex flex-col">
+export function DashboardSidebar({ activeTab, onTabChange, userName, onLogout, mobileOpen, onMobileClose }: SidebarProps) {
+  const sidebarContent = (
+    <>
       {/* Logo */}
       <div className="p-6 border-b border-border">
         <Link href="/" className="flex items-center gap-2">
@@ -43,7 +47,10 @@ export function DashboardSidebar({ activeTab, onTabChange, userName, onLogout }:
           return (
             <button
               key={item.id}
-              onClick={() => onTabChange(item.id)}
+              onClick={() => {
+                onTabChange(item.id)
+                onMobileClose?.()
+              }}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors text-sm font-medium ${
                 isActive
                   ? "bg-primary text-primary-foreground"
@@ -69,6 +76,22 @@ export function DashboardSidebar({ activeTab, onTabChange, userName, onLogout }:
           Logout
         </Button>
       </div>
-    </aside>
+    </>
+  )
+
+  return (
+    <>
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex fixed left-0 top-0 h-screen w-64 bg-card border-r border-border flex-col">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile Sheet */}
+      <Sheet open={mobileOpen} onOpenChange={onMobileClose}>
+        <SheetContent side="left" className="w-64 p-0 flex flex-col">
+          {sidebarContent}
+        </SheetContent>
+      </Sheet>
+    </>
   )
 }
