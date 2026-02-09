@@ -257,6 +257,51 @@ def ensure_indexes() -> None:
             name="ix_crawl_queue_job_sources_state",
         )
 
+        # ----------------------------------------------------------------
+        # NLP/GEO signals (Sprint 6B)
+        # ----------------------------------------------------------------
+        nlp_latest = db["nlp_signals_latest"]
+        nlp_latest.create_index(
+            [("project_id", ASCENDING), ("page_id", ASCENDING)],
+            unique=True,
+            name="ux_nlp_latest_project_page",
+        )
+        nlp_latest.create_index(
+            [("project_id", ASCENDING), ("updated_at", DESCENDING)],
+            name="ix_nlp_latest_project_updated_at_desc",
+        )
+        nlp_latest.create_index(
+            [("project_id", ASCENDING), ("intent", ASCENDING), ("updated_at", DESCENDING)],
+            name="ix_nlp_latest_project_intent_updated_at_desc",
+        )
+
+        nlp_history = db["nlp_signals_history"]
+        nlp_history.create_index(
+            [("project_id", ASCENDING), ("page_id", ASCENDING), ("snapshot_at", DESCENDING)],
+            name="ix_nlp_history_project_page_snapshot_desc",
+        )
+
+        geo_latest = db["geo_signals_latest"]
+        geo_latest.create_index(
+            [("project_id", ASCENDING), ("page_id", ASCENDING)],
+            unique=True,
+            name="ux_geo_latest_project_page",
+        )
+        geo_latest.create_index(
+            [("project_id", ASCENDING), ("geo_total_score", ASCENDING)],
+            name="ix_geo_latest_project_geo_total_score_asc",
+        )
+        geo_latest.create_index(
+            [("project_id", ASCENDING), ("updated_at", DESCENDING)],
+            name="ix_geo_latest_project_updated_at_desc",
+        )
+
+        geo_history = db["geo_signals_history"]
+        geo_history.create_index(
+            [("project_id", ASCENDING), ("page_id", ASCENDING), ("snapshot_at", DESCENDING)],
+            name="ix_geo_history_project_page_snapshot_desc",
+        )
+
         logger.info("All indexes ensured successfully")
 
     except PyMongoError as e:

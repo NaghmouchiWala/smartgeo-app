@@ -1,6 +1,4 @@
-"use client"
-
-import React from "react"
+﻿"use client"
 
 import { useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
@@ -20,12 +18,9 @@ export default function LoginPage() {
   const [error, setError] = useState("")
 
   useEffect(() => {
-    // If already authenticated with project, go to dashboard
     if (isAuthenticated() && getProjectId()) {
       router.push("/dashboard")
-    }
-    // If authenticated but no project, go to onboarding
-    else if (isAuthenticated()) {
+    } else if (isAuthenticated()) {
       router.push("/onboarding")
     }
   }, [router])
@@ -42,7 +37,6 @@ export default function LoginPage() {
     setIsLoading(true)
 
     try {
-      // Call backend login endpoint
       const response = await fetchJSON("/auth/login", undefined, {
         method: "POST",
         body: {
@@ -62,17 +56,15 @@ export default function LoginPage() {
         user: { id: string; name: string; email: string }
       }
 
-      // Store token and user
       setToken(data.access_token)
       setUser(data.user)
 
-      // If user already has a project, go to dashboard; otherwise onboarding
       if (getProjectId()) {
         router.push("/dashboard")
       } else {
         router.push("/onboarding")
       }
-    } catch (err) {
+    } catch {
       setError("Login failed. Please try again.")
       setIsLoading(false)
     }
@@ -81,7 +73,6 @@ export default function LoginPage() {
   return (
     <div className="min-h-screen bg-linear-to-br from-primary/5 via-background to-accent/5 flex items-center justify-center px-4 py-12">
       <div className="w-full max-w-md">
-        {/* Logo */}
         <div className="flex items-center justify-center mb-8">
           <Link href="/" className="flex items-center gap-2">
             <div className="w-10 h-10 bg-primary rounded-lg flex items-center justify-center">
@@ -99,11 +90,11 @@ export default function LoginPage() {
 
           <CardContent>
             <form onSubmit={handleSubmit} className="space-y-6">
-              {error && (
+              {error ? (
                 <div className="p-3 bg-destructive/10 text-destructive border border-destructive/20 rounded-lg text-sm">
                   {error}
                 </div>
-              )}
+              ) : null}
 
               <div className="space-y-2">
                 <Label htmlFor="email" className="text-sm font-medium">
@@ -127,7 +118,7 @@ export default function LoginPage() {
                 <Input
                   id="password"
                   type="password"
-                  placeholder="••••••••"
+                  placeholder="********"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   required
@@ -135,11 +126,7 @@ export default function LoginPage() {
                 />
               </div>
 
-              <Button
-                type="submit"
-                className="w-full h-11 font-semibold text-base"
-                disabled={isLoading}
-              >
+              <Button type="submit" className="w-full h-11 font-semibold text-base" disabled={isLoading}>
                 {isLoading ? "Signing in..." : "Sign In"}
               </Button>
             </form>

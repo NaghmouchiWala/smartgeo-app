@@ -78,7 +78,7 @@ def create_page_endpoint(
 @router.get("/")
 def list_pages_endpoint(
     project_id: str = Query(..., min_length=1, description="Project ID (required for multi-tenant)"),
-    limit: int = Query(default=20, ge=1, le=100),
+    limit: int = Query(default=20, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),

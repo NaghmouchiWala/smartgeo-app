@@ -192,7 +192,12 @@ export function Header() {
               <button type="button" className="px-2.5 py-1.5 bg-primary text-primary-foreground font-medium">
                 EN
               </button>
-              <button type="button" className="px-2.5 py-1.5 text-muted-foreground hover:text-foreground transition-colors">
+              <button
+                type="button"
+                className="px-2.5 py-1.5 text-muted-foreground cursor-not-allowed"
+                disabled
+                title="French version coming soon"
+              >
                 FR
               </button>
             </div>

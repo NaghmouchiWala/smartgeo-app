@@ -3,21 +3,24 @@
 import { useEffect, useMemo, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Progress } from "@/components/ui/progress"
 import { fetchJSON } from "@/lib/api-client"
 import {
-  BarChart,
-  Bar,
+  AreaChart,
+  Area,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
+  BarChart,
+  Bar,
   Cell,
   LabelList,
 } from "recharts"
-import { TrendingUp, Target, Award, FileCheck } from "lucide-react"
+import { TrendingUp, Zap, CheckCircle2, FileText, ArrowRight, MousePointerClick, Eye } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Button } from "@/components/ui/button"
 
 interface Action {
   id: string
@@ -48,16 +51,28 @@ interface ActionsResponse {
 const ACTION_TYPE_LABELS: Record<string, string> = {
   UPDATE_TITLE: "Update title",
   UPDATE_META_DESCRIPTION: "Update meta description",
+  META_DESCRIPTION: "Meta description",
   SET_CANONICAL: "Set canonical",
   ADD_H1: "Add H1",
   ADD_ALT_TEXT: "Add alt text",
+  SET_HTML_LANG: "Set HTML lang",
 }
 
 function formatActionType(type: string): string {
-  if (ACTION_TYPE_LABELS[type]) {
-    return ACTION_TYPE_LABELS[type]
+  return ACTION_TYPE_LABELS[type] || type.replaceAll("_", " ").toLowerCase().replace(/^\w/, (m) => m.toUpperCase())
+}
+
+function getLastSevenDays() {
+  const days: Array<{ key: string; label: string }> = []
+  const now = new Date()
+  for (let i = 6; i >= 0; i -= 1) {
+    const d = new Date(now)
+    d.setDate(now.getDate() - i)
+    const key = d.toISOString().slice(0, 10)
+    const label = d.toLocaleDateString(undefined, { weekday: "short" })
+    days.push({ key, label })
   }
-  return type.replaceAll("_", " ").toLowerCase().replace(/^\w/, (m) => m.toUpperCase())
+  return days
 }
 
 export function DashboardOverviewTab({
@@ -71,35 +86,43 @@ export function DashboardOverviewTab({
 }) {
   const [proposedActions, setProposedActions] = useState<Action[]>([])
   const [approvedActions, setApprovedActions] = useState<Action[]>([])
+  const [appliedActions, setAppliedActions] = useState<Action[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<string | null>(null)
+  const [backendHealthScore, setBackendHealthScore] = useState<number | null>(null)
 
   useEffect(() => {
     const loadActions = async () => {
       try {
         setLoading(true)
-        const proposedParams: Record<string, string | number> = {
-          status: "PROPOSED",
-          limit: 100,
-          project_id: projectId,
-        }
-        const approvedParams: Record<string, string | number> = {
-          status: "APPROVED",
-          limit: 100,
-          project_id: projectId,
-        }
+        setError(null)
 
-        const [proposedRes, approvedRes] = await Promise.all([
-          fetchJSON<ActionsResponse>("/actions/prioritized", proposedParams),
-          fetchJSON<ActionsResponse>("/actions/prioritized", approvedParams),
+        const [scopedAllRes, overviewRes] = await Promise.all([
+          fetchJSON<ActionsResponse>(
+            `/projects/${projectId}/actions/prioritized`,
+            {
+              status: "ALL",
+              limit: 100,
+              offset: 0,
+            },
+          ),
+          fetchJSON<{ seo_health_score: number }>(
+            `/projects/${projectId}/stats/overview`,
+          ),
         ])
+        if (scopedAllRes.error) {
+          throw new Error(scopedAllRes.error)
+        }
 
-        if (proposedRes.error) throw new Error(proposedRes.error)
-        if (approvedRes.error) throw new Error(approvedRes.error)
+        if (!overviewRes.error && overviewRes.data) {
+          setBackendHealthScore(overviewRes.data.seo_health_score ?? null)
+        }
 
-        setProposedActions(proposedRes.data?.items || [])
-        setApprovedActions(approvedRes.data?.items || [])
+        const allItems = scopedAllRes.data?.items || []
+        setProposedActions(allItems.filter((item) => item.status === "PROPOSED"))
+        setApprovedActions(allItems.filter((item) => item.status === "APPROVED"))
+        setAppliedActions(allItems.filter((item) => item.status === "APPLIED"))
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to load actions")
       } finally {
@@ -112,11 +135,11 @@ export function DashboardOverviewTab({
 
   const allActions = useMemo(
     () =>
-      [...proposedActions, ...approvedActions].map((action) => ({
+      [...proposedActions, ...approvedActions, ...appliedActions].map((action) => ({
         ...action,
         priority_score: Number(action.priority_score) || 0,
       })),
-    [approvedActions, proposedActions],
+    [approvedActions, appliedActions, proposedActions],
   )
 
   const avgPriority =
@@ -125,6 +148,34 @@ export function DashboardOverviewTab({
       : 0
 
   const pagesCovered = new Set(allActions.map((action) => action.page_id)).size
+  const totalClicks = allActions.reduce((sum, action) => sum + (action.gsc_metrics?.clicks || 0), 0)
+  const totalImpressions = allActions.reduce((sum, action) => sum + (action.gsc_metrics?.impressions || 0), 0)
+
+  const healthScore = backendHealthScore ?? 0
+  const healthScoreLoaded = backendHealthScore !== null
+  const healthColorClass =
+    healthScore >= 70 ? "text-green-600" : healthScore >= 40 ? "text-amber-600" : "text-red-600"
+
+  const trendData = useMemo(() => {
+    const days = getLastSevenDays()
+    const byDay = new Map<string, { clicks: number; impressions: number }>()
+    days.forEach((day) => byDay.set(day.key, { clicks: 0, impressions: 0 }))
+
+    allActions.forEach((action) => {
+      const dayKey = new Date(action.updated_at).toISOString().slice(0, 10)
+      const current = byDay.get(dayKey)
+      if (!current) return
+      current.clicks += action.gsc_metrics?.clicks || 0
+      current.impressions += action.gsc_metrics?.impressions || 0
+      byDay.set(dayKey, current)
+    })
+
+    return days.map((day) => ({
+      day: day.label,
+      clicks: byDay.get(day.key)?.clicks || 0,
+      impressions: byDay.get(day.key)?.impressions || 0,
+    }))
+  }, [allActions])
 
   const priorityDistribution = useMemo(
     () => [
@@ -170,6 +221,11 @@ export function DashboardOverviewTab({
   const priorityTicks = makeIntTicks(maxPriorityCount)
   const typeTicks = makeIntTicks(maxTypeCount)
 
+  const quickWins = useMemo(
+    () => [...proposedActions].sort((a, b) => b.priority_score - a.priority_score).slice(0, 5),
+    [proposedActions],
+  )
+
   const topActions = useMemo(
     () => [...proposedActions].sort((a, b) => b.priority_score - a.priority_score).slice(0, 10),
     [proposedActions],
@@ -203,12 +259,57 @@ export function DashboardOverviewTab({
   }
 
   return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+    <div className="space-y-6 p-6">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+        {loading ? (
+          <Card className="row-span-2 lg:col-span-2">
+            <CardContent className="flex min-h-50 items-center justify-center">
+              <Skeleton className="h-32 w-32 rounded-full" />
+            </CardContent>
+          </Card>
+        ) : (
+          <Card className="row-span-2 lg:col-span-2">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm font-medium text-muted-foreground">SEO Health Score</CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col items-center justify-center gap-4 pt-2">
+              <div className="relative">
+                <svg className="h-36 w-36 -rotate-90" viewBox="0 0 120 120">
+                  <circle cx="60" cy="60" r="52" fill="none" strokeWidth="8" className="text-muted/30" stroke="currentColor" />
+                  <circle
+                    cx="60"
+                    cy="60"
+                    r="52"
+                    fill="none"
+                    strokeWidth="8"
+                    strokeLinecap="round"
+                    className={healthColorClass}
+                    stroke="currentColor"
+                    strokeDasharray={`${(healthScore / 100) * 327} 327`}
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center">
+                  <span className={`text-4xl font-bold ${healthScoreLoaded ? healthColorClass : "text-muted-foreground"}`}>
+                    {healthScoreLoaded ? healthScore : "--"}
+                  </span>
+                  <span className="text-xs text-muted-foreground">/100</span>
+                </div>
+              </div>
+              <p className="text-center text-sm leading-relaxed text-muted-foreground">
+                {healthScore >= 70
+                  ? "Your site is in good shape. Keep optimizing."
+                  : healthScore >= 40
+                    ? "Some improvements needed. Review pending actions first."
+                    : "Critical issues detected. Address high-priority actions first."}
+              </p>
+            </CardContent>
+          </Card>
+        )}
+
         {loading ? (
           <>
-            {[...Array(4)].map((_, i) => (
-              <Card key={i}>
+            {[...Array(3)].map((_, i) => (
+              <Card key={`kpi-skeleton-${i}`}>
                 <CardHeader>
                   <Skeleton className="mb-2 h-4 w-24" />
                   <Skeleton className="h-8 w-16" />
@@ -220,49 +321,75 @@ export function DashboardOverviewTab({
           <>
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Proposed Actions</CardTitle>
-                <Target className="h-4 w-4 text-primary" />
+                <CardTitle className="text-sm font-medium">Pending Actions</CardTitle>
+                <Zap className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold">{proposedActions.length}</div>
+                <div className="text-3xl font-bold">{proposedActions.length}</div>
                 <p className="text-xs text-muted-foreground">Awaiting review</p>
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Approved Actions</CardTitle>
-                <Award className="h-4 w-4 text-accent" />
+                <CardTitle className="text-sm font-medium">Approved</CardTitle>
+                <CheckCircle2 className="h-4 w-4 text-green-600" />
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold">{approvedActions.length}</div>
+                <div className="text-3xl font-bold">{approvedActions.length}</div>
                 <p className="text-xs text-muted-foreground">Ready to apply</p>
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Avg Priority</CardTitle>
+                <CardTitle className="text-sm font-medium">Applied</CardTitle>
                 <TrendingUp className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold">{avgPriority}</div>
-                <p className="text-xs text-muted-foreground">Score 0-100</p>
+                <div className="text-3xl font-bold">{appliedActions.length}</div>
+                <p className="text-xs text-muted-foreground">Live on site</p>
+              </CardContent>
+            </Card>
+          </>
+        )}
+
+        {!loading ? (
+          <>
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Clicks</CardTitle>
+                <MousePointerClick className="h-4 w-4 text-primary" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-3xl font-bold">{totalClicks.toLocaleString()}</div>
+                <p className="text-xs text-muted-foreground">From affected pages</p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Impressions</CardTitle>
+                <Eye className="h-4 w-4 text-primary" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-3xl font-bold">{totalImpressions.toLocaleString()}</div>
+                <p className="text-xs text-muted-foreground">Search visibility</p>
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium">Pages Covered</CardTitle>
-                <FileCheck className="h-4 w-4 text-primary" />
+                <FileText className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold">{pagesCovered}</div>
-                <p className="text-xs text-muted-foreground">Unique URLs</p>
+                <div className="text-3xl font-bold">{pagesCovered}</div>
+                <p className="text-xs text-muted-foreground">Avg priority: {avgPriority}</p>
               </CardContent>
             </Card>
           </>
-        )}
+        ) : null}
       </div>
 
       {!loading ? (
@@ -288,23 +415,32 @@ export function DashboardOverviewTab({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>Priority Score Distribution</CardTitle>
-            <CardDescription>Actions grouped by priority range</CardDescription>
+            <CardTitle>Traffic Trend</CardTitle>
+            <CardDescription>Last 7 days from action-linked GSC metrics</CardDescription>
           </CardHeader>
           <CardContent>
             {loading ? (
               <Skeleton className="h-64 w-full" />
             ) : (
               <ResponsiveContainer width="100%" height={250}>
-                <BarChart data={priorityDistribution}>
+                <AreaChart data={trendData}>
+                  <defs>
+                    <linearGradient id="fillClicks" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="var(--chart-1)" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="var(--chart-1)" stopOpacity={0} />
+                    </linearGradient>
+                    <linearGradient id="fillImpressions" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="var(--chart-2)" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="var(--chart-2)" stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
                   <CartesianGrid strokeDasharray="3 3" />
-                  <XAxis dataKey="range" />
-                  <YAxis allowDecimals={false} domain={[0, Math.max(1, maxPriorityCount)]} ticks={priorityTicks} />
+                  <XAxis dataKey="day" />
+                  <YAxis allowDecimals={false} />
                   <Tooltip />
-                  <Bar dataKey="count" fill="var(--chart-1)" radius={[6, 6, 0, 0]}>
-                    <LabelList dataKey="count" position="top" className="fill-muted-foreground text-xs" />
-                  </Bar>
-                </BarChart>
+                  <Area type="monotone" dataKey="impressions" stroke="var(--chart-2)" fill="url(#fillImpressions)" strokeWidth={2} name="Impressions" />
+                  <Area type="monotone" dataKey="clicks" stroke="var(--chart-1)" fill="url(#fillClicks)" strokeWidth={2} name="Clicks" />
+                </AreaChart>
               </ResponsiveContainer>
             )}
           </CardContent>
@@ -329,10 +465,9 @@ export function DashboardOverviewTab({
                     ticks={typeTicks}
                   />
                   <YAxis type="category" dataKey="label" width={170} tick={{ fontSize: 12 }} />
-                  <Tooltip formatter={(value: number) => [`${value}`, "Actions"]} labelFormatter={(value) => `${value}`} />
+                  <Tooltip formatter={(value: number) => [`${value} actions`, ""]} labelFormatter={(value) => `${value}`} />
                   <Bar
                     dataKey="count"
-                    fill="var(--chart-2)"
                     radius={[0, 6, 6, 0]}
                     cursor="pointer"
                     onClick={(entry) => {
@@ -341,10 +476,10 @@ export function DashboardOverviewTab({
                       }
                     }}
                   >
-                    {actionsByType.map((entry) => (
+                    {actionsByType.map((entry, index) => (
                       <Cell
                         key={`type-cell-${entry.type}`}
-                        fill={isTypeActive(entry.type) ? "var(--chart-2)" : "var(--chart-3)"}
+                        fill={isTypeActive(entry.type) ? `var(--chart-${(index % 5) + 1})` : "var(--chart-3)"}
                         fillOpacity={isTypeActive(entry.type) ? 1 : 0.65}
                       />
                     ))}
@@ -359,11 +494,11 @@ export function DashboardOverviewTab({
 
       <Card>
         <CardHeader>
-          <CardTitle>Top Prioritized Actions</CardTitle>
+          <CardTitle>Quick Wins</CardTitle>
           <CardDescription>
             {selectedTypeFilter
               ? `Filtered by ${formatActionType(selectedTypeFilter)}`
-              : "Highest priority proposed actions"}
+              : "Highest-impact actions to review now"}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -373,52 +508,86 @@ export function DashboardOverviewTab({
                 <Skeleton key={i} className="h-10 w-full" />
               ))}
             </div>
-          ) : displayedTopActions.length === 0 ? (
+          ) : quickWins.length === 0 ? (
             <div className="rounded-md border border-border bg-muted/20 p-4 text-sm text-muted-foreground">
-              No top actions match the selected type filter.
+              No pending actions to display. Run a crawl to discover opportunities.
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border text-xs font-medium uppercase text-muted-foreground">
-                    <th className="px-2 py-3 text-left">Type</th>
-                    <th className="px-2 py-3 text-left">URL</th>
-                    <th className="px-2 py-3 text-center">Priority</th>
-                    <th className="px-2 py-3 text-center">Clicks</th>
-                    <th className="px-2 py-3 text-center">Impressions</th>
-                    <th className="px-2 py-3 text-left">Status</th>
-                    <th className="px-2 py-3 text-left">Updated</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {displayedTopActions.map((action) => (
-                    <tr
-                      key={action.id}
-                      onClick={() => onActionClick?.(action)}
-                      className="cursor-pointer border-b border-border transition-colors hover:bg-muted/50"
-                    >
-                      <td className="px-2 py-3">
-                        <Badge variant={isTypeActive(action.type) ? "default" : "outline"} className="text-xs">
-                          {formatActionType(action.type)}
-                        </Badge>
-                      </td>
-                      <td className="max-w-xs truncate px-2 py-3 font-mono text-xs text-muted-foreground">{action.url}</td>
-                      <td className="px-2 py-3 text-center font-semibold">{action.priority_score}</td>
-                      <td className="px-2 py-3 text-center">{action.gsc_metrics?.clicks ?? "-"}</td>
-                      <td className="px-2 py-3 text-center">{action.gsc_metrics?.impressions ?? "-"}</td>
-                      <td className="px-2 py-3">
-                        <Badge variant={action.status === "PROPOSED" ? "secondary" : "default"}>{action.status}</Badge>
-                      </td>
-                      <td className="px-2 py-3 text-xs text-muted-foreground">{new Date(action.updated_at).toLocaleDateString()}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="space-y-3">
+              {quickWins.map((action) => (
+                <button
+                  key={action.id}
+                  onClick={() => onActionClick?.(action)}
+                  className="flex w-full items-center gap-4 rounded-lg border border-border p-4 text-left transition-colors hover:bg-muted/50"
+                >
+                  <div
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
+                      action.priority_score >= 85
+                        ? "bg-red-500/10 text-red-600"
+                        : action.priority_score >= 70
+                          ? "bg-amber-500/10 text-amber-600"
+                          : "bg-blue-500/10 text-blue-600"
+                    }`}
+                  >
+                    {action.priority_score}
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="mb-1 flex items-center gap-2">
+                      <Badge variant="outline" className="shrink-0 text-xs">
+                        {formatActionType(action.type)}
+                      </Badge>
+                      <span className="truncate text-xs text-muted-foreground">{action.url.replace(/^https?:\/\//, "")}</span>
+                    </div>
+                    <p className="truncate text-sm text-muted-foreground">{action.rationale || "SEO improvement opportunity"}</p>
+                  </div>
+
+                  <ArrowRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                </button>
+              ))}
             </div>
           )}
         </CardContent>
       </Card>
+
+      {!loading ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Action Pipeline</CardTitle>
+            <CardDescription>Track your optimization progress</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-5">
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Pending review</span>
+                <span className="font-semibold">{proposedActions.length}</span>
+              </div>
+              <Progress value={allActions.length > 0 ? (proposedActions.length / allActions.length) * 100 : 0} className="h-2" />
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Approved</span>
+                <span className="font-semibold">{approvedActions.length}</span>
+              </div>
+              <Progress value={allActions.length > 0 ? (approvedActions.length / allActions.length) * 100 : 0} className="h-2" />
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Applied</span>
+                <span className="font-semibold">{appliedActions.length}</span>
+              </div>
+              <Progress value={allActions.length > 0 ? (appliedActions.length / allActions.length) * 100 : 0} className="h-2" />
+            </div>
+
+            <div className="border-t border-border pt-2">
+              <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Total actions</span>
+                <span className="font-bold">{allActions.length}</span>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
     </div>
   )
 }

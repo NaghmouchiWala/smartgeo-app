@@ -127,7 +127,7 @@ export function DashboardMockup() {
             A dashboard built for control
           </h2>
           <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-            See everything at a glance. Review issues, validate recommendations, and deploy with confidence.
+            See everything at a glance. Review SEO + GEO insights (proxy-based), validate recommendations, and deploy with confidence.
           </p>
         </div>
 

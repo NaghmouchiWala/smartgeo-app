@@ -29,10 +29,10 @@ export function AISection() {
               <span className="text-primary">Explainable decisions.</span>
             </h2>
             <p className="text-lg text-muted-foreground mb-8 leading-relaxed">
-              We use lightweight NLP and deterministic rules to analyze your site. No content is ever 
-              injected without your explicit validation. Every score has a clear explanation.
+              We use lightweight NLP and deterministic rules to analyze your site. No content is ever
+              {" "}injected without your explicit validation. Every score has a clear explanation. GEO insights are proxy indicators, not guaranteed AI citations.
             </p>
-            
+
             <ul className="space-y-4">
               <li className="flex items-start gap-3">
                 <CheckCircle className="w-5 h-5 text-accent mt-0.5 shrink-0" />
@@ -48,7 +48,7 @@ export function AISection() {
               </li>
             </ul>
           </div>
-          
+
           <div className="grid gap-6">
             {features.map((feature) => (
               <div

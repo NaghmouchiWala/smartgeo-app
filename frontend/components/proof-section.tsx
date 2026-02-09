@@ -9,8 +9,8 @@ const proofs = [
   },
   {
     icon: Eye,
-    title: "Read-only by default",
-    description: "No changes applied until explicitly approved. Your data stays safe.",
+    title: "GEO proxy metrics",
+    description: "Track answer-first readiness, entity coverage, and citation readiness without black-box promises.",
   },
   {
     icon: FileText,

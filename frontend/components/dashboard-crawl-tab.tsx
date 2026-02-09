@@ -1,4 +1,4 @@
-"use client"
+﻿"use client"
 
 import { useState, useEffect, useCallback, useRef } from "react"
 import { StartScanForm } from "@/components/crawl-start-scan-form"
@@ -21,7 +21,6 @@ export function DashboardCrawlTab({ projectId }: DashboardCrawlTabProps) {
   const formRef = useRef<HTMLDivElement>(null)
   const { toast } = useToast()
 
-  // ── Fetch job list ─────────────────────────────────────────────
   const fetchJobs = useCallback(async () => {
     const res = await listCrawlJobs(projectId)
     if (res.data) {
@@ -33,17 +32,15 @@ export function DashboardCrawlTab({ projectId }: DashboardCrawlTabProps) {
   }, [projectId, toast])
 
   useEffect(() => {
-    fetchJobs()
+    void fetchJobs()
   }, [fetchJobs])
 
-  // ── Create job ─────────────────────────────────────────────────
   const handleCreateJob = async (payload: CreateCrawlJobPayload) => {
     setIsSubmitting(true)
     const res = await createCrawlJob(projectId, payload)
     if (res.data) {
       toast({ title: "Scan started", description: `Job ${res.data.id.slice(0, 8)} created.` })
       await fetchJobs()
-      // Auto-open the new job in drawer
       setSelectedJobId(res.data.id)
       setDrawerOpen(true)
     } else if (res.error) {
@@ -52,7 +49,6 @@ export function DashboardCrawlTab({ projectId }: DashboardCrawlTabProps) {
     setIsSubmitting(false)
   }
 
-  // ── View job ───────────────────────────────────────────────────
   const handleViewJob = (job: CrawlJob) => {
     setSelectedJobId(job.id)
     setDrawerOpen(true)
@@ -72,21 +68,13 @@ export function DashboardCrawlTab({ projectId }: DashboardCrawlTabProps) {
   }
 
   return (
-    <div className="space-y-6">
-      {/* Start Scan Form */}
+    <div className="p-6 space-y-6">
       <div ref={formRef}>
         <StartScanForm onSubmit={handleCreateJob} isSubmitting={isSubmitting} />
       </div>
 
-      {/* Job Queue */}
-      <CrawlJobTable
-        jobs={jobs}
-        loading={loadingJobs}
-        onViewJob={handleViewJob}
-        onStartScanClick={scrollToForm}
-      />
+      <CrawlJobTable jobs={jobs} loading={loadingJobs} onViewJob={handleViewJob} onStartScanClick={scrollToForm} />
 
-      {/* Job Details Drawer */}
       <CrawlJobDrawer
         projectId={projectId}
         jobId={selectedJobId}

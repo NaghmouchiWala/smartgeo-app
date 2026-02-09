@@ -1,7 +1,8 @@
 "use client"
 
+import Link from "next/link"
 import { Button } from "@/components/ui/button"
-import { ArrowRight, Search, Shield } from "lucide-react"
+import { ArrowRight, Search } from "lucide-react"
 import { StatBanner } from "@/components/stat-banner"
 
 export function HeroSection() {
@@ -30,18 +31,18 @@ export function HeroSection() {
           {/* Eyebrow - concise tagline with subtle pill background */}
           <div className="inline-flex items-center gap-2.5 text-foreground text-base font-medium mb-10 bg-primary/10 px-5 py-2.5 rounded-full">
             <Search className="w-4 h-4 text-primary" />
-            <span>Search Everywhere Optimization</span>
+            <span>SEO + GEO Automation</span>
           </div>
           
           {/* H1 - Single dominant business benefit */}
           <h1 className="text-5xl sm:text-6xl lg:text-[4.25rem] xl:text-[4.75rem] font-bold text-foreground leading-[1.08] tracking-tight mb-6">
-            AI-first SEO automation for the{" "}
+            AI-first SEO + GEO automation for the{" "}
             <span className="bg-amber-200/80 px-4 py-1 rounded-xl inline-block">new search era</span>.
           </h1>
           
           {/* Subtitle - action & ROI oriented */}
-            <p className="text-xl sm:text-2xl text-primary font-medium mb-10">
-            Built for scale. Designed for impact.
+          <p className="text-xl sm:text-2xl text-primary font-medium mb-10">
+            Scale technical SEO, increase GEO visibility, and turn insights into high-impact actions—fast.
           </p>
           
           {/* Product flow */}
@@ -61,12 +62,21 @@ export function HeroSection() {
           
           {/* CTAs */}
           <div className="flex flex-col sm:flex-row items-center justify-center gap-4 mb-16">
-            <Button size="lg" className="text-base px-8 h-14 font-semibold rounded-xl shadow-sm">
-              Start Free Audit
-              <ArrowRight className="w-4 h-4 ml-2" />
+            <Button size="lg" className="text-base px-8 h-14 font-semibold rounded-xl shadow-sm" asChild>
+              <Link href="/signup">
+                Start Free Audit
+                <ArrowRight className="w-4 h-4 ml-2" />
+              </Link>
             </Button>
-            <Button variant="outline" size="lg" className="text-base px-8 h-14 font-semibold rounded-xl bg-card border-2 hover:bg-muted">
-              Request a Demo
+            <Button
+              variant="outline"
+              size="lg"
+              className="text-base px-8 h-14 font-semibold rounded-xl bg-card border-2 hover:bg-muted"
+              asChild
+            >
+              <Link href="/login">
+                Request a Demo
+              </Link>
             </Button>
           </div>
         </div>

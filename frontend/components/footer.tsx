@@ -14,10 +14,10 @@ export function Footer() {
               <span className="font-semibold text-foreground text-lg">Click SEO</span>
             </Link>
             <p className="text-sm text-muted-foreground">
-              Enterprise SEO platform for revenue-driven optimization.
+              Enterprise SEO + GEO optimization platform.
             </p>
           </div>
-          
+
           <div>
             <h4 className="font-semibold text-foreground mb-4 text-sm">Product</h4>
             <ul className="space-y-3">
@@ -43,7 +43,7 @@ export function Footer() {
               </li>
             </ul>
           </div>
-          
+
           <div>
             <h4 className="font-semibold text-foreground mb-4 text-sm">Company</h4>
             <ul className="space-y-3">
@@ -69,7 +69,7 @@ export function Footer() {
               </li>
             </ul>
           </div>
-          
+
           <div>
             <h4 className="font-semibold text-foreground mb-4 text-sm">Legal</h4>
             <ul className="space-y-3">
@@ -91,10 +91,10 @@ export function Footer() {
             </ul>
           </div>
         </div>
-        
+
         <div className="border-t border-border pt-8 flex flex-col sm:flex-row items-center justify-between gap-4">
           <p className="text-sm text-muted-foreground">
-            © {new Date().getFullYear()} Galylio. All rights reserved.
+            &copy; {new Date().getFullYear()} Galylio. All rights reserved.
           </p>
           <div className="flex items-center gap-4">
             <Link href="#" className="text-muted-foreground hover:text-foreground transition-colors">

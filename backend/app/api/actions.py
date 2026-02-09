@@ -6,6 +6,7 @@ All endpoints are JWT-protected and require project_id for multi-tenant isolatio
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query, Depends
+from datetime import datetime
 
 from app.services.actions import (
     list_actions,
@@ -27,13 +28,25 @@ from app.api.deps import rate_limit_current_user
 router = APIRouter(prefix="/actions", tags=["actions"])
 
 _ALLOWED_STATUSES = {STATUS_PROPOSED, STATUS_APPROVED, STATUS_REJECTED, STATUS_APPLIED}
+_ALLOWED_STATUS_QUERY = _ALLOWED_STATUSES | {"ALL"}
+
+
+def _updated_at_for_sort(value: object) -> datetime:
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return datetime.min
+    return datetime.min
 
 
 @router.get("/prioritized")
 def list_prioritized_actions(
     project_id: str = Query(..., min_length=1, description="Project ID (required for multi-tenant)"),
-    status: str | None = Query(default=None, description="Filter by status (default: PROPOSED)"),
-    limit: int = Query(default=20, ge=1, le=100),
+    status: str | None = Query(default=None, description="Filter by status (default: PROPOSED, use ALL for all statuses)"),
+    limit: int = Query(default=20, ge=1, le=1000),
     offset: int = Query(default=0, ge=0, description="Pagination offset"),
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
@@ -53,10 +66,30 @@ def list_prioritized_actions(
     # Verify user has access to this project
     ensure_user_has_access(current_user["id"], project_id)
     
-    if status and status not in _ALLOWED_STATUSES:
+    if status and status not in _ALLOWED_STATUS_QUERY:
         raise HTTPException(status_code=422, detail="Invalid status")
-
-    items = list_actions_with_priority(status=status, project_id=project_id, limit=limit, offset=offset)
+    if status == "ALL":
+        per_status_limit = max(limit + offset, 100)
+        all_items = []
+        for allowed_status in _ALLOWED_STATUSES:
+            all_items.extend(
+                list_actions_with_priority(
+                    status=allowed_status,
+                    project_id=project_id,
+                    limit=per_status_limit,
+                    offset=0,
+                )
+            )
+        all_items.sort(
+            key=lambda item: (
+                float(item.get("priority_score", 0)),
+                _updated_at_for_sort(item.get("updated_at")),
+            ),
+            reverse=True,
+        )
+        items = all_items[offset : offset + limit]
+    else:
+        items = list_actions_with_priority(status=status, project_id=project_id, limit=limit, offset=offset)
     return {
         "items": isoify(items),
         "limit": limit,
@@ -79,10 +112,10 @@ def list_actions_endpoint(
     # Verify user has access to this project
     ensure_user_has_access(current_user["id"], project_id)
     
-    if status and status not in _ALLOWED_STATUSES:
+    if status and status not in _ALLOWED_STATUS_QUERY:
         raise HTTPException(status_code=422, detail="Invalid status")
-
-    items = list_actions(status=status, project_id=project_id, limit=limit, offset=offset)
+    normalized_status = None if status == "ALL" else status
+    items = list_actions(status=normalized_status, project_id=project_id, limit=limit, offset=offset)
     return {
         "items": isoify(items),
         "limit": limit,

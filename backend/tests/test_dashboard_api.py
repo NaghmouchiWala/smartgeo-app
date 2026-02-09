@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+from datetime import date
+
+
+def _auth_headers(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _signup(client, *, name: str, email: str, password: str) -> str:
+    res = client.post("/auth/signup", json={"name": name, "email": email, "password": password})
+    assert res.status_code == 201, res.text
+    return res.json()["access_token"]
+
+
+def _create_project(client, *, token: str, name: str, base_url: str) -> str:
+    res = client.post("/projects", headers=_auth_headers(token), json={"name": name, "base_url": base_url})
+    assert res.status_code == 201, res.text
+    return res.json()["id"]
+
+
+def _create_page(client, *, token: str, project_id: str, url: str, html: str) -> str:
+    res = client.post(
+        "/pages/",
+        headers=_auth_headers(token),
+        json={"project_id": project_id, "url": url, "html": html, "source": "manual"},
+    )
+    assert res.status_code == 200, res.text
+    return res.json()["id"]
+
+
+def _extract_and_audit(client, *, token: str, page_id: str) -> None:
+    features_res = client.post(f"/features/pages/{page_id}/extract", headers=_auth_headers(token))
+    assert features_res.status_code == 200, features_res.text
+
+    audit_res = client.post(f"/audit/pages/{page_id}", headers=_auth_headers(token))
+    assert audit_res.status_code == 200, audit_res.text
+
+
+def test_actions_prioritized_supports_status_all(client):
+    token = _signup(client, name="Dashboard A", email="dashboard_a@example.com", password="password123")
+    project_id = _create_project(client, token=token, name="Dash Project", base_url="https://example.com")
+    page_id = _create_page(
+        client,
+        token=token,
+        project_id=project_id,
+        url="https://example.com/landing",
+        html="<html><body><h1>Landing</h1></body></html>",
+    )
+    _extract_and_audit(client, token=token, page_id=page_id)
+
+    proposed = client.get(
+        "/actions/prioritized",
+        headers=_auth_headers(token),
+        params={"project_id": project_id, "status": "PROPOSED", "limit": 50, "offset": 0},
+    )
+    assert proposed.status_code == 200, proposed.text
+    proposed_items = proposed.json()["items"]
+    assert proposed_items, "Expected at least one proposed action"
+
+    first_action_id = proposed_items[0]["id"]
+    approve = client.post(f"/actions/{first_action_id}/approve", headers=_auth_headers(token))
+    assert approve.status_code == 200, approve.text
+
+    all_res = client.get(
+        "/actions/prioritized",
+        headers=_auth_headers(token),
+        params={"project_id": project_id, "status": "ALL", "limit": 100, "offset": 0},
+    )
+    assert all_res.status_code == 200, all_res.text
+    payload = all_res.json()
+    assert payload["status"] == "ALL"
+    statuses = {item["status"] for item in payload["items"]}
+    assert "APPROVED" in statuses
+    assert "PROPOSED" in statuses or len(payload["items"]) >= 1
+
+    scoped_all_res = client.get(
+        f"/projects/{project_id}/actions/prioritized",
+        headers=_auth_headers(token),
+        params={"status": "ALL", "limit": 100, "offset": 0},
+    )
+    assert scoped_all_res.status_code == 200, scoped_all_res.text
+    scoped_payload = scoped_all_res.json()
+    assert scoped_payload["status"] == "ALL"
+    assert isinstance(scoped_payload["items"], list)
+
+
+def test_project_dashboard_endpoints_return_expected_shapes(client):
+    token = _signup(client, name="Dashboard B", email="dashboard_b@example.com", password="password123")
+    project_id = _create_project(client, token=token, name="Dash Project B", base_url="https://example.org")
+
+    page_id = _create_page(
+        client,
+        token=token,
+        project_id=project_id,
+        url="https://example.org/services",
+        html="<html><head><title>Services</title></head><body><h1>Services</h1></body></html>",
+    )
+    _extract_and_audit(client, token=token, page_id=page_id)
+
+    gsc_res = client.post(
+        f"/gsc/pages/{page_id}/metrics",
+        headers=_auth_headers(token),
+        json={
+            "clicks": 120,
+            "impressions": 2400,
+            "ctr": 0.05,
+            "position": 4.3,
+            "metrics_date": date.today().isoformat(),
+        },
+    )
+    assert gsc_res.status_code == 200, gsc_res.text
+
+    pages_res = client.get(
+        f"/projects/{project_id}/pages",
+        headers=_auth_headers(token),
+        params={"limit": 20, "offset": 0},
+    )
+    assert pages_res.status_code == 200, pages_res.text
+    pages_payload = pages_res.json()
+    assert "items" in pages_payload
+    assert "total" in pages_payload
+    assert pages_payload["items"], "Expected at least one page in project snapshot"
+    first_page = pages_payload["items"][0]
+    for expected in ("id", "url", "title", "seo_score", "health_status", "issues_count", "clicks", "impressions"):
+        assert expected in first_page
+
+    overview_res = client.get(f"/projects/{project_id}/stats/overview", headers=_auth_headers(token))
+    assert overview_res.status_code == 200, overview_res.text
+    overview_payload = overview_res.json()
+    assert "seo_health_score" in overview_payload
+    assert "kpis" in overview_payload
+    assert "quick_wins" in overview_payload
+
+    insights_res = client.get(f"/projects/{project_id}/insights/performance", headers=_auth_headers(token))
+    assert insights_res.status_code == 200, insights_res.text
+    insights_payload = insights_res.json()
+    assert "kpis" in insights_payload
+    assert "weekly_performance" in insights_payload
+    assert "top_pages" in insights_payload
+
+    audit_res = client.get(f"/projects/{project_id}/audit/summary", headers=_auth_headers(token))
+    assert audit_res.status_code == 200, audit_res.text
+    audit_payload = audit_res.json()
+    assert "audit_score" in audit_payload
+    assert "issues_by_severity" in audit_payload
+    assert "issue_details" in audit_payload
+
+    counts_res = client.get(f"/projects/{project_id}/stats/counts", headers=_auth_headers(token))
+    assert counts_res.status_code == 200, counts_res.text
+    counts_payload = counts_res.json()
+    assert "pending_actions" in counts_payload
+    assert "total_pages" in counts_payload
+    assert "active_crawls" in counts_payload
+
+
+def test_project_dashboard_endpoints_are_isolated(client):
+    token_a = _signup(client, name="Dashboard C", email="dashboard_c@example.com", password="password123")
+    token_b = _signup(client, name="Dashboard D", email="dashboard_d@example.com", password="password123")
+
+    project_b = _create_project(client, token=token_b, name="Project B", base_url="https://example.net")
+
+    pages_res = client.get(f"/projects/{project_b}/pages", headers=_auth_headers(token_a))
+    assert pages_res.status_code == 403, pages_res.text
+
+    overview_res = client.get(f"/projects/{project_b}/stats/overview", headers=_auth_headers(token_a))
+    assert overview_res.status_code == 403, overview_res.text
+
+    insights_res = client.get(f"/projects/{project_b}/insights/performance", headers=_auth_headers(token_a))
+    assert insights_res.status_code == 403, insights_res.text
+
+    audit_res = client.get(f"/projects/{project_b}/audit/summary", headers=_auth_headers(token_a))
+    assert audit_res.status_code == 403, audit_res.text
+
+    counts_res = client.get(f"/projects/{project_b}/stats/counts", headers=_auth_headers(token_a))
+    assert counts_res.status_code == 403, counts_res.text

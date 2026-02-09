@@ -51,6 +51,7 @@ export default function OnboardingPage() {
   const mountedRef = useRef(true)
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
       mountedRef.current = false
     }
@@ -117,30 +118,59 @@ export default function OnboardingPage() {
   }
 
   const monitorQuickScan = async (projectId: string) => {
+    let consecutiveErrors = 0
+    let stagnantAtZeroSeconds = 0
+    let lastScannedPages = 0
+
     // Max 5 minutes polling (100 * 3s)
     for (let i = 0; i < 100; i += 1) {
       const statusRes = await fetchJSON<OnboardingStatus>(`/projects/${projectId}/onboarding-status`)
       if (!mountedRef.current) return
 
-      if (!statusRes.error && statusRes.data) {
-        const data = statusRes.data
-        setScanStep(data.step)
-        setScanProgress(data.progress ?? 0)
-        setScanError(data.error ?? null)
-        setPagesScanned(data.pages_scanned ?? 0)
-        setActionsGenerated(data.actions_generated ?? 0)
-
-        if (data.step === "SCAN_DONE" || data.step === "READY") {
-          await sleep(800)
-          if (mountedRef.current) {
-            router.push("/dashboard")
-          }
-          return
+      if (statusRes.error || !statusRes.data) {
+        consecutiveErrors += 1
+        if (consecutiveErrors >= 3) {
+          setScanError("Unable to refresh scan status. Please continue to dashboard and retry from Crawl.")
         }
+        await sleep(3000)
+        if (!mountedRef.current) return
+        continue
+      }
 
-        if (data.step === "SCAN_FAILED") {
-          return
+      consecutiveErrors = 0
+      const data = statusRes.data
+      const scannedPages = data.pages_scanned ?? 0
+      const progressValue = data.progress ?? 0
+
+      setScanStep(data.step)
+      setScanProgress(progressValue)
+      setScanError(data.error ?? null)
+      setPagesScanned(scannedPages)
+      setActionsGenerated(data.actions_generated ?? 0)
+
+      if (data.step === "SCAN_DONE" || data.step === "READY") {
+        await sleep(800)
+        if (mountedRef.current) {
+          router.push("/dashboard")
         }
+        return
+      }
+
+      if (data.step === "SCAN_FAILED") {
+        return
+      }
+
+      if (data.step === "SCAN_RUNNING" && progressValue === 0 && scannedPages <= lastScannedPages) {
+        stagnantAtZeroSeconds += 3
+      } else {
+        stagnantAtZeroSeconds = 0
+      }
+      lastScannedPages = Math.max(lastScannedPages, scannedPages)
+
+      if (stagnantAtZeroSeconds >= 90) {
+        setScanStep("SCAN_FAILED")
+        setScanError("Quick scan is still queued. Check backend worker, then retry from Crawl.")
+        return
       }
 
       await sleep(3000)
@@ -149,7 +179,8 @@ export default function OnboardingPage() {
 
     // Timeout fallback: don't block user onboarding forever.
     if (mountedRef.current) {
-      router.push("/dashboard")
+      setScanStep("SCAN_FAILED")
+      setScanError("Quick scan timeout. You can continue to dashboard and launch scan from Crawl.")
     }
   }
 

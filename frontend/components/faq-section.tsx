@@ -9,6 +9,11 @@ import {
 
 const faqs = [
   {
+    question: "What is GEO and how do you measure it?",
+    answer:
+      "GEO (Generative Engine Optimization) is optimization for AI-powered search engines and assistants. We measure it using proxy indicators: answer-first content structure, entity coverage, structured data completeness, and source quality signals. These metrics improve your content's relevance for AI systems, but we do not guarantee specific citations or rankings in generative search results.",
+  },
+  {
     question: "Do you apply changes automatically?",
     answer:
       "No. 1Click SEO never applies changes without your explicit approval. Every recommendation passes through a validation queue where you can review, approve, or reject each action. You maintain full control over what gets deployed to your site.",
@@ -42,7 +47,7 @@ export function FAQSection() {
             Everything you need to know about 1Click SEO.
           </p>
         </div>
-        
+
         <Accordion type="single" collapsible className="w-full">
           {faqs.map((faq, index) => (
             <AccordionItem key={index} value={`item-${index}`}>
