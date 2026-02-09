@@ -18,6 +18,8 @@ URL_STATE_PENDING = "PENDING"
 URL_STATE_FETCHING = "FETCHING"
 URL_STATE_FETCHED = "FETCHED"
 URL_STATE_EXTRACTED = "EXTRACTED"
+URL_STATE_NLP_ANALYZED = "NLP_ANALYZED"
+URL_STATE_GEO_SCORED = "GEO_SCORED"
 URL_STATE_AUDITED = "AUDITED"
 URL_STATE_ACTIONED = "ACTIONED"
 URL_STATE_FAILED = "FAILED"
@@ -33,6 +35,11 @@ RETRY_BACKOFF_SECONDS = (10, 30, 120)
 def _col(db: Optional[Database] = None) -> Collection:
     database = db if db is not None else get_db()
     return database[COLLECTION]
+
+
+def _jobs_col(db: Optional[Database] = None) -> Collection:
+    database = db if db is not None else get_db()
+    return database["crawl_jobs"]
 
 
 def _utc_now() -> datetime:
@@ -68,7 +75,7 @@ def enqueue_url(
         has_query=("?" in normalized),
     )
 
-    doc = _col(db).find_one_and_update(
+    update_result = _col(db).update_one(
         {"job_id": job_id, "url_key": url_key},
         {
             "$setOnInsert": {
@@ -97,8 +104,20 @@ def enqueue_url(
             "$addToSet": {"sources": source},
         },
         upsert=True,
-        return_document=ReturnDocument.AFTER,
     )
+    if update_result.upserted_id is not None:
+        _jobs_col(db).update_one(
+            {"_id": validate_object_id(job_id, "job_id")},
+            {
+                "$inc": {
+                    "stats.queued_total": 1,
+                    "stats.discovered_total": 1,
+                },
+                "$set": {"updated_at": now},
+            },
+        )
+
+    doc = _col(db).find_one({"job_id": job_id, "url_key": url_key})
     if doc is None:
         return None
     doc["id"] = str(doc.pop("_id"))

@@ -10,6 +10,7 @@ import { DashboardAuditTab } from "@/components/dashboard-audit-tab"
 import { DashboardInsightsTab } from "@/components/dashboard-insights-tab"
 import { DashboardCrawlTab } from "@/components/dashboard-crawl-tab"
 import { DashboardPagesTab } from "@/components/dashboard-pages-tab"
+import { GeoOverviewTab } from "@/components/geo-overview-tab"
 import { DashboardActionDrawer } from "@/components/dashboard-action-drawer"
 import { Menu } from "lucide-react"
 import {
@@ -218,6 +219,7 @@ export function DashboardContent() {
     actions: { label: "Actions", description: "Action queue and prioritization" },
     audit: { label: "Audit", description: "SEO audit summary and issues" },
     insights: { label: "Insights", description: "Search insights and opportunities" },
+    geo: { label: "GEO", description: "Generative Engine Optimization metrics" },
     pages: { label: "Pages", description: "Page inventory and snapshot" },
     crawl: { label: "Crawl", description: "Site scan jobs and coverage" },
   }
@@ -229,6 +231,7 @@ export function DashboardContent() {
         activeTab={activeTab}
         onTabChange={handleTabChange}
         userName={user?.name}
+        projectId={activeProjectId}
         onLogout={handleLogout}
         mobileOpen={mobileMenuOpen}
         onMobileClose={() => setMobileMenuOpen(false)}
@@ -292,15 +295,17 @@ export function DashboardContent() {
             <DashboardInsightsTab projectId={activeProjectId} />
           )}
 
+          {activeTab === "geo" && activeProjectId && <GeoOverviewTab projectId={activeProjectId} />}
+
           {activeTab === "crawl" && activeProjectId && (
             <DashboardCrawlTab projectId={activeProjectId} />
           )}
 
           {activeTab === "pages" && activeProjectId && (
-            <DashboardPagesTab onNavigateToCrawl={() => handleTabChange("crawl")} />
+            <DashboardPagesTab projectId={activeProjectId} onNavigateToCrawl={() => handleTabChange("crawl")} />
           )}
 
-          {!["overview", "actions", "audit", "insights", "crawl", "pages"].includes(activeTab) && (
+          {!["overview", "actions", "audit", "insights", "geo", "crawl", "pages"].includes(activeTab) && (
             <div className="p-12 text-center">
               <p className="text-muted-foreground">
                 {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)} section coming soon
@@ -321,3 +326,4 @@ export function DashboardContent() {
     </div>
   )
 }
+

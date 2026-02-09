@@ -37,6 +37,8 @@ from app.services.crawl_queue import (
     URL_STATE_EXTRACTED,
     URL_STATE_FAILED,
     URL_STATE_FETCHED,
+    URL_STATE_GEO_SCORED,
+    URL_STATE_NLP_ANALYZED,
     URL_STATE_PENDING,
     URL_STATE_SKIPPED,
     count_job_urls,
@@ -50,9 +52,19 @@ from app.services.crawl_queue import (
     renew_url_lock,
     transition_url_state,
 )
+from app.services.embedding_service import compute_embedding, embedding_model_name
 from app.services.extractors.html_seo import extract_features
 from app.services.features import upsert_features
+from app.services.geo_analyzer import compute_geo_signals
+from app.services.geo_store import (
+    append_geo_signals_history,
+    append_nlp_signals_history,
+    upsert_geo_signals_latest,
+    upsert_nlp_signals_latest,
+)
+from app.services.nlp_analyzer import extract_nlp_signals
 from app.services.pages import upsert_page_latest
+from app.services.prompt_tester import MAX_PROMPT_TEST_PAGES, run_prompt_tests
 from app.services.projects import get_project
 from app.services.url_policy import build_allowed_hosts, is_host_in_scope, normalize_candidate_url
 from app.services.utils import get_logger
@@ -101,6 +113,15 @@ class JobRuntime:
     consecutive_fail: int = 0
     warned_on_fail_ratio: bool = False
     forced_status: str | None = None
+    prompt_tested: int = 0  # reserved prompt-test slots for current crawl job
+
+
+async def _claim_prompt_test_slot(*, runtime: JobRuntime, runtime_lock: asyncio.Lock) -> bool:
+    async with runtime_lock:
+        if MAX_PROMPT_TEST_PAGES > 0 and runtime.prompt_tested >= MAX_PROMPT_TEST_PAGES:
+            return False
+        runtime.prompt_tested += 1
+        return True
 
 
 async def start_crawl_worker() -> None:
@@ -154,6 +175,7 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
         return
 
     base_url = project["base_url"]
+    base_host = (urlparse(base_url).hostname or "").lower().strip(".")
     allowed_hosts = build_allowed_hosts(base_url)
     max_urls_total = int(config.get("max_urls_total", 500))
     concurrency = int(config.get("concurrency", 3))
@@ -217,6 +239,7 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
                     runtime=runtime,
                     runtime_lock=runtime_lock,
                     stop_event=stop_event,
+                    base_host=base_host,
                 )
             )
             for i in range(concurrency)
@@ -357,6 +380,7 @@ async def _url_worker_loop(
     runtime: JobRuntime,
     runtime_lock: asyncio.Lock,
     stop_event: asyncio.Event,
+    base_host: str,
 ) -> None:
     crawl_discovered_local = 0
 
@@ -499,6 +523,152 @@ async def _url_worker_loop(
             keep_lock=True,
         )
         increment_job_stats(job_id=job_id, increments={"extracted_done": 1})
+        renew_url_lock(job_id=job_id, url_key=url_key, worker_id=worker_id)
+
+        try:
+            nlp_signals = extract_nlp_signals(result.html, doc["url_normalized"])
+            clean_text = str(nlp_signals.pop("clean_text", "") or "")
+            embedding = compute_embedding(clean_text)
+            nlp_latest = upsert_nlp_signals_latest(
+                project_id=project_id,
+                page_id=page_id,
+                url=doc["url_normalized"],
+                nlp_signals=nlp_signals,
+                embedding=embedding,
+                embedding_model=embedding_model_name(),
+                content_hash=html_sha,
+            )
+            append_nlp_signals_history(latest_doc=nlp_latest)
+        except Exception as exc:  # noqa: BLE001
+            final_state = mark_retry_or_fail(
+                job_id=job_id,
+                url_key=url_key,
+                attempts=int(doc.get("attempts", 1)),
+                error_code="NLP_ERROR",
+                error_detail=str(exc),
+                retryable=True,
+            )
+            if final_state == URL_STATE_FAILED:
+                increment_job_stats(job_id=job_id, increments={"failed": 1})
+                append_error_sample(
+                    job_id=job_id,
+                    error_item={
+                        "url": doc["url"],
+                        "url_normalized": doc["url_normalized"],
+                        "url_key": doc["url_key"],
+                        "state": URL_STATE_FAILED,
+                        "error_code": "NLP_ERROR",
+                        "error_detail": str(exc)[:500],
+                        "updated_at": _utc_now(),
+                    },
+                )
+                async with runtime_lock:
+                    runtime.fail_total += 1
+                    runtime.consecutive_fail += 1
+                    if runtime.consecutive_fail >= _consecutive_fail_limit(concurrency):
+                        runtime.forced_status = STATUS_FAILED
+                        return
+            continue
+
+        transition_url_state(
+            job_id=job_id,
+            url_key=url_key,
+            state=URL_STATE_NLP_ANALYZED,
+            worker_id=worker_id,
+            keep_lock=True,
+        )
+        renew_url_lock(job_id=job_id, url_key=url_key, worker_id=worker_id)
+
+        prompt_test: dict[str, Any]
+        should_run_prompt_test = await _claim_prompt_test_slot(runtime=runtime, runtime_lock=runtime_lock)
+        if not should_run_prompt_test:
+            prompt_test = {
+                "prompts_tested": 0,
+                "presence_score": 0.0,
+                "facts_reused_score": 0.0,
+                "attribution_score": 0.0,
+                "geo_visibility_score": 0.0,
+                "results": [],
+                "mock": True,
+                "skipped": True,
+            }
+        else:
+            try:
+                prompt_test = await run_prompt_tests(
+                    page_text=clean_text,
+                    page_url=doc["url_normalized"],
+                    intent=str(nlp_signals.get("intent", "other")),
+                    topics=list(nlp_signals.get("topics", [])),
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Prompt test fail-open job_id=%s url_key=%s error=%r", job_id, url_key, exc)
+                prompt_test = {
+                    "prompts_tested": 0,
+                    "presence_score": 0.0,
+                    "facts_reused_score": 0.0,
+                    "attribution_score": 0.0,
+                    "geo_visibility_score": 0.0,
+                    "results": [],
+                    "mock": True,
+                    "error_code": "PROMPT_TEST_ERROR",
+                    "error_detail": str(exc)[:300],
+                }
+
+        try:
+            geo_signals = compute_geo_signals(
+                result.html,
+                nlp_signals,
+                extracted,
+                base_host=base_host,
+                allow_subdomains=allow_subdomains,
+            )
+            geo_latest = upsert_geo_signals_latest(
+                project_id=project_id,
+                page_id=page_id,
+                url=doc["url_normalized"],
+                geo_signals=geo_signals,
+                prompt_test=prompt_test,
+                content_hash=html_sha,
+            )
+            append_geo_signals_history(latest_doc=geo_latest)
+        except Exception as exc:  # noqa: BLE001
+            final_state = mark_retry_or_fail(
+                job_id=job_id,
+                url_key=url_key,
+                attempts=int(doc.get("attempts", 1)),
+                error_code="GEO_ERROR",
+                error_detail=str(exc),
+                retryable=True,
+            )
+            if final_state == URL_STATE_FAILED:
+                increment_job_stats(job_id=job_id, increments={"failed": 1})
+                append_error_sample(
+                    job_id=job_id,
+                    error_item={
+                        "url": doc["url"],
+                        "url_normalized": doc["url_normalized"],
+                        "url_key": doc["url_key"],
+                        "state": URL_STATE_FAILED,
+                        "error_code": "GEO_ERROR",
+                        "error_detail": str(exc)[:500],
+                        "updated_at": _utc_now(),
+                    },
+                )
+                async with runtime_lock:
+                    runtime.fail_total += 1
+                    runtime.consecutive_fail += 1
+                    if runtime.consecutive_fail >= _consecutive_fail_limit(concurrency):
+                        runtime.forced_status = STATUS_FAILED
+                        return
+            continue
+
+        transition_url_state(
+            job_id=job_id,
+            url_key=url_key,
+            state=URL_STATE_GEO_SCORED,
+            worker_id=worker_id,
+            keep_lock=True,
+        )
         renew_url_lock(job_id=job_id, url_key=url_key, worker_id=worker_id)
 
         audit = run_audit({"page_id": page_id, "url": doc["url_normalized"], **extracted})

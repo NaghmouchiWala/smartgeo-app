@@ -1,0 +1,317 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+
+import pytest
+from bson import ObjectId
+
+from app.services.crawl_fetcher import FetchResult
+from app.services.crawl_queue import URL_STATE_ACTIONED, enqueue_url
+from app.services.crawl_worker import JobRuntime, _url_worker_loop
+from app.services.mongo import get_db
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+@pytest.mark.anyio
+async def test_crawl_worker_produces_nlp_and_geo_signals(monkeypatch):
+    db = get_db()
+
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    user_id = str(ObjectId())
+    now = _utc_now()
+
+    db["crawl_jobs"].insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "created_by_user_id": user_id,
+            "status": "RUNNING",
+            "strategy": "HYBRID",
+            "seed_url": "https://example.com",
+            "config": {},
+            "stats": {
+                "discovered_total": 0,
+                "queued_total": 0,
+                "fetched_ok": 0,
+                "failed": 0,
+                "skipped": 0,
+                "extracted_done": 0,
+                "audits_done": 0,
+                "actions_created": 0,
+                "sitemap_discovered": 0,
+                "crawl_discovered": 0,
+                "noise_rejected_count": 0,
+                "missing_from_sitemap_count": 0,
+                "not_crawlable_from_sitemap_count": 0,
+                "consecutive_fail": 0,
+            },
+            "errors_sample": [],
+            "missing_from_sitemap_sample": [],
+            "not_crawlable_from_sitemap_sample": [],
+            "created_at": now,
+            "updated_at": now,
+            "started_at": now,
+            "finished_at": None,
+            "cancel_requested_at": None,
+            "locked_by": "test-worker",
+            "lease_expires_at": now,
+            "heartbeat_at": now,
+        }
+    )
+
+    params_policy = {"mode": "allowlist", "allow_params": ["page", "p", "paged"], "pagination_max": 10}
+    enqueue_url(
+        job_id=job_id,
+        project_id=project_id,
+        raw_url="https://example.com",
+        source="CRAWL",
+        depth=0,
+        params_policy=params_policy,
+    )
+
+    class FakeFetcher:
+        async def fetch_page(self, **kwargs):
+            html = """
+            <html>
+              <head><title>SEO Guide</title><meta name="description" content="A practical SEO guide with references." /></head>
+              <body>
+                <h1>SEO guide</h1><h2>How to optimize</h2><h3>Checklist</h3>
+                <p>According to studies, CTR improved by 25% in 2025.</p>
+                <ul><li>Title</li><li>Meta</li></ul>
+                <table><tr><td>Metric</td><td>Value</td></tr></table>
+              </body>
+            </html>
+            """
+            return FetchResult(
+                state="FETCHED",
+                url_fetched=str(kwargs["url"]),
+                status_code=200,
+                content_type="text/html; charset=utf-8",
+                content_length=len(html.encode("utf-8")),
+                html=html,
+            )
+
+    async def _fake_prompt_tests(**kwargs):
+        return {
+            "prompts_tested": 0,
+            "presence_score": 0.0,
+            "facts_reused_score": 0.0,
+            "attribution_score": 0.0,
+            "geo_visibility_score": 0.0,
+            "results": [],
+            "mock": True,
+        }
+
+    monkeypatch.setattr("app.services.crawl_worker.run_prompt_tests", _fake_prompt_tests)
+    monkeypatch.setattr(
+        "app.services.crawl_worker.run_audit",
+        lambda payload: {
+            "page_id": payload["page_id"],
+            "url": payload["url"],
+            "score": 90,
+            "issues_count": 0,
+            "issues": [],
+            "actions": [],
+        },
+    )
+
+    runtime = JobRuntime()
+    await _url_worker_loop(
+        worker_id="test-worker",
+        job_id=job_id,
+        project_id=project_id,
+        fetcher=FakeFetcher(),
+        allowed_hosts={"example.com"},
+        allow_subdomains=False,
+        respect_robots=True,
+        params_policy=params_policy,
+        max_depth=1,
+        max_urls_total=5,
+        sitemap_only=True,
+        crawl_discovery_budget=0,
+        concurrency=1,
+        runtime=runtime,
+        runtime_lock=asyncio.Lock(),
+        stop_event=asyncio.Event(),
+        base_host="example.com",
+    )
+
+    url_doc = db["crawl_job_urls"].find_one({"job_id": job_id})
+    assert url_doc is not None
+    assert url_doc["state"] == URL_STATE_ACTIONED
+
+    assert db["nlp_signals_latest"].count_documents({"project_id": project_id}) == 1
+    assert db["geo_signals_latest"].count_documents({"project_id": project_id}) == 1
+
+
+@pytest.mark.anyio
+async def test_crawl_worker_prompt_test_limit_is_strict(monkeypatch):
+    db = get_db()
+
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    user_id = str(ObjectId())
+    now = _utc_now()
+
+    db["crawl_jobs"].insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "created_by_user_id": user_id,
+            "status": "RUNNING",
+            "strategy": "HYBRID",
+            "seed_url": "https://example.com",
+            "config": {},
+            "stats": {
+                "discovered_total": 0,
+                "queued_total": 0,
+                "fetched_ok": 0,
+                "failed": 0,
+                "skipped": 0,
+                "extracted_done": 0,
+                "audits_done": 0,
+                "actions_created": 0,
+                "sitemap_discovered": 0,
+                "crawl_discovered": 0,
+                "noise_rejected_count": 0,
+                "missing_from_sitemap_count": 0,
+                "not_crawlable_from_sitemap_count": 0,
+                "consecutive_fail": 0,
+            },
+            "errors_sample": [],
+            "missing_from_sitemap_sample": [],
+            "not_crawlable_from_sitemap_sample": [],
+            "created_at": now,
+            "updated_at": now,
+            "started_at": now,
+            "finished_at": None,
+            "cancel_requested_at": None,
+            "locked_by": "test-worker",
+            "lease_expires_at": now,
+            "heartbeat_at": now,
+        }
+    )
+
+    params_policy = {"mode": "allowlist", "allow_params": ["page", "p", "paged"], "pagination_max": 10}
+    enqueue_url(
+        job_id=job_id,
+        project_id=project_id,
+        raw_url="https://example.com/page-1",
+        source="CRAWL",
+        depth=0,
+        params_policy=params_policy,
+    )
+    enqueue_url(
+        job_id=job_id,
+        project_id=project_id,
+        raw_url="https://example.com/page-2",
+        source="CRAWL",
+        depth=0,
+        params_policy=params_policy,
+    )
+
+    class FakeFetcher:
+        async def fetch_page(self, **kwargs):
+            html = f"""
+            <html>
+              <head><title>{kwargs['url']}</title></head>
+              <body>
+                <h1>SEO guide</h1>
+                <p>According to studies, CTR improved by 25% in 2025.</p>
+              </body>
+            </html>
+            """
+            return FetchResult(
+                state="FETCHED",
+                url_fetched=str(kwargs["url"]),
+                status_code=200,
+                content_type="text/html; charset=utf-8",
+                content_length=len(html.encode("utf-8")),
+                html=html,
+            )
+
+    call_counter = {"count": 0}
+
+    async def _fake_prompt_tests(**kwargs):
+        call_counter["count"] += 1
+        await asyncio.sleep(0.05)
+        return {
+            "prompts_tested": 1,
+            "presence_score": 0.4,
+            "facts_reused_score": 0.3,
+            "attribution_score": 0.2,
+            "geo_visibility_score": 0.32,
+            "results": [],
+            "mock": False,
+        }
+
+    monkeypatch.setattr("app.services.crawl_worker.MAX_PROMPT_TEST_PAGES", 1)
+    monkeypatch.setattr("app.services.crawl_worker.run_prompt_tests", _fake_prompt_tests)
+    monkeypatch.setattr(
+        "app.services.crawl_worker.run_audit",
+        lambda payload: {
+            "page_id": payload["page_id"],
+            "url": payload["url"],
+            "score": 90,
+            "issues_count": 0,
+            "issues": [],
+            "actions": [],
+        },
+    )
+
+    runtime = JobRuntime()
+    runtime_lock = asyncio.Lock()
+    stop_event = asyncio.Event()
+
+    await asyncio.gather(
+        _url_worker_loop(
+            worker_id="test-worker-1",
+            job_id=job_id,
+            project_id=project_id,
+            fetcher=FakeFetcher(),
+            allowed_hosts={"example.com"},
+            allow_subdomains=False,
+            respect_robots=True,
+            params_policy=params_policy,
+            max_depth=1,
+            max_urls_total=5,
+            sitemap_only=True,
+            crawl_discovery_budget=0,
+            concurrency=2,
+            runtime=runtime,
+            runtime_lock=runtime_lock,
+            stop_event=stop_event,
+            base_host="example.com",
+        ),
+        _url_worker_loop(
+            worker_id="test-worker-2",
+            job_id=job_id,
+            project_id=project_id,
+            fetcher=FakeFetcher(),
+            allowed_hosts={"example.com"},
+            allow_subdomains=False,
+            respect_robots=True,
+            params_policy=params_policy,
+            max_depth=1,
+            max_urls_total=5,
+            sitemap_only=True,
+            crawl_discovery_budget=0,
+            concurrency=2,
+            runtime=runtime,
+            runtime_lock=runtime_lock,
+            stop_event=stop_event,
+            base_host="example.com",
+        ),
+    )
+
+    assert call_counter["count"] == 1
+
+    geo_docs = list(db["geo_signals_latest"].find({"project_id": project_id}))
+    assert len(geo_docs) == 2
+    skipped_count = sum(1 for doc in geo_docs if doc.get("prompt_test", {}).get("skipped") is True)
+    assert skipped_count == 1

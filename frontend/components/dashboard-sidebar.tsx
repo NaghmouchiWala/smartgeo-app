@@ -1,31 +1,80 @@
 "use client"
 
+import { useEffect, useState } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent } from "@/components/ui/sheet"
-import { LogOut, BarChart3, Zap, TrendingUp, UserSquare as AlertSquare, FileText, Settings, Radar } from "lucide-react"
+import {
+  LogOut,
+  BarChart3,
+  Zap,
+  TrendingUp,
+  UserSquare as AlertSquare,
+  FileText,
+  Settings,
+  Radar,
+  Target,
+} from "lucide-react"
+import { fetchJSON } from "@/lib/api-client"
 
 interface SidebarProps {
   activeTab: string
   onTabChange: (tab: string) => void
   userName?: string
+  projectId?: string
   onLogout: () => void
   mobileOpen?: boolean
   onMobileClose?: () => void
 }
 
+interface CountsResponse {
+  pending_actions: number
+  total_pages: number
+}
+
 const navItems = [
   { id: "overview", label: "Overview", icon: BarChart3 },
-  { id: "actions", label: "Actions", icon: Zap },
+  { id: "actions", label: "Actions", icon: Zap, countKey: "pending" as const },
   { id: "insights", label: "Insights", icon: TrendingUp },
+  { id: "geo", label: "GEO", icon: Target },
   { id: "audit", label: "Audit", icon: AlertSquare },
-  { id: "pages", label: "Pages", icon: FileText },
+  { id: "pages", label: "Pages", icon: FileText, countKey: "pages" as const },
   { id: "crawl", label: "Crawl", icon: Radar },
   { id: "settings", label: "Settings", icon: Settings },
 ]
 
-export function DashboardSidebar({ activeTab, onTabChange, userName, onLogout, mobileOpen, onMobileClose }: SidebarProps) {
+export function DashboardSidebar({
+  activeTab,
+  onTabChange,
+  userName,
+  projectId,
+  onLogout,
+  mobileOpen,
+  onMobileClose,
+}: SidebarProps) {
+  const [counts, setCounts] = useState<{ pending: number; pages: number }>({ pending: 0, pages: 0 })
+
+  useEffect(() => {
+    const loadCounts = async () => {
+      if (!projectId) return
+
+      try {
+        const countsRes = await fetchJSON<CountsResponse>(`/projects/${projectId}/stats/counts`)
+        if (countsRes.error || !countsRes.data) {
+          throw new Error(countsRes.error || "Counts unavailable")
+        }
+        setCounts({
+          pending: countsRes.data.pending_actions ?? 0,
+          pages: countsRes.data.total_pages ?? 0,
+        })
+      } catch {
+        setCounts({ pending: 0, pages: 0 })
+      }
+    }
+
+    void loadCounts()
+  }, [projectId])
+
   const sidebarContent = (
     <>
       {/* Logo */}
@@ -43,6 +92,7 @@ export function DashboardSidebar({ activeTab, onTabChange, userName, onLogout, m
         {navItems.map((item) => {
           const Icon = item.icon
           const isActive = activeTab === item.id
+          const count = item.countKey ? counts[item.countKey] : null
 
           return (
             <button
@@ -57,8 +107,19 @@ export function DashboardSidebar({ activeTab, onTabChange, userName, onLogout, m
                   : "text-foreground/70 hover:text-foreground hover:bg-muted"
               }`}
             >
-              <Icon className="w-4 h-4" />
-              <span>{item.label}</span>
+              <span className="flex items-center gap-3">
+                <Icon className="w-4 h-4" />
+                <span>{item.label}</span>
+              </span>
+              {count !== null && count > 0 && (
+                <span
+                  className={`ml-auto text-[10px] font-bold rounded-full px-1.5 py-0.5 min-w-5 text-center ${
+                    isActive ? "bg-primary-foreground/20 text-primary-foreground" : "bg-primary/10 text-primary"
+                  }`}
+                >
+                  {count > 99 ? "99+" : count}
+                </span>
+              )}
             </button>
           )
         })}
@@ -87,7 +148,12 @@ export function DashboardSidebar({ activeTab, onTabChange, userName, onLogout, m
       </aside>
 
       {/* Mobile Sheet */}
-      <Sheet open={mobileOpen} onOpenChange={onMobileClose}>
+      <Sheet
+        open={mobileOpen}
+        onOpenChange={(open) => {
+          if (!open) onMobileClose?.()
+        }}
+      >
         <SheetContent side="left" className="w-64 p-0 flex flex-col">
           {sidebarContent}
         </SheetContent>
