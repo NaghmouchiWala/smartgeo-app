@@ -17,44 +17,52 @@ interface GeoRadarChartProps {
   scores: GeoScore
 }
 
+type ScoreKey = keyof Pick<
+  GeoScore,
+  "answerFirst" | "citationReadiness" | "entityCoverage" | "freshness" | "structure"
+>
+
 const dimensions: Array<{
-  key: keyof Pick<
-    GeoScore,
-    "answerFirst" | "citationReadiness" | "entityCoverage" | "freshness" | "structure"
-  >
+  key: ScoreKey
   label: string
   icon: typeof MessageSquare
   description: string
+  recommendation: string
 }> = [
   {
     key: "answerFirst",
-    label: "Answer-first",
+    label: "Direct Answer Quality",
     icon: MessageSquare,
-    description: "Content structured to give direct answers up front",
+    description: "How clearly the page answers user questions right away",
+    recommendation: "Add a short direct answer block near the top of key pages.",
   },
   {
     key: "citationReadiness",
-    label: "Citation readiness",
+    label: "AI Citation Potential",
     icon: LinkIcon,
-    description: "Attributable sources and reference quality",
+    description: "Likelihood the content can be referenced by AI-generated responses",
+    recommendation: "Add trusted references, sources, and verifiable facts.",
   },
   {
     key: "entityCoverage",
-    label: "Entity coverage",
+    label: "Topical Authority",
     icon: Database,
-    description: "Named entities and topic richness",
+    description: "Coverage depth of important entities and concepts in your topic",
+    recommendation: "Expand entity coverage with related concepts and terminology.",
   },
   {
     key: "freshness",
-    label: "Freshness",
+    label: "Content Freshness",
     icon: Clock,
-    description: "Content recency and update frequency",
+    description: "Signals that content is recent and regularly updated",
+    recommendation: "Refresh stale sections and add recent dates or updates.",
   },
   {
     key: "structure",
-    label: "Structure",
+    label: "Content Clarity",
     icon: Grid3x3,
-    description: "Semantic HTML and structured data quality",
+    description: "Readability and structure quality for users and machines",
+    recommendation: "Improve heading hierarchy, lists, and scan-friendly formatting.",
   },
 ]
 
@@ -70,13 +78,35 @@ function getTextColor(score: number): string {
   return "text-destructive"
 }
 
+function getStatus(score: number | undefined): string {
+  if (score === undefined) return "No data"
+  if (score >= 70) return "Strong"
+  if (score >= 40) return "Needs work"
+  return "Critical"
+}
+
+function getStatusClass(score: number | undefined): string {
+  if (score === undefined) return "bg-muted text-muted-foreground"
+  if (score >= 70) return "bg-green-100 text-green-700"
+  if (score >= 40) return "bg-amber-100 text-amber-700"
+  return "bg-red-100 text-red-700"
+}
+
 export function GeoRadarChart({ scores }: GeoRadarChartProps) {
+  const sortedDimensions = dimensions
+    .map((dimension) => {
+      const raw = scores[dimension.key]
+      const value = raw !== undefined ? Math.round(raw) : undefined
+      return { ...dimension, value }
+    })
+    .sort((a, b) => (a.value ?? 101) - (b.value ?? 101))
+
   return (
     <TooltipProvider>
       <div className="space-y-5">
-        {dimensions.map((dimension) => {
-          const raw = scores[dimension.key]
-          const value = raw !== undefined ? Math.round(raw) : 0
+        {sortedDimensions.map((dimension) => {
+          const raw = dimension.value
+          const value = raw ?? 0
           const Icon = dimension.icon
 
           return (
@@ -109,6 +139,14 @@ export function GeoRadarChart({ scores }: GeoRadarChartProps) {
                 />
                 <div className="absolute inset-y-0 left-[40%] w-px bg-border/60" />
                 <div className="absolute inset-y-0 left-[70%] w-px bg-border/60" />
+              </div>
+              <div className="mt-1.5 flex items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">{dimension.recommendation}</span>
+                <span
+                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${getStatusClass(raw)}`}
+                >
+                  {getStatus(raw)}
+                </span>
               </div>
             </div>
           )

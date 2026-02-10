@@ -270,7 +270,7 @@ export function DashboardOverviewTab({
         ) : (
           <Card className="row-span-2 lg:col-span-2">
             <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">SEO Health Score</CardTitle>
+              <CardTitle className="text-sm font-medium text-muted-foreground">Site Health Score</CardTitle>
             </CardHeader>
             <CardContent className="flex flex-col items-center justify-center gap-4 pt-2">
               <div className="relative">
@@ -297,10 +297,10 @@ export function DashboardOverviewTab({
               </div>
               <p className="text-center text-sm leading-relaxed text-muted-foreground">
                 {healthScore >= 70
-                  ? "Your site is in good shape. Keep optimizing."
+                  ? "Your site health is strong. Keep momentum."
                   : healthScore >= 40
-                    ? "Some improvements needed. Review pending actions first."
-                    : "Critical issues detected. Address high-priority actions first."}
+                    ? "There is room to improve. Start with top opportunities."
+                    : "Major issues detected. Focus on urgent recommendations first."}
               </p>
             </CardContent>
           </Card>
@@ -320,35 +320,35 @@ export function DashboardOverviewTab({
         ) : (
           <>
             <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Pending Actions</CardTitle>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">To Review</CardTitle>
                 <Zap className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold">{proposedActions.length}</div>
-                <p className="text-xs text-muted-foreground">Awaiting review</p>
+                <p className="text-xs text-muted-foreground">Waiting for your approval</p>
               </CardContent>
             </Card>
 
             <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Approved</CardTitle>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Ready to Publish</CardTitle>
                 <CheckCircle2 className="h-4 w-4 text-green-600" />
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold">{approvedActions.length}</div>
-                <p className="text-xs text-muted-foreground">Ready to apply</p>
+                <p className="text-xs text-muted-foreground">Validated and ready to push live</p>
               </CardContent>
             </Card>
 
             <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Applied</CardTitle>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Published</CardTitle>
                 <TrendingUp className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold">{appliedActions.length}</div>
-                <p className="text-xs text-muted-foreground">Live on site</p>
+                <p className="text-xs text-muted-foreground">Already live on your site</p>
               </CardContent>
             </Card>
           </>
@@ -357,35 +357,35 @@ export function DashboardOverviewTab({
         {!loading ? (
           <>
             <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Clicks</CardTitle>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Potential Clicks</CardTitle>
                 <MousePointerClick className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold">{totalClicks.toLocaleString()}</div>
-                <p className="text-xs text-muted-foreground">From affected pages</p>
+                <p className="text-xs text-muted-foreground">Traffic tied to these recommendations</p>
               </CardContent>
             </Card>
 
             <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Impressions</CardTitle>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Potential Reach</CardTitle>
                 <Eye className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold">{totalImpressions.toLocaleString()}</div>
-                <p className="text-xs text-muted-foreground">Search visibility</p>
+                <p className="text-xs text-muted-foreground">Search exposure on impacted pages</p>
               </CardContent>
             </Card>
 
             <Card>
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Pages Covered</CardTitle>
+                <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Pages Impacted</CardTitle>
                 <FileText className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold">{pagesCovered}</div>
-                <p className="text-xs text-muted-foreground">Avg priority: {avgPriority}</p>
+                <p className="text-xs text-muted-foreground">Average impact score: {avgPriority}</p>
               </CardContent>
             </Card>
           </>
@@ -397,9 +397,9 @@ export function DashboardOverviewTab({
           <CardContent className="pt-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="grid gap-1 text-sm">
-                <p className="font-medium">{concentrationRate}% of actions are in medium priority (20-60)</p>
+                <p className="font-medium">{concentrationRate}% of recommendations are medium impact (20-60)</p>
                 <p className="text-muted-foreground">
-                  Dominant action type: <span className="font-medium text-foreground">{topTypeLabel}</span>
+                  Main opportunity type: <span className="font-medium text-foreground">{topTypeLabel}</span>
                 </p>
               </div>
               {selectedTypeFilter ? (
@@ -415,8 +415,8 @@ export function DashboardOverviewTab({
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle>Traffic Trend</CardTitle>
-            <CardDescription>Last 7 days from action-linked GSC metrics</CardDescription>
+            <CardTitle>Visibility Trend</CardTitle>
+            <CardDescription>Last 7 days of search impact from your recommendations</CardDescription>
           </CardHeader>
           <CardContent>
             {loading ? (
@@ -448,8 +448,8 @@ export function DashboardOverviewTab({
 
         <Card>
           <CardHeader>
-            <CardTitle>Actions by Type</CardTitle>
-            <CardDescription>Click a bar to filter top actions</CardDescription>
+            <CardTitle>Top Fix Categories</CardTitle>
+            <CardDescription>Click a category to filter recommended improvements</CardDescription>
           </CardHeader>
           <CardContent>
             {loading ? (
@@ -465,7 +465,7 @@ export function DashboardOverviewTab({
                     ticks={typeTicks}
                   />
                   <YAxis type="category" dataKey="label" width={170} tick={{ fontSize: 12 }} />
-                  <Tooltip formatter={(value: number) => [`${value} actions`, ""]} labelFormatter={(value) => `${value}`} />
+                  <Tooltip formatter={(value: number) => [`${value} recommendations`, ""]} labelFormatter={(value) => `${value}`} />
                   <Bar
                     dataKey="count"
                     radius={[0, 6, 6, 0]}
@@ -494,11 +494,11 @@ export function DashboardOverviewTab({
 
       <Card>
         <CardHeader>
-          <CardTitle>Quick Wins</CardTitle>
+          <CardTitle>Top Opportunities</CardTitle>
           <CardDescription>
             {selectedTypeFilter
               ? `Filtered by ${formatActionType(selectedTypeFilter)}`
-              : "Highest-impact actions to review now"}
+              : "Highest-impact recommendations to review now"}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -510,7 +510,7 @@ export function DashboardOverviewTab({
             </div>
           ) : quickWins.length === 0 ? (
             <div className="rounded-md border border-border bg-muted/20 p-4 text-sm text-muted-foreground">
-              No pending actions to display. Run a crawl to discover opportunities.
+              No opportunities yet. Run a site scan to generate recommendations.
             </div>
           ) : (
             <div className="space-y-3">
@@ -553,27 +553,27 @@ export function DashboardOverviewTab({
       {!loading ? (
         <Card>
           <CardHeader>
-            <CardTitle>Action Pipeline</CardTitle>
-            <CardDescription>Track your optimization progress</CardDescription>
+            <CardTitle>Recommendation Progress</CardTitle>
+            <CardDescription>Track review, approval, and publishing status</CardDescription>
           </CardHeader>
           <CardContent className="space-y-5">
             <div className="space-y-1.5">
               <div className="flex justify-between text-sm">
-                <span className="text-muted-foreground">Pending review</span>
+                <span className="text-muted-foreground">To review</span>
                 <span className="font-semibold">{proposedActions.length}</span>
               </div>
               <Progress value={allActions.length > 0 ? (proposedActions.length / allActions.length) * 100 : 0} className="h-2" />
             </div>
             <div className="space-y-1.5">
               <div className="flex justify-between text-sm">
-                <span className="text-muted-foreground">Approved</span>
+                <span className="text-muted-foreground">Ready to publish</span>
                 <span className="font-semibold">{approvedActions.length}</span>
               </div>
               <Progress value={allActions.length > 0 ? (approvedActions.length / allActions.length) * 100 : 0} className="h-2" />
             </div>
             <div className="space-y-1.5">
               <div className="flex justify-between text-sm">
-                <span className="text-muted-foreground">Applied</span>
+                <span className="text-muted-foreground">Published</span>
                 <span className="font-semibold">{appliedActions.length}</span>
               </div>
               <Progress value={allActions.length > 0 ? (appliedActions.length / allActions.length) * 100 : 0} className="h-2" />
@@ -581,7 +581,7 @@ export function DashboardOverviewTab({
 
             <div className="border-t border-border pt-2">
               <div className="flex justify-between text-sm">
-                <span className="text-muted-foreground">Total actions</span>
+                <span className="text-muted-foreground">Total recommendations</span>
                 <span className="font-bold">{allActions.length}</span>
               </div>
             </div>

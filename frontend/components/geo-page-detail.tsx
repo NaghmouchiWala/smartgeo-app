@@ -36,13 +36,43 @@ function getScoreColor(score: number | undefined): string {
   return "text-destructive"
 }
 
-function ScoreItem({ label, value }: { label: string; value: number | undefined }) {
+function getStatus(value: number | undefined): string {
+  if (value === undefined) return "No data"
+  if (value >= 70) return "Strong"
+  if (value >= 40) return "Needs work"
+  return "Critical"
+}
+
+function getStatusClass(value: number | undefined): string {
+  if (value === undefined) return "bg-muted text-muted-foreground"
+  if (value >= 70) return "bg-green-100 text-green-700"
+  if (value >= 40) return "bg-amber-100 text-amber-700"
+  return "bg-red-100 text-red-700"
+}
+
+function ScoreItem({
+  label,
+  value,
+  recommendation,
+}: {
+  label: string
+  value: number | undefined
+  recommendation: string
+}) {
   return (
-    <div className="flex items-center justify-between border-b border-border py-2">
-      <span className="text-sm text-muted-foreground">{label}</span>
-      <span className={`text-sm font-semibold ${getScoreColor(value)}`}>
-        {typeof value === "number" ? Math.round(value) : "-"}
-      </span>
+    <div className="border-b border-border py-2">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-sm text-muted-foreground">{label}</span>
+        <div className="flex items-center gap-2">
+          <span className={`text-sm font-semibold ${getScoreColor(value)}`}>
+            {typeof value === "number" ? Math.round(value) : "-"}
+          </span>
+          <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${getStatusClass(value)}`}>
+            {getStatus(value)}
+          </span>
+        </div>
+      </div>
+      <p className="mt-1 text-xs text-muted-foreground">{recommendation}</p>
     </div>
   )
 }
@@ -51,6 +81,41 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
   const [page, setPage] = useState<GeoPageDetail | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const drivers = page
+    ? [
+        {
+          key: "answer",
+          label: "Direct answer quality",
+          value: page.answerFirst,
+          recommendation: "Add a short direct answer near the top of this page.",
+        },
+        {
+          key: "citation",
+          label: "AI citation potential",
+          value: page.citationReadiness,
+          recommendation: "Add trusted references and source-backed statements.",
+        },
+        {
+          key: "authority",
+          label: "Topical authority",
+          value: page.entityCoverage,
+          recommendation: "Expand coverage of core entities and related concepts.",
+        },
+        {
+          key: "freshness",
+          label: "Content freshness",
+          value: page.freshness,
+          recommendation: "Refresh outdated sections and show update dates.",
+        },
+        {
+          key: "clarity",
+          label: "Content clarity",
+          value: page.structure,
+          recommendation: "Improve headings, lists, and scan-friendly formatting.",
+        },
+      ].sort((a, b) => (a.value ?? 101) - (b.value ?? 101))
+    : []
 
   useEffect(() => {
     if (!isOpen || !pageId) {
@@ -64,7 +129,7 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
       setError(null)
       const response = await getGeoPageDetail(projectId, pageId)
       if (response.error || !response.data) {
-        setError(response.error || "Failed to load GEO page detail")
+        setError(response.error || "Failed to load page visibility details")
         setLoading(false)
         return
       }
@@ -79,8 +144,8 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
     <Sheet open={isOpen} onOpenChange={onClose}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
         <SheetHeader>
-          <SheetTitle>GEO Page Detail</SheetTitle>
-          <SheetDescription>Proxy metrics for generative engine optimization</SheetDescription>
+          <SheetTitle>AI Visibility Detail</SheetTitle>
+          <SheetDescription>Page-level signals for AI-powered search visibility</SheetDescription>
         </SheetHeader>
 
         {loading ? (
@@ -112,32 +177,35 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
               <div className="flex items-center gap-2">
                 <Badge variant="outline">{page.intent}</Badge>
                 {typeof page.seoScore === "number" ? (
-                  <Badge variant="secondary">SEO: {Math.round(page.seoScore)}</Badge>
+                  <Badge variant="secondary">SEO health: {Math.round(page.seoScore)}</Badge>
                 ) : null}
               </div>
             </div>
 
             <div className="rounded-lg border border-primary/20 bg-primary/5 p-4">
-              <p className="mb-1 text-xs text-muted-foreground">GEO Total Score</p>
+              <p className="mb-1 text-xs text-muted-foreground">AI Visibility Score</p>
               <p className={`text-3xl font-bold ${getScoreColor(page.geoTotalScore)}`}>
                 {typeof page.geoTotalScore === "number" ? Math.round(page.geoTotalScore) : "-"}
               </p>
             </div>
 
             <div>
-              <h3 className="mb-3 text-sm font-semibold">Score Breakdown</h3>
+              <h3 className="mb-3 text-sm font-semibold">Visibility Drivers</h3>
               <div className="space-y-1">
-                <ScoreItem label="Answer-first" value={page.answerFirst} />
-                <ScoreItem label="Citation readiness" value={page.citationReadiness} />
-                <ScoreItem label="Entity coverage" value={page.entityCoverage} />
-                <ScoreItem label="Freshness" value={page.freshness} />
-                <ScoreItem label="Structure" value={page.structure} />
+                {drivers.map((driver) => (
+                  <ScoreItem
+                    key={driver.key}
+                    label={driver.label}
+                    value={driver.value}
+                    recommendation={driver.recommendation}
+                  />
+                ))}
               </div>
             </div>
 
             {page.topics.length > 0 ? (
               <div>
-                <h3 className="mb-3 text-sm font-semibold">Topics</h3>
+                <h3 className="mb-3 text-sm font-semibold">Key Topics</h3>
                 <div className="flex flex-wrap gap-2">
                   {page.topics.map((topic, index) => (
                     <Badge key={`topic-${topic}-${index}`} variant="secondary" className="text-xs">
@@ -151,7 +219,7 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
             {page.entities.length > 0 ? (
               <div>
                 <h3 className="mb-3 text-sm font-semibold">
-                  Entities {page.entityCount > 0 ? `(${page.entityCount})` : ""}
+                  Recognized Entities {page.entityCount > 0 ? `(${page.entityCount})` : ""}
                 </h3>
                 <div className="flex flex-wrap gap-2">
                   {page.entities.slice(0, 20).map((entity, index) => (
@@ -170,14 +238,14 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
 
             {page.promptTest ? (
               <div>
-                <h3 className="mb-3 text-sm font-semibold">Prompt Test Results</h3>
+                <h3 className="mb-3 text-sm font-semibold">AI Response Signals</h3>
                 <div className="space-y-2 rounded-lg bg-muted/30 p-4">
                   <div className="flex justify-between text-xs">
-                    <span className="text-muted-foreground">Prompts tested</span>
+                    <span className="text-muted-foreground">Tests run</span>
                     <span className="font-medium">{page.promptTest.promptsTested ?? "-"}</span>
                   </div>
                   <div className="flex justify-between text-xs">
-                    <span className="text-muted-foreground">Presence score</span>
+                    <span className="text-muted-foreground">Content match score</span>
                     <span className={`font-medium ${getScoreColor(page.promptTest.presenceScore)}`}>
                       {typeof page.promptTest.presenceScore === "number"
                         ? Math.round(page.promptTest.presenceScore)
@@ -185,7 +253,7 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
                     </span>
                   </div>
                   <div className="flex justify-between text-xs">
-                    <span className="text-muted-foreground">Facts reused score</span>
+                    <span className="text-muted-foreground">Fact reuse score</span>
                     <span className={`font-medium ${getScoreColor(page.promptTest.factsReusedScore)}`}>
                       {typeof page.promptTest.factsReusedScore === "number"
                         ? Math.round(page.promptTest.factsReusedScore)
@@ -193,7 +261,7 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
                     </span>
                   </div>
                   <div className="flex justify-between text-xs">
-                    <span className="text-muted-foreground">Attribution score</span>
+                    <span className="text-muted-foreground">Source mention score</span>
                     <span className={`font-medium ${getScoreColor(page.promptTest.attributionScore)}`}>
                       {typeof page.promptTest.attributionScore === "number"
                         ? Math.round(page.promptTest.attributionScore)
@@ -201,7 +269,7 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
                     </span>
                   </div>
                   <div className="flex justify-between text-xs">
-                    <span className="text-muted-foreground">GEO visibility score</span>
+                    <span className="text-muted-foreground">AI visibility score</span>
                     <span className={`font-medium ${getScoreColor(page.promptTest.geoVisibilityScore)}`}>
                       {typeof page.promptTest.geoVisibilityScore === "number"
                         ? Math.round(page.promptTest.geoVisibilityScore)
@@ -214,7 +282,7 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
 
             <Alert>
               <AlertDescription className="text-xs">
-                GEO metrics are proxy indicators, not guaranteed citations.
+                AI visibility metrics are proxy indicators based on observable signals, not guaranteed citations.
               </AlertDescription>
             </Alert>
 

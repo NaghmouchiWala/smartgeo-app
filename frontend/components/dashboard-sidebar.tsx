@@ -11,7 +11,7 @@ import {
   TrendingUp,
   UserSquare as AlertSquare,
   FileText,
-  Settings,
+  Rocket,
   Radar,
   Target,
 } from "lucide-react"
@@ -34,14 +34,14 @@ interface CountsResponse {
 }
 
 const navItems = [
-  { id: "overview", label: "Overview", icon: BarChart3 },
-  { id: "actions", label: "Actions", icon: Zap, countKey: "pending" as const },
-  { id: "insights", label: "Insights", icon: TrendingUp },
-  { id: "geo", label: "GEO", icon: Target },
-  { id: "audit", label: "Audit", icon: AlertSquare },
+  { id: "overview", label: "Summary", icon: BarChart3 },
+  { id: "actions", label: "Recommendations", icon: Zap, countKey: "pending" as const },
+  { id: "insights", label: "Performance", icon: TrendingUp },
+  { id: "geo", label: "AI Visibility", icon: Target },
+  { id: "audit", label: "Site Issues", icon: AlertSquare },
   { id: "pages", label: "Pages", icon: FileText, countKey: "pages" as const },
-  { id: "crawl", label: "Crawl", icon: Radar },
-  { id: "settings", label: "Settings", icon: Settings },
+  { id: "crawl", label: "Site Scan", icon: Radar },
+  { id: "deploy", label: "Publish", icon: Rocket },
 ]
 
 export function DashboardSidebar({

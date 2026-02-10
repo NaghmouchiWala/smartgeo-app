@@ -122,19 +122,37 @@ export function CrawlJobDrawer({
   const [autoRefresh, setAutoRefresh] = useState(true)
   const [activeTab, setActiveTab] = useState("urls")
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const inFlightRef = useRef(false)
+  const lastRateLimitToastAtRef = useRef(0)
+  const onToastRef = useRef(onToast)
 
   const isRunning = job?.status === "RUNNING" || job?.status === "QUEUED"
 
+  useEffect(() => {
+    onToastRef.current = onToast
+  }, [onToast])
+
   const fetchJob = useCallback(async () => {
-    if (!projectId || !jobId) return
+    if (!projectId || !jobId || inFlightRef.current) return
+    inFlightRef.current = true
     const res = await getCrawlJob(projectId, jobId)
     if (res.data) {
       setJob(res.data)
     } else if (res.error) {
-      onToast?.(res.error, "destructive")
+      if (res.status === 429) {
+        const now = Date.now()
+        if (now - lastRateLimitToastAtRef.current > 20_000) {
+          onToastRef.current?.("Too many refresh requests. Auto-refresh paused.", "destructive")
+          lastRateLimitToastAtRef.current = now
+        }
+        setAutoRefresh(false)
+      } else {
+        onToastRef.current?.(res.error, "destructive")
+      }
     }
     setLoading(false)
-  }, [projectId, jobId, onToast])
+    inFlightRef.current = false
+  }, [projectId, jobId])
 
   // Initial load
   useEffect(() => {
@@ -153,7 +171,8 @@ export function CrawlJobDrawer({
     }
 
     if (isOpen && autoRefresh && isRunning) {
-      intervalRef.current = setInterval(fetchJob, 3000)
+      const pollMs = job?.status === "QUEUED" ? 10_000 : 5_000
+      intervalRef.current = setInterval(fetchJob, pollMs)
     }
 
     return () => {
@@ -161,7 +180,7 @@ export function CrawlJobDrawer({
         clearInterval(intervalRef.current)
       }
     }
-  }, [isOpen, autoRefresh, isRunning, fetchJob])
+  }, [isOpen, autoRefresh, isRunning, fetchJob, job?.status])
 
   const handleCancel = async () => {
     if (!projectId || !jobId) return
@@ -210,7 +229,7 @@ export function CrawlJobDrawer({
               />
               <span className="text-xs text-muted-foreground">Auto-refresh</span>
             </label>
-            <Button variant="outline" size="sm" onClick={fetchJob}>
+            <Button variant="outline" size="sm" onClick={fetchJob} disabled={loading}>
               <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
               Refresh
             </Button>

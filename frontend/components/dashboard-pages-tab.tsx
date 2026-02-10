@@ -75,20 +75,20 @@ const PAGE_SIZE = 15
 function getHealthBadge(score: number) {
   if (score >= 80) {
     return {
-      label: "Good",
+      label: "Healthy",
       variant: "outline" as const,
       className: "border-green-300 bg-green-50 text-green-700",
     }
   }
   if (score >= 60) {
     return {
-      label: "Warning",
+      label: "Needs attention",
       variant: "outline" as const,
       className: "border-amber-300 bg-amber-50 text-amber-700",
     }
   }
   return {
-    label: "Critical",
+    label: "Urgent",
     variant: "outline" as const,
     className: "border-red-300 bg-red-50 text-red-700",
   }
@@ -329,7 +329,7 @@ export function DashboardPagesTab({
           <>
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Good</CardTitle>
+                <CardTitle className="text-sm font-medium">Healthy</CardTitle>
                 <CheckCircle2 className="h-4 w-4 text-green-600" />
               </CardHeader>
               <CardContent>
@@ -340,7 +340,7 @@ export function DashboardPagesTab({
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Needs Work</CardTitle>
+                <CardTitle className="text-sm font-medium">Needs Attention</CardTitle>
                 <AlertTriangle className="h-4 w-4 text-amber-600" />
               </CardHeader>
               <CardContent>
@@ -351,7 +351,7 @@ export function DashboardPagesTab({
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Critical</CardTitle>
+                <CardTitle className="text-sm font-medium">Urgent</CardTitle>
                 <AlertCircle className="h-4 w-4 text-red-600" />
               </CardHeader>
               <CardContent>
@@ -380,11 +380,11 @@ export function DashboardPagesTab({
         <CardHeader className="pb-3">
           <div className="flex items-center justify-between">
             <div>
-              <CardTitle className="text-base">Page Inventory</CardTitle>
-              <CardDescription>{filteredPages.length} pages discovered</CardDescription>
+              <CardTitle className="text-base">Pages Performance</CardTitle>
+              <CardDescription>{filteredPages.length} pages tracked</CardDescription>
             </div>
             <Button variant="outline" size="sm" onClick={onNavigateToCrawl}>
-              Run Crawl
+              Scan Site
             </Button>
           </div>
         </CardHeader>
@@ -402,9 +402,9 @@ export function DashboardPagesTab({
               description={
                 searchQuery
                   ? "No pages match your search. Try a different query."
-                  : "Run a crawl to discover pages on your site."
+                  : "Run a site scan to discover and score your pages."
               }
-              actionLabel={!searchQuery ? "Start Crawl" : undefined}
+              actionLabel={!searchQuery ? "Start Site Scan" : undefined}
               onAction={!searchQuery ? onNavigateToCrawl : undefined}
             />
           ) : (

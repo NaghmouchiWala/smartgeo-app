@@ -179,7 +179,7 @@ export function ContactForm({ mode }: ContactFormProps) {
               </Label>
               <Input
                 id="firstName"
-                placeholder="Jane"
+                placeholder="Mohamed"
                 {...register("firstName")}
                 aria-invalid={!!errors.firstName}
               />
@@ -193,7 +193,7 @@ export function ContactForm({ mode }: ContactFormProps) {
               </Label>
               <Input
                 id="lastName"
-                placeholder="Doe"
+                placeholder="Salah"
                 {...register("lastName")}
                 aria-invalid={!!errors.lastName}
               />
@@ -210,7 +210,7 @@ export function ContactForm({ mode }: ContactFormProps) {
             <Input
               id="workEmail"
               type="email"
-              placeholder="jane@company.com"
+              placeholder="mohamed.salah@company.com"
               {...register("workEmail")}
               aria-invalid={!!errors.workEmail}
             />
@@ -271,7 +271,7 @@ export function ContactForm({ mode }: ContactFormProps) {
               <Label htmlFor="phone">Phone number</Label>
               <PhoneInput
                 international
-                defaultCountry="FR"
+                defaultCountry="TN"
                 value={phoneValue}
                 onChange={(val) => {
                   setPhoneValue(val ?? "")

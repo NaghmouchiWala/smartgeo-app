@@ -110,10 +110,10 @@ def create_crawl_job(
     if payload.get("respect_robots") is not None:
         config["respect_robots"] = bool(payload["respect_robots"])
 
-    if payload.get("sitemap_only") is not None:
-        config["sitemap_only"] = bool(payload["sitemap_only"])
-        if config["sitemap_only"]:
-            strategy = "SITEMAP_ONLY"
+    if payload.get("sitemap_only") is not None and bool(payload["sitemap_only"]):
+        strategy = "SITEMAP_ONLY"
+
+    config["sitemap_only"] = strategy == "SITEMAP_ONLY"
 
     if payload.get("crawl_discovery_budget_ratio") is not None:
         ratio = float(payload["crawl_discovery_budget_ratio"])

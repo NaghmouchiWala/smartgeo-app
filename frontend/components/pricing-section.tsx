@@ -38,7 +38,7 @@ const plans = [
   },
   {
     name: "Enterprise",
-    price: "Custom",
+    price: "Custom pricing",
     description: "High-volume catalogs & governance",
     features: [
       "Unlimited pages",

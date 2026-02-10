@@ -139,6 +139,12 @@ function formatIssueLabel(type: string): string {
   )
 }
 
+function severityLabel(severity: "HIGH" | "MEDIUM" | "LOW"): string {
+  if (severity === "HIGH") return "Urgent"
+  if (severity === "MEDIUM") return "Important"
+  return "Minor"
+}
+
 export function DashboardAuditTab({ projectId }: { projectId: string }) {
   const [actions, setActions] = useState<Action[]>([])
   const [auditSummary, setAuditSummary] = useState<AuditSummary | null>(null)
@@ -302,7 +308,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
           <>
             <Card className="sm:col-span-2 lg:col-span-1">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Audit Score</CardTitle>
+                <CardTitle className="text-sm font-medium">Site Health</CardTitle>
                 <ShieldCheck className="h-4 w-4 text-green-600" />
               </CardHeader>
               <CardContent>
@@ -323,45 +329,45 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Total Issues</CardTitle>
+                <CardTitle className="text-sm font-medium">Improvements Found</CardTitle>
                 <AlertCircle className="h-4 w-4 text-muted-foreground" />
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold">{totalIssues}</div>
-                <p className="mt-1 text-xs text-muted-foreground">Open issues</p>
+                <p className="mt-1 text-xs text-muted-foreground">Items detected in your latest scan</p>
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">High</CardTitle>
+                <CardTitle className="text-sm font-medium">Urgent</CardTitle>
                 <AlertTriangle className="h-4 w-4 text-red-500" />
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold text-red-600">{highSeverity}</div>
-                <p className="mt-1 text-xs text-muted-foreground">High severity</p>
+                <p className="mt-1 text-xs text-muted-foreground">High impact fixes</p>
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Warnings</CardTitle>
+                <CardTitle className="text-sm font-medium">Important</CardTitle>
                 <AlertTriangle className="h-4 w-4 text-amber-500" />
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold text-amber-600">{mediumSeverity}</div>
-                <p className="mt-1 text-xs text-muted-foreground">Medium severity</p>
+                <p className="mt-1 text-xs text-muted-foreground">Medium impact fixes</p>
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Info</CardTitle>
+                <CardTitle className="text-sm font-medium">Minor</CardTitle>
                 <Info className="h-4 w-4 text-blue-500" />
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold text-blue-600">{lowSeverity}</div>
-                <p className="mt-1 text-xs text-muted-foreground">Low severity</p>
+                <p className="mt-1 text-xs text-muted-foreground">Low impact fixes</p>
               </CardContent>
             </Card>
           </>
@@ -371,8 +377,8 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Issues Distribution</CardTitle>
-            <CardDescription>Number of issues per category</CardDescription>
+            <CardTitle className="text-base">Opportunity Categories</CardTitle>
+            <CardDescription>Where improvements are concentrated</CardDescription>
           </CardHeader>
           <CardContent>
             {loading ? (
@@ -405,8 +411,8 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Issue Details</CardTitle>
-            <CardDescription>Grouped by type and severity</CardDescription>
+            <CardTitle className="text-base">Priority Recommendations</CardTitle>
+            <CardDescription>Grouped by impact and fix type</CardDescription>
           </CardHeader>
           <CardContent>
             {loading ? (
@@ -418,7 +424,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
             ) : issues.length === 0 ? (
               <div className="py-12 text-center">
                 <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-green-500" />
-                <p className="text-sm text-muted-foreground">No issues found. Your site looks good.</p>
+                <p className="text-sm text-muted-foreground">No critical items found. Your site looks solid.</p>
               </div>
             ) : (
               <div className="space-y-3">
@@ -441,7 +447,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                             }
                             className="shrink-0 text-[10px]"
                           >
-                            {issue.severity}
+                            {severityLabel(issue.severity)}
                           </Badge>
                           <span className="truncate text-sm font-medium">{issue.label}</span>
                         </div>
@@ -451,7 +457,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                       </div>
                       <div className="ml-4 shrink-0 text-right">
                         <p className="text-lg font-bold">{issue.count}</p>
-                        <p className="text-[10px] text-muted-foreground">issues</p>
+                        <p className="text-[10px] text-muted-foreground">items</p>
                       </div>
                     </div>
                   )

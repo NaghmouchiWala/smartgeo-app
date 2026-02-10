@@ -20,7 +20,7 @@ export function BrandLogo({
 }: BrandLogoProps) {
   return (
     <div className={cn("flex items-center gap-2", className)}>
-      <div className={cn("relative h-10 w-[160px] shrink-0", iconClassName)}>
+      <div className={cn("relative h-10 w-40 shrink-0", iconClassName)}>
         <Image
           src="/Logo.svg"
           alt="1Click SEO logo"

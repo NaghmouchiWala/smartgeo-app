@@ -41,21 +41,21 @@ interface ActionsResponse {
 type SortField = "priority_score" | "updated_at" | "clicks"
 
 const ACTION_TYPE_LABELS: Record<string, string> = {
-  UPDATE_TITLE: "Update title",
-  UPDATE_META_DESCRIPTION: "Update meta desc.",
-  META_DESCRIPTION: "Meta description",
-  SET_CANONICAL: "Set canonical",
-  ADD_H1: "Add H1",
-  ADD_ALT_TEXT: "Add alt text",
-  SET_HTML_LANG: "Set lang",
+  UPDATE_TITLE: "Improve page title",
+  UPDATE_META_DESCRIPTION: "Improve meta description",
+  META_DESCRIPTION: "Improve meta description",
+  SET_CANONICAL: "Fix canonical URL",
+  ADD_H1: "Add missing H1",
+  ADD_ALT_TEXT: "Add image alt text",
+  SET_HTML_LANG: "Set page language",
 }
 
 const STATUS_TABS = [
   { value: "ALL", label: "All" },
-  { value: "PROPOSED", label: "Pending" },
-  { value: "APPROVED", label: "Approved" },
+  { value: "PROPOSED", label: "To Review" },
+  { value: "APPROVED", label: "Ready" },
   { value: "REJECTED", label: "Rejected" },
-  { value: "APPLIED", label: "Applied" },
+  { value: "APPLIED", label: "Published" },
 ] as const
 
 type StatusFilter = (typeof STATUS_TABS)[number]["value"]
@@ -78,6 +78,21 @@ function statusBadgeVariant(
       return "destructive"
     default:
       return "outline"
+  }
+}
+
+function statusLabel(status: string): string {
+  switch (status) {
+    case "PROPOSED":
+      return "TO REVIEW"
+    case "APPROVED":
+      return "READY"
+    case "APPLIED":
+      return "PUBLISHED"
+    case "REJECTED":
+      return "REJECTED"
+    default:
+      return status
   }
 }
 
@@ -138,6 +153,11 @@ export function DashboardActionsTab({
     })
     return counts
   }, [actions])
+
+  const activeStatusLabel = useMemo(
+    () => STATUS_TABS.find((tab) => tab.value === statusFilter)?.label ?? statusFilter,
+    [statusFilter],
+  )
 
   const filteredActions = useMemo(() => {
     let filtered = [...actions]
@@ -208,7 +228,7 @@ export function DashboardActionsTab({
         <div className="relative flex-1">
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input
-            placeholder="Search by URL, type, or rationale..."
+            placeholder="Search page URL or recommendation..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="pl-10"
@@ -221,9 +241,9 @@ export function DashboardActionsTab({
               <SelectValue placeholder="Sort by" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="priority_score">Priority</SelectItem>
-              <SelectItem value="clicks">Clicks</SelectItem>
-              <SelectItem value="updated_at">Updated</SelectItem>
+              <SelectItem value="priority_score">Impact score</SelectItem>
+              <SelectItem value="clicks">Traffic</SelectItem>
+              <SelectItem value="updated_at">Recent updates</SelectItem>
             </SelectContent>
           </Select>
           <Button
@@ -239,10 +259,10 @@ export function DashboardActionsTab({
 
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="text-base">Action Queue</CardTitle>
+          <CardTitle className="text-base">Recommended Improvements</CardTitle>
           <CardDescription>
-            {filteredActions.length} action{filteredActions.length !== 1 ? "s" : ""}{" "}
-            {statusFilter !== "ALL" ? `(${statusFilter.toLowerCase()})` : ""}
+            {filteredActions.length} recommendation{filteredActions.length !== 1 ? "s" : ""}{" "}
+            {statusFilter !== "ALL" ? `(${activeStatusLabel.toLowerCase()})` : ""}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -255,11 +275,11 @@ export function DashboardActionsTab({
           ) : filteredActions.length === 0 ? (
             <AppEmptyState
               icon={Zap}
-              title="No actions found"
+              title="No recommendations found"
               description={
                 searchQuery
                   ? "Try adjusting your search query."
-                  : "No actions match the selected filter. Run a crawl to discover new opportunities."
+                  : "No recommendations match this filter yet. Run a site scan to discover opportunities."
               }
             />
           ) : (
@@ -282,7 +302,7 @@ export function DashboardActionsTab({
                         {formatActionType(action.type)}
                       </Badge>
                       <Badge variant={statusBadgeVariant(action.status)} className="shrink-0 text-xs">
-                        {action.status}
+                        {statusLabel(action.status)}
                       </Badge>
                     </div>
                     <p className="truncate font-mono text-sm text-muted-foreground">{action.url.replace(/^https?:\/\//, "")}</p>

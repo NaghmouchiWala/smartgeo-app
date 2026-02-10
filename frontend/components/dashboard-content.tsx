@@ -11,6 +11,7 @@ import { DashboardInsightsTab } from "@/components/dashboard-insights-tab"
 import { DashboardCrawlTab } from "@/components/dashboard-crawl-tab"
 import { DashboardPagesTab } from "@/components/dashboard-pages-tab"
 import { GeoOverviewTab } from "@/components/geo-overview-tab"
+import { DashboardDeployTab } from "@/components/dashboard-deploy-tab"
 import { DashboardActionDrawer } from "@/components/dashboard-action-drawer"
 import { Menu } from "lucide-react"
 import {
@@ -215,13 +216,14 @@ export function DashboardContent() {
   }
 
   const tabLabels: Record<string, { label: string; description: string }> = {
-    overview: { label: "Overview", description: "Dashboard overview and top actions" },
-    actions: { label: "Actions", description: "Action queue and prioritization" },
-    audit: { label: "Audit", description: "SEO audit summary and issues" },
-    insights: { label: "Insights", description: "Search insights and opportunities" },
-    geo: { label: "GEO", description: "Generative Engine Optimization metrics" },
-    pages: { label: "Pages", description: "Page inventory and snapshot" },
-    crawl: { label: "Crawl", description: "Site scan jobs and coverage" },
+    overview: { label: "Summary", description: "Health snapshot and top opportunities" },
+    actions: { label: "Recommendations", description: "Improvements ready for review and publish" },
+    audit: { label: "Site Issues", description: "What to fix first, by impact" },
+    insights: { label: "Performance", description: "Traffic and visibility trends" },
+    geo: { label: "AI Visibility", description: "Visibility signals for AI-powered search" },
+    pages: { label: "Pages", description: "Page-level performance and health" },
+    crawl: { label: "Site Scan", description: "Scan jobs and discovered pages" },
+    deploy: { label: "Publish", description: "Push approved improvements to your store" },
   }
 
   return (
@@ -305,7 +307,11 @@ export function DashboardContent() {
             <DashboardPagesTab projectId={activeProjectId} onNavigateToCrawl={() => handleTabChange("crawl")} />
           )}
 
-          {!["overview", "actions", "audit", "insights", "geo", "crawl", "pages"].includes(activeTab) && (
+          {activeTab === "deploy" && activeProjectId && (
+            <DashboardDeployTab projectId={activeProjectId} refreshTrigger={refreshTrigger} />
+          )}
+
+          {!["overview", "actions", "audit", "insights", "geo", "crawl", "pages", "deploy"].includes(activeTab) && (
             <div className="p-12 text-center">
               <p className="text-muted-foreground">
                 {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)} section coming soon

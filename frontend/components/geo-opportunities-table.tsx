@@ -38,18 +38,18 @@ export function GeoOpportunitiesTable({ opportunities, onViewDetail }: GeoOpport
         <thead>
           <tr className="border-b border-border text-left text-xs font-medium uppercase text-muted-foreground">
             <th className="px-3 py-3">URL</th>
-            <th className="px-3 py-3 text-center">GEO</th>
+            <th className="px-3 py-3 text-center">AI Visibility</th>
             <th className="px-3 py-3 text-center">SEO</th>
             <th className="px-3 py-3">Intent</th>
-            <th className="px-3 py-3">Impact</th>
-            <th className="px-3 py-3 text-center">Action</th>
+            <th className="px-3 py-3">Business Impact</th>
+            <th className="px-3 py-3 text-center">Details</th>
           </tr>
         </thead>
         <tbody>
           {opportunities.length === 0 ? (
             <tr>
               <td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">
-                No opportunities found
+                No visibility opportunities found
               </td>
             </tr>
           ) : (

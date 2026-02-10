@@ -85,7 +85,7 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
       setLoadingOverview(true)
       const response = await getGeoOverview(projectId)
       if (response.error || !response.data) {
-        setError(response.error || "Failed to load GEO overview")
+        setError(response.error || "Failed to load AI visibility overview")
       } else {
         setOverview(response.data)
       }
@@ -107,7 +107,7 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
         min_score: minScore,
       })
       if (response.error || !response.data) {
-        setError(response.error || "Failed to load GEO pages")
+        setError(response.error || "Failed to load page visibility data")
         setPages([])
         setPagesTotal(0)
       } else {
@@ -125,7 +125,7 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
       setLoadingOpportunities(true)
       const response = await getGeoOpportunities(projectId, { limit: 20, offset: 0 })
       if (response.error || !response.data) {
-        setError(response.error || "Failed to load GEO opportunities")
+        setError(response.error || "Failed to load visibility opportunities")
         setOpportunities([])
         setOpportunitiesTotal(0)
       } else {
@@ -142,42 +142,57 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
     const avg = overview?.averageScores
     return [
       {
-        title: "GEO Total",
+        title: "AI Visibility Score",
         score: avg?.geoTotalScore,
         icon: Target,
-        tooltip: "Combined GEO score from all proxy signals.",
+        tooltip: "Overall visibility potential in AI-powered search experiences.",
       },
       {
-        title: "Answer-first",
+        title: "Direct Answer Quality",
         score: avg?.answerFirst,
         icon: Sparkles,
-        tooltip: "How directly pages answer user questions.",
+        tooltip: "How clearly your pages answer questions at first glance.",
       },
       {
-        title: "Citation readiness",
+        title: "AI Citation Potential",
         score: avg?.citationReadiness,
         icon: Quote,
-        tooltip: "Likelihood of being referenced through sources and factual structure.",
+        tooltip: "Likelihood of being referenced based on sources and factual structure.",
       },
       {
-        title: "Entity coverage",
+        title: "Topical Authority",
         score: avg?.entityCoverage,
         icon: Brain,
-        tooltip: "Depth and quality of entities/topics detected in content.",
+        tooltip: "Depth and coverage of key entities and concepts in your content.",
       },
       {
-        title: "Freshness",
+        title: "Content Freshness",
         score: avg?.freshness,
         icon: Workflow,
-        tooltip: "Signal of recent and updated content.",
+        tooltip: "Recency and update signals across your pages.",
       },
       {
-        title: "Structure",
+        title: "Content Clarity",
         score: avg?.structure,
         icon: TextSearch,
-        tooltip: "Structural quality for machine readability.",
+        tooltip: "Readability and structure quality for AI and search engines.",
       },
     ]
+  }, [overview])
+
+  const topBlockers = useMemo(() => {
+    const avg = overview?.averageScores
+    if (!avg) return []
+    return [
+      { label: "Direct Answer Quality", score: avg.answerFirst },
+      { label: "AI Citation Potential", score: avg.citationReadiness },
+      { label: "Topical Authority", score: avg.entityCoverage },
+      { label: "Content Freshness", score: avg.freshness },
+      { label: "Content Clarity", score: avg.structure },
+    ]
+      .filter((item) => typeof item.score === "number")
+      .sort((a, b) => (a.score ?? 101) - (b.score ?? 101))
+      .slice(0, 2)
   }, [overview])
 
   const openDetail = (pageId: string) => {
@@ -205,16 +220,34 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
       <Tabs value={activeView} onValueChange={(value) => setActiveView(value as GeoView)}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <TabsList>
-            <TabsTrigger value="overview">Overview</TabsTrigger>
-            <TabsTrigger value="pages">Pages</TabsTrigger>
-            <TabsTrigger value="opportunities">Opportunities</TabsTrigger>
+            <TabsTrigger value="overview">Summary</TabsTrigger>
+            <TabsTrigger value="pages">Page Scores</TabsTrigger>
+            <TabsTrigger value="opportunities">Quick Wins</TabsTrigger>
           </TabsList>
           <Badge variant="outline">
-            {overview?.pagesAnalyzed ?? 0} pages analyzed
+            {overview?.pagesAnalyzed ?? 0} pages scored
           </Badge>
         </div>
 
         <TabsContent value="overview" className="space-y-6">
+          {!loadingOverview && topBlockers.length > 0 ? (
+            <Card className="border-amber-200 bg-amber-50/40 dark:border-amber-900 dark:bg-amber-950/20">
+              <CardHeader className="pb-2">
+                <CardTitle className="text-base">Top blockers to fix first</CardTitle>
+                <CardDescription>
+                  Improving these two areas usually raises your AI Visibility Score fastest.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-wrap gap-2">
+                {topBlockers.map((blocker) => (
+                  <Badge key={blocker.label} variant="secondary" className="text-xs">
+                    {blocker.label}: {Math.round(blocker.score ?? 0)}/100
+                  </Badge>
+                ))}
+              </CardContent>
+            </Card>
+          ) : null}
+
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {loadingOverview
               ? Array.from({ length: 6 }, (_, index) => (
@@ -241,9 +274,9 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
             <Card className="xl:col-span-2">
               <CardHeader>
-                <CardTitle>GEO Score Breakdown</CardTitle>
+                <CardTitle>AI Visibility Drivers</CardTitle>
                 <CardDescription>
-                  Average scores across the five GEO proxy dimensions. Hover each label for details.
+                  What impacts your visibility in AI-powered search.
                 </CardDescription>
               </CardHeader>
               <CardContent>
@@ -260,7 +293,7 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
                   <GeoRadarChart scores={overview.averageScores} />
                 ) : (
                   <div className="flex h-48 items-center justify-center text-muted-foreground">
-                    No GEO data available
+                    No AI visibility data available
                   </div>
                 )}
               </CardContent>
@@ -268,8 +301,8 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
 
             <Card>
               <CardHeader>
-                <CardTitle>Coverage</CardTitle>
-                <CardDescription>Prompt test and recency indicators</CardDescription>
+                <CardTitle>Coverage Snapshot</CardTitle>
+                <CardDescription>Proxy coverage and recency indicators</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 {loadingOverview ? (
@@ -280,7 +313,7 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
                 ) : (
                   <>
                     <div className="rounded-lg border p-4">
-                      <p className="text-xs text-muted-foreground">Prompt test coverage</p>
+                      <p className="text-xs text-muted-foreground">AI response coverage</p>
                       <p className="text-2xl font-bold">
                         {Math.round((overview?.promptTestCoverageRatio ?? 0) * 100)}%
                       </p>
@@ -301,11 +334,11 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
 
           <Card>
             <CardHeader>
-              <CardTitle>Positioning note</CardTitle>
+              <CardTitle>Important context</CardTitle>
             </CardHeader>
             <CardContent>
               <p className="text-sm text-muted-foreground">
-                GEO metrics are proxy indicators. They quantify structure and evidence quality, not guaranteed citations.
+                AI visibility metrics are proxy indicators based on observable content signals. They guide optimization but do not guarantee citations.
               </p>
             </CardContent>
           </Card>
@@ -315,8 +348,8 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
           <Card>
             <CardHeader className="gap-4">
               <div>
-                <CardTitle>GEO Pages</CardTitle>
-                <CardDescription>Filter and inspect page-level GEO signals</CardDescription>
+                <CardTitle>AI Visibility by Page</CardTitle>
+                <CardDescription>Filter and inspect page-level visibility signals</CardDescription>
               </div>
               <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
                 <Select
@@ -346,14 +379,14 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
                   }}
                 >
                   <SelectTrigger>
-                    <SelectValue placeholder="Min score" />
+                    <SelectValue placeholder="Min visibility score" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="0">Min score: 0</SelectItem>
-                    <SelectItem value="20">Min score: 20</SelectItem>
-                    <SelectItem value="40">Min score: 40</SelectItem>
-                    <SelectItem value="60">Min score: 60</SelectItem>
-                    <SelectItem value="80">Min score: 80</SelectItem>
+                    <SelectItem value="0">Min visibility: 0</SelectItem>
+                    <SelectItem value="20">Min visibility: 20</SelectItem>
+                    <SelectItem value="40">Min visibility: 40</SelectItem>
+                    <SelectItem value="60">Min visibility: 60</SelectItem>
+                    <SelectItem value="80">Min visibility: 80</SelectItem>
                   </SelectContent>
                 </Select>
 
@@ -362,7 +395,7 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
                     <SelectValue placeholder="Sort by" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="geo_total_score">Sort: GEO score</SelectItem>
+                    <SelectItem value="geo_total_score">Sort: AI visibility score</SelectItem>
                     <SelectItem value="updated_at">Sort: Updated at</SelectItem>
                   </SelectContent>
                 </Select>
@@ -388,8 +421,8 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
               ) : pages.length === 0 ? (
                 <AppEmptyState
                   icon={FileSearch}
-                  title="No GEO pages found"
-                  description="Run a crawl and NLP/GEO analysis first, or relax your filters."
+                  title="No page visibility data found"
+                  description="Run a scan and analysis first, or relax your filters."
                 />
               ) : (
                 <>
@@ -398,14 +431,14 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
                       <thead>
                         <tr className="border-b border-border text-left text-xs font-medium uppercase text-muted-foreground">
                           <th className="px-3 py-3">URL</th>
-                          <th className="px-3 py-3">Intent</th>
-                          <th className="px-3 py-3 text-center">GEO</th>
-                          <th className="px-3 py-3 text-center">Answer</th>
-                          <th className="px-3 py-3 text-center">Citation</th>
-                          <th className="px-3 py-3 text-center">Entity</th>
+                          <th className="px-3 py-3">Page type</th>
+                          <th className="px-3 py-3 text-center">AI Visibility</th>
+                          <th className="px-3 py-3 text-center">Direct Answers</th>
+                          <th className="px-3 py-3 text-center">Citation Potential</th>
+                          <th className="px-3 py-3 text-center">Topic Authority</th>
                           <th className="px-3 py-3 text-center">Fresh</th>
-                          <th className="px-3 py-3 text-center">Struct</th>
-                          <th className="px-3 py-3 text-center">Detail</th>
+                          <th className="px-3 py-3 text-center">Clarity</th>
+                          <th className="px-3 py-3 text-center">Details</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -432,7 +465,7 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
                             <td className="px-3 py-3 text-center">{row.structure ?? "-"}</td>
                             <td className="px-3 py-3 text-center">
                               <Button size="sm" variant="ghost" onClick={() => openDetail(row.pageId)}>
-                                View
+                                Open
                               </Button>
                             </td>
                           </tr>
@@ -473,9 +506,9 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
         <TabsContent value="opportunities">
           <Card>
             <CardHeader>
-              <CardTitle>GEO Opportunities</CardTitle>
+              <CardTitle>AI Visibility Opportunities</CardTitle>
               <CardDescription>
-                Quick wins where GEO is weak but business potential is higher.
+                Quick wins where AI visibility is weak but business upside is strong.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -488,8 +521,8 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
               ) : opportunities.length === 0 ? (
                 <AppEmptyState
                   icon={Sparkles}
-                  title="No opportunities found"
-                  description="Opportunity scoring requires GEO and SEO data overlap."
+                  title="No visibility opportunities found"
+                  description="Opportunity scoring requires both SEO and AI visibility data."
                 />
               ) : (
                 <>
