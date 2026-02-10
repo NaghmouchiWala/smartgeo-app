@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+from datetime import datetime, date
+from enum import Enum
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class GoogleConnectionStatus(str, Enum):
+    CONNECTED = "CONNECTED"
+    ERROR = "ERROR"
+    REVOKED = "REVOKED"
+    EXPIRED = "EXPIRED"
+    NOT_CONNECTED = "NOT_CONNECTED"
+
+
+class CmsType(str, Enum):
+    WORDPRESS = "wordpress"
+
+
+class CmsConnectionStatus(str, Enum):
+    CONNECTED = "CONNECTED"
+    ERROR = "ERROR"
+    DISCONNECTED = "DISCONNECTED"
+    NOT_CONNECTED = "NOT_CONNECTED"
+
+
+class GoogleAuthorizeResponse(BaseModel):
+    authorization_url: str
+
+
+class GoogleConnectRequest(BaseModel):
+    gsc_property_url: str = Field(min_length=1, max_length=500)
+
+
+class GoogleStatusResponse(BaseModel):
+    status: GoogleConnectionStatus
+    gsc_property_url: str | None = None
+    last_sync_at: datetime | None = None
+    sync_error: str | None = None
+    scopes: list[str] = Field(default_factory=list)
+
+
+class GoogleSyncResponse(BaseModel):
+    rows_fetched: int = 0
+    pages_matched: int = 0
+    pages_updated: int = 0
+    unmatched_urls: list[str] = Field(default_factory=list)
+    start_date: date
+    end_date: date
+
+
+class CmsConnectRequest(BaseModel):
+    cms_type: CmsType = CmsType.WORDPRESS
+    base_url: str = Field(min_length=1, max_length=500)
+    username: str = Field(min_length=1, max_length=255)
+    app_password: str = Field(min_length=1, max_length=500)
+
+
+class CmsStatusResponse(BaseModel):
+    status: CmsConnectionStatus
+    cms_type: CmsType | None = None
+    base_url: str | None = None
+    last_sync_at: datetime | None = None
+    sync_error: str | None = None
+    capabilities: list[str] = Field(default_factory=list)
+
+
+class CmsSyncResponse(BaseModel):
+    total_wp: int = 0
+    matched: int = 0
+    updated: int = 0
+    unmatched: int = 0
+
+
+class CmsMappingItem(BaseModel):
+    page_id: str
+    url: str
+    cms_type: CmsType
+    cms_resource_type: str
+    cms_resource_id: str
+    cms_resource_slug: str | None = None
+    cms_title: str | None = None
+    cms_updated_at: datetime | None = None
+    sync_status: str
+    updated_at: datetime | None = None
+
+
+class CmsMappingsResponse(BaseModel):
+    items: list[CmsMappingItem] = Field(default_factory=list)
+    total: int = 0
+    limit: int = 20
+    offset: int = 0
+
+
+class CmsPreviewChange(BaseModel):
+    field: str
+    current: str
+    proposed: str
+    diff: list[str] = Field(default_factory=list)
+    action_id: str
+    action_type: str
+
+
+class CmsPreviewResponse(BaseModel):
+    changes: list[CmsPreviewChange] = Field(default_factory=list)
+    total_changes: int = 0
+    safe_to_apply: bool = True
+    metadata: dict[str, Any] = Field(default_factory=dict)
+

@@ -139,8 +139,8 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
               <div>
                 <h3 className="mb-3 text-sm font-semibold">Topics</h3>
                 <div className="flex flex-wrap gap-2">
-                  {page.topics.map((topic) => (
-                    <Badge key={topic} variant="secondary" className="text-xs">
+                  {page.topics.map((topic, index) => (
+                    <Badge key={`topic-${topic}-${index}`} variant="secondary" className="text-xs">
                       {topic}
                     </Badge>
                   ))}
@@ -154,8 +154,8 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
                   Entities {page.entityCount > 0 ? `(${page.entityCount})` : ""}
                 </h3>
                 <div className="flex flex-wrap gap-2">
-                  {page.entities.slice(0, 20).map((entity) => (
-                    <Badge key={entity} variant="outline" className="text-xs">
+                  {page.entities.slice(0, 20).map((entity, index) => (
+                    <Badge key={`entity-${entity}-${index}`} variant="outline" className="text-xs">
                       {entity}
                     </Badge>
                   ))}

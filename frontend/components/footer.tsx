@@ -1,5 +1,6 @@
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
+import { BrandLogo } from "@/components/brand-logo"
 
 export function Footer() {
   return (
@@ -8,13 +9,10 @@ export function Footer() {
         <div className="grid grid-cols-2 md:grid-cols-4 gap-8 mb-12">
           <div className="col-span-2 md:col-span-1">
             <Link href="/" className="flex items-center gap-2 mb-4">
-              <div className="w-8 h-8 bg-primary rounded-lg flex items-center justify-center">
-                <span className="text-primary-foreground font-bold text-base">1</span>
-              </div>
-              <span className="font-semibold text-foreground text-lg">Click SEO</span>
+              <BrandLogo iconClassName="h-9 w-[132px]" />
             </Link>
             <p className="text-sm text-muted-foreground">
-              Enterprise SEO + GEO optimization platform.
+               SEO + GEO optimization platform.
             </p>
           </div>
 

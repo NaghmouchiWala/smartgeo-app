@@ -184,6 +184,22 @@ async def rate_limit_login(request: Request) -> int:
     )
 
 
+async def rate_limit_oauth_callback_ip(ip: str, plan: str = "free") -> int:
+    """
+    Rate limit OAuth callback endpoint (anti-abuse).
+
+    Key format: rl:oauth_callback:{ip}
+    """
+    key = f"rl:oauth_callback:{ip}"
+    limit = get_limit(plan, "oauth_callback_per_minute_per_ip")
+    return await check_rate_limit(
+        key=key,
+        limit=limit,
+        window_seconds=60,
+        error_message="Too many OAuth callback attempts. Please try again later.",
+    )
+
+
 async def rate_limit_bootstrap(user_id: str, project_id: str, plan: str = "free") -> int:
     """
     Rate limit bootstrap/scrape operations - Expensive operations.

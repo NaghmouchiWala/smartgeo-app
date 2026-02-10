@@ -10,6 +10,7 @@ PLAN_LIMITS = {
         "bootstrap_per_hour": 10,       # Expensive operation
         "api_per_minute": 60,           # Global API calls
         "login_per_minute_per_ip": 10,  # Anti brute-force
+        "oauth_callback_per_minute_per_ip": 30,
         
         # Resource limits
         "pages_per_project": 200,
@@ -23,6 +24,7 @@ PLAN_LIMITS = {
         "bootstrap_per_hour": 100,
         "api_per_minute": 600,
         "login_per_minute_per_ip": 30,
+        "oauth_callback_per_minute_per_ip": 120,
         
         # Resource limits
         "pages_per_project": 20000,

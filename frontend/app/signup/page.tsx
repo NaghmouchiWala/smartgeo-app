@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { fetchJSON } from "@/lib/api-client"
 import { setToken, setUser, isAuthenticated } from "@/lib/auth"
+import { BrandLogo } from "@/components/brand-logo"
 
 export default function SignupPage() {
   const router = useRouter()
@@ -114,10 +115,7 @@ export default function SignupPage() {
         {/* Logo */}
         <div className="flex items-center justify-center mb-8">
           <Link href="/" className="flex items-center gap-2">
-            <div className="w-10 h-10 bg-primary rounded-lg flex items-center justify-center">
-              <span className="text-primary-foreground font-bold text-xl">1</span>
-            </div>
-            <span className="font-semibold text-foreground text-xl">Click SEO</span>
+            <BrandLogo iconClassName="h-12 w-[170px]" />
           </Link>
         </div>
 

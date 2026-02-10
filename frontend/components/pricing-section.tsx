@@ -1,3 +1,4 @@
+import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -6,33 +7,33 @@ import { CheckCircle } from "lucide-react"
 const plans = [
   {
     name: "Starter",
-    price: "$299",
+    price: "500 DT",
     description: "For growing catalogs",
     features: [
-      "Up to 10,000 pages",
-      "Weekly automated audits",
-      "GSC + GA4 integration",
-      "Basic validation queue",
+      "Up to 1,000 pages",
+      "1 project",
+      "Weekly crawl",
+      "Core SEO + GEO audit",
       "CSV export",
       "Email support",
     ],
-    cta: "Start Free Trial",
+    cta: "Get Started",
     highlighted: false,
   },
   {
     name: "Growth",
-    price: "$799",
+    price: "1500 DT",
     description: "For serious e-commerce teams",
     features: [
-      "Up to 100,000 pages",
-      "Daily automated audits",
-      "All Starter features",
-      "Advanced revenue prioritization",
-      "API access",
-      "CMS connectors",
+      "Up to 10,000 pages",
+      "Up to 5 projects",
+      "Daily crawl",
+      "Advanced action prioritization",
+      "GSC integration",
+      "API + CMS connectors (read-only)",
       "Priority support",
     ],
-    cta: "Start Free Trial",
+    cta: "Get Started",
     highlighted: true,
   },
   {
@@ -41,11 +42,11 @@ const plans = [
     description: "High-volume catalogs & governance",
     features: [
       "Unlimited pages",
+      "Unlimited projects",
       "Real-time monitoring",
-      "All Growth features",
       "Custom integrations",
-      "SSO & audit logs",
-      "Dedicated success manager",
+      "SSO + audit logs",
+      "Dedicated account manager",
       "SLA guarantee",
     ],
     cta: "Contact Sales",
@@ -88,7 +89,7 @@ export function PricingSection() {
                 <div className="flex items-baseline gap-1">
                   <span className="text-4xl font-bold text-foreground">{plan.price}</span>
                   {plan.price !== "Custom" && (
-                    <span className="text-muted-foreground">/ mo</span>
+                    <span className="text-muted-foreground">/ month</span>
                   )}
                 </div>
                 {plan.price !== "Custom" && (
@@ -108,15 +109,24 @@ export function PricingSection() {
               <Button
                 className="w-full"
                 variant={plan.highlighted ? "default" : "outline"}
+                asChild
               >
-                {plan.cta}
+                <Link
+                  href={
+                    plan.cta === "Contact Sales"
+                      ? "/contact?mode=sales"
+                      : "/signup"
+                  }
+                >
+                  {plan.cta}
+                </Link>
               </Button>
             </Card>
           ))}
         </div>
         
         <p className="text-center text-sm text-muted-foreground">
-          Pricing indicative. Final pricing depends on catalog size and integrations.
+          Indicative pricing. Final pricing depends on catalog size and integrations.
         </p>
       </div>
     </section>

@@ -302,6 +302,43 @@ def ensure_indexes() -> None:
             name="ix_geo_history_project_page_snapshot_desc",
         )
 
+        # ----------------------------------------------------------------
+        # External connections (Sprint 7)
+        # ----------------------------------------------------------------
+        google_connections = db["google_connections"]
+        google_connections.create_index(
+            [("project_id", ASCENDING)],
+            unique=True,
+            name="ux_google_connections_project_id",
+        )
+        google_connections.create_index(
+            [("status", ASCENDING), ("last_sync_at", ASCENDING)],
+            name="ix_google_connections_status_last_sync_at",
+        )
+
+        cms_connections = db["cms_connections"]
+        cms_connections.create_index(
+            [("project_id", ASCENDING)],
+            unique=True,
+            name="ux_cms_connections_project_id",
+        )
+
+        cms_page_mappings = db["cms_page_mappings"]
+        cms_page_mappings.create_index(
+            [("project_id", ASCENDING), ("page_id", ASCENDING)],
+            unique=True,
+            name="ux_cms_page_mappings_project_page",
+        )
+        cms_page_mappings.create_index(
+            [("project_id", ASCENDING), ("cms_resource_type", ASCENDING), ("cms_resource_id", ASCENDING)],
+            unique=True,
+            name="ux_cms_page_mappings_project_resource",
+        )
+        cms_page_mappings.create_index(
+            [("project_id", ASCENDING), ("sync_status", ASCENDING), ("updated_at", DESCENDING)],
+            name="ix_cms_page_mappings_project_sync_status_updated_at_desc",
+        )
+
         logger.info("All indexes ensured successfully")
 
     except PyMongoError as e:

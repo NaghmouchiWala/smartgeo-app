@@ -71,7 +71,7 @@ export function SearchEverywhereSection() {
               className="text-base px-8 h-14 font-semibold rounded-xl shadow-md hover:shadow-lg transition-shadow mt-4"
               asChild
             >
-              <Link href="/login">
+              <Link href="/contact?mode=demo">
                 Book a demo
                 <ArrowRight className="w-4 h-4 ml-2" />
               </Link>

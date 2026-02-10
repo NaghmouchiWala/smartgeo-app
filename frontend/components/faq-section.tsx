@@ -31,7 +31,7 @@ const faqs = [
   {
     question: "Is this based on generative AI?",
     answer:
-      "No. 1Click SEO uses deterministic rules and lightweight NLP for analysis—not generative AI. We don't generate content or make unpredictable changes. Every recommendation is based on established SEO best practices with transparent, explainable scoring.",
+      "1Click SEO combines deterministic rules and lightweight NLP with controlled AI-assisted GEO proxy evaluations. We do not auto-generate or auto-publish content, and every recommendation remains explainable, reviewable, and approval-based.",
   },
 ]
 

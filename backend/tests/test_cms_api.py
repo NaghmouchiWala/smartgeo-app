@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from bson import ObjectId
+
+from app.services.mongo import get_db
+
+
+def _auth_headers(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _signup(client, *, name: str, email: str, password: str) -> dict:
+    res = client.post("/auth/signup", json={"name": name, "email": email, "password": password})
+    assert res.status_code == 201, res.text
+    return res.json()
+
+
+def _create_project(client, *, token: str, name: str, base_url: str) -> str:
+    res = client.post("/projects", headers=_auth_headers(token), json={"name": name, "base_url": base_url})
+    assert res.status_code == 201, res.text
+    return res.json()["id"]
+
+
+class _FakeWordPressClient:
+    def __init__(self, *, base_url: str, username: str, app_password: str):
+        self.base_url = base_url
+        self.username = username
+        self.app_password = app_password
+
+    async def test_connection(self):
+        return {"connected": True, "user": "wp-user", "capabilities": ["read_posts", "read_pages"]}
+
+    async def list_posts(self, *, page: int = 1, per_page: int = 100):
+        if page > 1:
+            return [], 1
+        return [
+            {
+                "id": 101,
+                "slug": "post-1",
+                "title": {"rendered": "Post 1"},
+                "modified_gmt": "2026-02-01T10:20:30Z",
+                "link": "https://example.com/blog/post-1",
+            }
+        ], 1
+
+    async def list_pages(self, *, page: int = 1, per_page: int = 100):
+        if page > 1:
+            return [], 1
+        return [
+            {
+                "id": 202,
+                "slug": "unmatched-page",
+                "title": {"rendered": "Unmatched"},
+                "modified_gmt": "2026-02-01T10:20:30Z",
+                "link": "https://example.com/unmatched-page",
+            }
+        ], 1
+
+    async def get_resource(self, resource_type: str, resource_id: str):
+        return {
+            "id": int(resource_id),
+            "title": {"rendered": "Old Title"},
+            "content": {"rendered": "Old Content"},
+            "excerpt": {"rendered": "Old Meta"},
+        }
+
+    @staticmethod
+    def extract_mapping_fields(resource: dict, resource_type: str):
+        return {
+            "cms_type": "wordpress",
+            "cms_resource_type": resource_type,
+            "cms_resource_id": str(resource["id"]),
+            "cms_resource_slug": str(resource.get("slug") or ""),
+            "cms_title": str((resource.get("title") or {}).get("rendered") or ""),
+            "cms_updated_at": datetime.now(timezone.utc),
+            "url": str(resource.get("link") or ""),
+        }
+
+
+def test_cms_connect_sync_preview_disconnect_flow(client, monkeypatch):
+    monkeypatch.setattr("app.api.cms.WordPressClient", _FakeWordPressClient)
+
+    auth = _signup(client, name="CMS User", email="cms_user@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="CMS Project", base_url="https://example.com")
+
+    page_id = str(ObjectId())
+    now = datetime.now(timezone.utc)
+    db = get_db()
+    db["pages"].insert_one(
+        {
+            "_id": ObjectId(page_id),
+            "project_id": project_id,
+            "url": "https://example.com/blog/post-1",
+            "title": "Post 1",
+            "html": "<html><body>Post 1</body></html>",
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+    db["actions"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "page_id": page_id,
+            "url": "https://example.com/blog/post-1",
+            "type": "UPDATE_TITLE",
+            "status": "APPROVED",
+            "payload": {"current": "Old Title", "proposed": "Better Title"},
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+
+    connect_res = client.post(
+        f"/projects/{project_id}/cms/connect",
+        headers=_auth_headers(auth["access_token"]),
+        json={
+            "cms_type": "wordpress",
+            "base_url": "https://example.com",
+            "username": "admin",
+            "app_password": "app-pass",
+        },
+    )
+    assert connect_res.status_code == 200, connect_res.text
+    assert connect_res.json()["status"] == "CONNECTED"
+
+    sync_res = client.post(f"/projects/{project_id}/cms/sync", headers=_auth_headers(auth["access_token"]))
+    assert sync_res.status_code == 200, sync_res.text
+    assert sync_res.json()["total_wp"] == 2
+    assert sync_res.json()["matched"] == 1
+    assert sync_res.json()["updated"] == 1
+    assert sync_res.json()["unmatched"] == 1
+
+    mappings_res = client.get(f"/projects/{project_id}/cms/mappings", headers=_auth_headers(auth["access_token"]))
+    assert mappings_res.status_code == 200, mappings_res.text
+    payload = mappings_res.json()
+    assert payload["total"] == 1
+    assert payload["items"][0]["page_id"] == page_id
+
+    preview_res = client.get(
+        f"/projects/{project_id}/cms/preview/{page_id}",
+        headers=_auth_headers(auth["access_token"]),
+    )
+    assert preview_res.status_code == 200, preview_res.text
+    preview = preview_res.json()
+    assert preview["total_changes"] >= 1
+    assert preview["changes"][0]["field"] == "title"
+
+    disconnect_res = client.delete(f"/projects/{project_id}/cms/disconnect", headers=_auth_headers(auth["access_token"]))
+    assert disconnect_res.status_code == 200, disconnect_res.text
+    assert disconnect_res.json()["status"] == "DISCONNECTED"
+
+    status_res = client.get(f"/projects/{project_id}/cms/status", headers=_auth_headers(auth["access_token"]))
+    assert status_res.status_code == 200, status_res.text
+    assert status_res.json()["status"] == "DISCONNECTED"
+
+    mapping_doc = db["cms_page_mappings"].find_one({"project_id": project_id, "page_id": page_id})
+    assert mapping_doc is not None
+    assert mapping_doc["sync_status"] == "STALE"
+
+
+def test_cms_status_is_multi_tenant_isolated(client):
+    auth_a = _signup(client, name="CMS A", email="cms_a@example.com", password="password123")
+    auth_b = _signup(client, name="CMS B", email="cms_b@example.com", password="password123")
+    project_b = _create_project(client, token=auth_b["access_token"], name="CMS B Project", base_url="https://example.org")
+
+    status_res = client.get(f"/projects/{project_b}/cms/status", headers=_auth_headers(auth_a["access_token"]))
+    assert status_res.status_code == 403, status_res.text

@@ -16,6 +16,7 @@ import {
   Target,
 } from "lucide-react"
 import { fetchJSON } from "@/lib/api-client"
+import { BrandLogo } from "@/components/brand-logo"
 
 interface SidebarProps {
   activeTab: string
@@ -79,11 +80,8 @@ export function DashboardSidebar({
     <>
       {/* Logo */}
       <div className="p-6 border-b border-border">
-        <Link href="/" className="flex items-center gap-2">
-          <div className="w-10 h-10 bg-primary rounded-lg flex items-center justify-center">
-            <span className="text-primary-foreground font-bold text-xl">1</span>
-          </div>
-          <span className="font-semibold text-foreground text-lg">Click SEO</span>
+        <Link href="/" className="flex items-center justify-center pl-3">
+          <BrandLogo iconClassName="h-12 w-[180px]" />
         </Link>
       </div>
 
