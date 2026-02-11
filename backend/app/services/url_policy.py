@@ -4,6 +4,23 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 
 DEFAULT_ALLOWED_PARAMS = ("page", "p", "paged")
+TRACKING_PARAM_PREFIXES = ("utm_", "pk_", "mc_")
+TRACKING_PARAM_NAMES = {
+    "_ga",
+    "_gl",
+    "dclid",
+    "fbclid",
+    "gclid",
+    "igshid",
+    "mc_cid",
+    "mc_eid",
+    "msclkid",
+    "ref",
+    "ref_src",
+    "srsltid",
+    "vero_id",
+    "yclid",
+}
 
 
 def build_allowed_hosts(base_url: str) -> set[str]:
@@ -32,6 +49,24 @@ def is_host_in_scope(host: str, allowed_hosts: set[str], allow_subdomains: bool)
     return False
 
 
+def _is_tracking_param(key: str) -> bool:
+    lowered = key.lower().strip()
+    if lowered in TRACKING_PARAM_NAMES:
+        return True
+    return any(lowered.startswith(prefix) for prefix in TRACKING_PARAM_PREFIXES)
+
+
+def strip_tracking_params(raw_url: str) -> str:
+    parsed = urlparse(raw_url)
+    if not parsed.query:
+        return raw_url
+
+    params = parse_qsl(parsed.query, keep_blank_values=True)
+    filtered = [(k, v) for k, v in params if not _is_tracking_param(k)]
+    canonical_query = urlencode(filtered, doseq=True)
+    return urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", canonical_query, ""))
+
+
 def normalize_candidate_url(raw_url: str, parent_url: str | None = None) -> str:
     if parent_url:
         raw_url = urljoin(parent_url, raw_url)
@@ -52,7 +87,21 @@ def normalize_candidate_url(raw_url: str, parent_url: str | None = None) -> str:
     if path != "/" and path.endswith("/"):
         path = path[:-1]
 
-    return urlunparse((scheme, netloc, path, "", parsed.query, ""))
+    canonical_query = urlencode(
+        [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if not _is_tracking_param(k)],
+        doseq=True,
+    )
+    return urlunparse((scheme, netloc, path, "", canonical_query, ""))
+
+
+def normalize_seed_url(raw_url: str) -> str:
+    normalized = normalize_candidate_url(raw_url)
+    if not normalized:
+        return ""
+
+    parsed = urlparse(normalized)
+    path = parsed.path or "/"
+    return urlunparse((parsed.scheme, parsed.netloc, path, "", "", ""))
 
 
 def make_url_key(

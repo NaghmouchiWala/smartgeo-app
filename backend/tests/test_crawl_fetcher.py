@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import httpx
+import pytest
+
 from app.services.crawl_fetcher import parse_sitemap_xml
+from app.services.crawl_fetcher import _alternate_www_url, _http_error_detail, _queryless_url, CrawlFetcher
 
 
 def test_parse_sitemap_urlset():
@@ -24,3 +28,82 @@ def test_parse_sitemap_index():
     urls, nested = parse_sitemap_xml(xml)
     assert urls == []
     assert nested == ["https://example.com/sitemap-products.xml"]
+
+
+def test_queryless_url():
+    assert _queryless_url("https://example.com/a?b=1") == "https://example.com/a"
+    assert _queryless_url("https://example.com/a") is None
+
+
+def test_alternate_www_url():
+    assert _alternate_www_url("https://example.com/a") == "https://www.example.com/a"
+    assert _alternate_www_url("https://www.example.com/a") == "https://example.com/a"
+
+
+def test_http_error_detail_includes_relevant_headers():
+    request = httpx.Request("GET", "https://example.com")
+    response = httpx.Response(
+        403,
+        request=request,
+        headers={
+            "server": "cloudflare",
+            "cf-ray": "abc123",
+            "retry-after": "120",
+        },
+    )
+    detail = _http_error_detail(response)
+    assert "status=403" in detail
+    assert "server=cloudflare" in detail
+    assert "cf-ray=abc123" in detail
+    assert "retry-after=120" in detail
+
+
+@pytest.mark.anyio
+async def test_fetch_page_retries_queryless_after_403(monkeypatch):
+    fetcher = CrawlFetcher()
+    original_client = fetcher._client
+    call_urls: list[str] = []
+
+    class StubClient:
+        async def get(self, url: str, timeout: float | None = None):
+            call_urls.append(url)
+            request = httpx.Request("GET", url)
+            if "utm_source" in url:
+                return httpx.Response(
+                    403,
+                    request=request,
+                    headers={"server": "cloudflare"},
+                )
+            return httpx.Response(
+                200,
+                request=request,
+                headers={"content-type": "text/html; charset=utf-8"},
+                content=b"<html>ok</html>",
+            )
+
+        async def aclose(self):
+            return None
+
+    async def _allow(*, url: str):
+        return True, None
+
+    async def _no_delay(host: str):
+        return None
+
+    fetcher._client = StubClient()
+    monkeypatch.setattr(fetcher, "_is_allowed_by_robots", _allow)
+    monkeypatch.setattr(fetcher, "_apply_politeness", _no_delay)
+
+    result = await fetcher.fetch_page(
+        url="https://example.com/fr/?utm_source=ads",
+        allowed_hosts={"example.com", "www.example.com"},
+        allow_subdomains=False,
+        respect_robots=True,
+    )
+
+    await original_client.aclose()
+
+    assert result.state == "FETCHED"
+    assert result.url_fetched == "https://example.com/fr/"
+    assert result.status_code == 200
+    assert len(call_urls) == 2

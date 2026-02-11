@@ -10,6 +10,7 @@ from pymongo.errors import DuplicateKeyError
 
 from app.config.limits import get_limit
 from app.services.mongo import get_db
+from app.services.url_policy import normalize_seed_url
 from app.services.utils import validate_object_id
 
 
@@ -37,6 +38,7 @@ def _utc_now() -> datetime:
 
 
 def _build_default_config(plan: str, base_url: str) -> dict[str, Any]:
+    normalized_seed = normalize_seed_url(base_url) or base_url
     return {
         "max_urls_total": get_limit(plan, "crawl_max_urls_total"),
         "max_depth": 3,
@@ -50,7 +52,7 @@ def _build_default_config(plan: str, base_url: str) -> dict[str, Any]:
             "allow_params": ["page", "p", "paged"],
             "pagination_max": 10,
         },
-        "seed_url": base_url,
+        "seed_url": normalized_seed,
     }
 
 

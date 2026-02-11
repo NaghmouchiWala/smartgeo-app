@@ -3,10 +3,11 @@ from __future__ import annotations
 import asyncio
 import gzip
 import io
+import os
 import time
 from dataclasses import dataclass
 from datetime import datetime
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx
 
@@ -17,14 +18,27 @@ from app.services.utils import get_logger
 
 logger = get_logger(__name__)
 
-HTTP_USER_AGENT = "Mozilla/5.0 (compatible; 1ClickSEO/1.0)"
-MAX_FETCH_TIMEOUT_SECONDS = 15
+HTTP_USER_AGENT = os.getenv(
+    "CRAWL_USER_AGENT",
+    (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
+    ),
+)
+MAX_FETCH_TIMEOUT_SECONDS = float(os.getenv("CRAWL_FETCH_TIMEOUT_SECONDS", "15"))
 MAX_REDIRECTS = 10
 MAX_HTML_BYTES = 2_000_000
 MAX_SITEMAP_BYTES = 10_000_000
-ROBOTS_TIMEOUT_SECONDS = 3
+ROBOTS_TIMEOUT_SECONDS = float(os.getenv("CRAWL_ROBOTS_TIMEOUT_SECONDS", "3"))
 ROBOTS_CACHE_TTL_SECONDS = 1200
-POLITENESS_DELAY_MS = 200
+POLITENESS_DELAY_MS = int(os.getenv("CRAWL_POLITENESS_DELAY_MS", "200"))
+HTTP_MAX_CONNECTIONS = int(os.getenv("CRAWL_HTTP_MAX_CONNECTIONS", "50"))
+HTTP_MAX_KEEPALIVE_CONNECTIONS = int(os.getenv("CRAWL_HTTP_MAX_KEEPALIVE_CONNECTIONS", "20"))
+HTTP_RETRY_STATUSES = {
+    int(code.strip())
+    for code in os.getenv("CRAWL_HTTP_RETRY_STATUSES", "403,429").split(",")
+    if code.strip().isdigit()
+}
 
 
 @dataclass
@@ -37,6 +51,36 @@ class FetchResult:
     html: str | None = None
     error_code: str | None = None
     error_detail: str | None = None
+
+
+def _queryless_url(url: str) -> str | None:
+    parsed = urlparse(url)
+    if not parsed.query:
+        return None
+    return urlunparse((parsed.scheme, parsed.netloc, parsed.path or "/", "", "", ""))
+
+
+def _alternate_www_url(url: str) -> str | None:
+    parsed = urlparse(url)
+    host = parsed.hostname or ""
+    if not host:
+        return None
+
+    alt_host = host.removeprefix("www.") if host.startswith("www.") else f"www.{host}"
+    netloc = alt_host
+    if parsed.port is not None:
+        netloc = f"{alt_host}:{parsed.port}"
+    return urlunparse((parsed.scheme, netloc, parsed.path or "/", "", parsed.query, ""))
+
+
+def _http_error_detail(response: httpx.Response) -> str:
+    keys = ("server", "retry-after", "cf-ray", "location", "x-cache", "x-cache-status")
+    parts = [f"status={response.status_code}"]
+    for key in keys:
+        value = response.headers.get(key)
+        if value:
+            parts.append(f"{key}={value[:160]}")
+    return "; ".join(parts)
 
 
 def _parse_robots_rules(content: str) -> list[str]:
@@ -64,8 +108,12 @@ def _parse_robots_rules(content: str) -> list[str]:
 class CrawlFetcher:
     def __init__(self) -> None:
         self._client = httpx.AsyncClient(
-            timeout=MAX_FETCH_TIMEOUT_SECONDS,
+            timeout=httpx.Timeout(MAX_FETCH_TIMEOUT_SECONDS),
             follow_redirects=False,
+            limits=httpx.Limits(
+                max_connections=max(1, HTTP_MAX_CONNECTIONS),
+                max_keepalive_connections=max(1, HTTP_MAX_KEEPALIVE_CONNECTIONS),
+            ),
             headers={
                 "User-Agent": HTTP_USER_AGENT,
                 "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -134,6 +182,7 @@ class CrawlFetcher:
         allow_subdomains: bool,
         respect_robots: bool,
     ) -> FetchResult:
+        attempted_status_retries: set[str] = set()
         try:
             assert_safe_public_http_url(url)
         except ValueError as exc:
@@ -197,6 +246,40 @@ class CrawlFetcher:
             status = response.status_code
 
             if status >= 400:
+                if status in HTTP_RETRY_STATUSES:
+                    fallback_candidates: list[tuple[str, str]] = []
+                    queryless_url = _queryless_url(str(response.url))
+                    if queryless_url and queryless_url != current_url:
+                        fallback_candidates.append((queryless_url, "queryless"))
+
+                    alt_host_url = _alternate_www_url(str(response.url))
+                    if alt_host_url and alt_host_url != current_url:
+                        fallback_candidates.append((alt_host_url, "alt_host"))
+
+                    if queryless_url:
+                        alt_host_queryless = _alternate_www_url(queryless_url)
+                        if alt_host_queryless and alt_host_queryless != current_url:
+                            fallback_candidates.append((alt_host_queryless, "queryless_alt_host"))
+
+                    redirected = False
+                    for candidate_url, reason in fallback_candidates:
+                        if candidate_url in attempted_status_retries:
+                            continue
+                        attempted_status_retries.add(candidate_url)
+                        logger.info(
+                            "status retry reason=%s status=%s from=%s to=%s",
+                            reason,
+                            status,
+                            current_url,
+                            candidate_url,
+                        )
+                        current_url = candidate_url
+                        redirected = True
+                        break
+
+                    if redirected:
+                        continue
+
                 return FetchResult(
                     state="FAILED",
                     url_fetched=str(response.url),
@@ -204,6 +287,7 @@ class CrawlFetcher:
                     content_type=content_type,
                     content_length=size,
                     error_code=f"HTTP_{status}",
+                    error_detail=_http_error_detail(response),
                 )
 
             if "text/html" not in content_type:

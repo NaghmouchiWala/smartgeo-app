@@ -66,7 +66,7 @@ from app.services.nlp_analyzer import extract_nlp_signals
 from app.services.pages import upsert_page_latest
 from app.services.prompt_tester import MAX_PROMPT_TEST_PAGES, run_prompt_tests
 from app.services.projects import get_project
-from app.services.url_policy import build_allowed_hosts, is_host_in_scope, normalize_candidate_url
+from app.services.url_policy import build_allowed_hosts, is_host_in_scope, normalize_candidate_url, normalize_seed_url
 from app.services.utils import get_logger
 
 
@@ -175,8 +175,9 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
         return
 
     base_url = project["base_url"]
+    seed_url = normalize_seed_url(str(config.get("seed_url") or base_url)) or normalize_seed_url(base_url) or base_url
     base_host = (urlparse(base_url).hostname or "").lower().strip(".")
-    allowed_hosts = build_allowed_hosts(base_url)
+    allowed_hosts = build_allowed_hosts(seed_url)
     max_urls_total = int(config.get("max_urls_total", 500))
     concurrency = int(config.get("concurrency", 3))
     max_depth = int(config.get("max_depth", 3))
@@ -201,7 +202,7 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
         enqueue_url(
             job_id=job_id,
             project_id=project_id,
-            raw_url=base_url,
+            raw_url=seed_url,
             source="CRAWL",
             depth=0,
             params_policy=params_policy,
@@ -211,7 +212,7 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
             fetcher=fetcher,
             job_id=job_id,
             project_id=project_id,
-            base_url=base_url,
+            base_url=seed_url,
             params_policy=params_policy,
             allowed_hosts=allowed_hosts,
             allow_subdomains=allow_subdomains,
@@ -219,6 +220,8 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
         )
         if discovered_sitemap > 0:
             increment_job_stats(job_id=job_id, increments={"sitemap_discovered": discovered_sitemap})
+        elif not sitemap_only:
+            crawl_discovery_budget = max_urls_total
 
         workers = [
             asyncio.create_task(

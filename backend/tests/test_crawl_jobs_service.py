@@ -179,7 +179,7 @@ def test_create_crawl_job_caps_limits_by_plan(test_env):
         project_id=project_id,
         created_by_user_id=created_by_user_id,
         plan="free",
-        base_url="https://example.com",
+        base_url="https://example.com/?utm_source=newsletter",
         payload={
             "strategy": "HYBRID",
             "max_urls_total": 99999,
@@ -194,3 +194,4 @@ def test_create_crawl_job_caps_limits_by_plan(test_env):
     assert job["config"]["crawl_discovery_budget_ratio"] == 0.5
     assert job["config"]["params_policy"]["allow_params"] == ["page", "paged"]
     assert job["config"]["params_policy"]["pagination_max"] == 100
+    assert job["config"]["seed_url"] == "https://example.com/"
