@@ -12,6 +12,7 @@ import { DashboardCrawlTab } from "@/components/dashboard-crawl-tab"
 import { DashboardPagesTab } from "@/components/dashboard-pages-tab"
 import { GeoOverviewTab } from "@/components/geo-overview-tab"
 import { DashboardDeployTab } from "@/components/dashboard-deploy-tab"
+import { DashboardConnectionsTab } from "@/components/dashboard-connections-tab"
 import { DashboardActionDrawer } from "@/components/dashboard-action-drawer"
 import { Menu } from "lucide-react"
 import {
@@ -67,7 +68,13 @@ export function DashboardContent() {
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null)
   const [projects, setProjects] = useState<Project[]>([])
   const [isLoading, setIsLoading] = useState(true)
-  const [activeTab, setActiveTab] = useState(searchParams?.get("tab") || "overview")
+  const initialTab = (() => {
+    const tab = searchParams?.get("tab")
+    const section = searchParams?.get("section")
+    if (tab === "settings" && section === "connections") return "connections"
+    return tab || "overview"
+  })()
+  const [activeTab, setActiveTab] = useState(initialTab)
   const [selectedAction, setSelectedAction] = useState<Action | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [refreshTrigger, setRefreshTrigger] = useState(0)
@@ -223,6 +230,7 @@ export function DashboardContent() {
     geo: { label: "AI Visibility", description: "Visibility signals for AI-powered search" },
     pages: { label: "Pages", description: "Page-level performance and health" },
     crawl: { label: "Site Scan", description: "Scan jobs and discovered pages" },
+    connections: { label: "Connections", description: "Connect Google Search Console and CMS integrations" },
     deploy: { label: "Publish", description: "Push approved improvements to your store" },
   }
 
@@ -307,11 +315,15 @@ export function DashboardContent() {
             <DashboardPagesTab projectId={activeProjectId} onNavigateToCrawl={() => handleTabChange("crawl")} />
           )}
 
+          {activeTab === "connections" && activeProjectId && (
+            <DashboardConnectionsTab projectId={activeProjectId} />
+          )}
+
           {activeTab === "deploy" && activeProjectId && (
             <DashboardDeployTab projectId={activeProjectId} refreshTrigger={refreshTrigger} />
           )}
 
-          {!["overview", "actions", "audit", "insights", "geo", "crawl", "pages", "deploy"].includes(activeTab) && (
+          {!["overview", "actions", "audit", "insights", "geo", "crawl", "pages", "connections", "deploy"].includes(activeTab) && (
             <div className="p-12 text-center">
               <p className="text-muted-foreground">
                 {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)} section coming soon

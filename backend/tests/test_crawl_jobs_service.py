@@ -14,6 +14,7 @@ from app.services.crawl_jobs import (
     is_cancel_requested,
     request_cancel_crawl_job,
 )
+from app.config.limits import get_limit
 from app.services.mongo import get_db
 
 
@@ -188,8 +189,8 @@ def test_create_crawl_job_caps_limits_by_plan(test_env):
         },
     )
 
-    assert job["config"]["max_urls_total"] == 500
-    assert job["config"]["concurrency"] == 3
+    assert job["config"]["max_urls_total"] == get_limit("free", "crawl_max_urls_total")
+    assert job["config"]["concurrency"] == get_limit("free", "crawl_concurrency")
     assert job["config"]["crawl_discovery_budget_ratio"] == 0.5
     assert job["config"]["params_policy"]["allow_params"] == ["page", "paged"]
     assert job["config"]["params_policy"]["pagination_max"] == 100

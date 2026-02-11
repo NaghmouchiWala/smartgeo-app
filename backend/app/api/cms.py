@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlparse, urlunparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+import httpx
 
 from app.api.deps import rate_limit_current_user
 from app.models.connections import (
@@ -25,13 +27,20 @@ from app.services.cms_connections import (
     upsert_cms_mapping,
 )
 from app.services.cms_preview import generate_preview
-from app.services.cms_wordpress import WordPressClient
+from app.services.cms_wordpress import WordPressClient, WordPressComClient, is_wordpress_com_host
 from app.services.mongo import get_db
 from app.services.projects import ensure_user_has_access, normalize_base_url
 from app.services.utils import normalize_url, validate_object_id
 
 
 router = APIRouter(prefix="/projects/{project_id}/cms", tags=["cms"])
+
+
+def _sanitize_cms_base_url(url: str) -> str:
+    normalized = normalize_base_url(url)
+    parsed = urlparse(normalized)
+    cleaned_path = (parsed.path or "").rstrip("/")
+    return urlunparse((parsed.scheme, parsed.netloc, cleaned_path, "", "", ""))
 
 
 def _project_pages_map(project_id: str) -> dict[str, str]:
@@ -43,6 +52,18 @@ def _project_pages_map(project_id: str) -> dict[str, str]:
         if normalized:
             out[normalized] = str(row["_id"])
     return out
+
+
+def _build_cms_client(*, base_url: str, username: str, app_password: str):
+    if is_wordpress_com_host(base_url):
+        return WordPressComClient(base_url=base_url, username=username, app_password=app_password)
+    return WordPressClient(base_url=base_url, username=username, app_password=app_password)
+
+
+def _extract_mapping_fields(resource: dict[str, Any], resource_type: str, *, base_url: str) -> dict[str, Any]:
+    if is_wordpress_com_host(base_url):
+        return WordPressComClient.extract_mapping_fields(resource, resource_type)
+    return WordPressClient.extract_mapping_fields(resource, resource_type)
 
 
 def _to_status_response(project_id: str) -> CmsStatusResponse:
@@ -70,10 +91,21 @@ async def cms_connect(
     if body.cms_type.value != "wordpress":
         raise HTTPException(status_code=422, detail="Only wordpress is supported in Sprint 7")
 
-    base_url = normalize_base_url(body.base_url)
-    client = WordPressClient(base_url=base_url, username=body.username, app_password=body.app_password)
+    base_url = _sanitize_cms_base_url(body.base_url)
+    client = _build_cms_client(base_url=base_url, username=body.username, app_password=body.app_password)
     try:
         health = await client.test_connection()
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code
+        if status_code in (401, 403):
+            message = "WordPress auth failed. Verify username and application password."
+        elif status_code == 404:
+            message = "WordPress API endpoint not found for this site. Verify the site URL and API availability."
+        else:
+            message = f"WordPress returned HTTP {status_code}."
+        raise HTTPException(status_code=502, detail=message) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"WordPress network error: {type(exc).__name__}") from exc
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=502, detail=f"WordPress connection failed: {type(exc).__name__}") from exc
 
@@ -82,7 +114,7 @@ async def cms_connect(
         user_id=current_user["id"],
         cms_type="wordpress",
         base_url=base_url,
-        auth_method="application_password",
+        auth_method="wpcom_public_api" if is_wordpress_com_host(base_url) else "application_password",
         credentials={"username": body.username, "app_password": body.app_password},
         capabilities=health.get("capabilities") or [],
     )
@@ -114,8 +146,9 @@ async def cms_sync(
     if credentials is None:
         raise HTTPException(status_code=422, detail="CMS credentials are missing")
 
-    client = WordPressClient(
-        base_url=str(connection.get("base_url") or ""),
+    base_url = str(connection.get("base_url") or "")
+    client = _build_cms_client(
+        base_url=base_url,
         username=str(credentials.get("username") or ""),
         app_password=str(credentials.get("app_password") or ""),
     )
@@ -146,7 +179,7 @@ async def cms_sync(
 
         total_wp = len(resources)
         for resource_type, resource in resources:
-            mapping_fields = WordPressClient.extract_mapping_fields(resource, resource_type)
+            mapping_fields = _extract_mapping_fields(resource, resource_type, base_url=base_url)
             resource_url = str(mapping_fields.get("url") or "")
             if not resource_url:
                 unmatched += 1
@@ -196,8 +229,9 @@ async def cms_preview(
     if connection is None or credentials is None:
         raise HTTPException(status_code=404, detail="CMS connection not found")
 
-    client = WordPressClient(
-        base_url=str(connection.get("base_url") or ""),
+    base_url = str(connection.get("base_url") or "")
+    client = _build_cms_client(
+        base_url=base_url,
         username=str(credentials.get("username") or ""),
         app_password=str(credentials.get("app_password") or ""),
     )
@@ -231,4 +265,3 @@ def cms_disconnect(
     ensure_user_has_access(current_user["id"], project_id)
     disconnect_cms_connection(project_id)
     return {"status": "DISCONNECTED"}
-

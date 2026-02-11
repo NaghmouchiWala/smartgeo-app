@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, Optional
+from urllib.parse import urlparse, urlunparse
 
 from pymongo.database import Database
 
@@ -52,14 +53,21 @@ def _parse_row_metrics(row: dict[str, Any]) -> tuple[str | None, float, float, f
     return page_url, clicks, impressions, position
 
 
+def _strip_query_and_fragment(url: str) -> str:
+    parsed = urlparse(url)
+    return urlunparse((parsed.scheme, parsed.netloc, parsed.path, parsed.params, "", ""))
+
+
 def _project_pages_url_map(*, project_id: str, db: Optional[Database] = None) -> dict[str, dict[str, str]]:
     page_map: dict[str, dict[str, str]] = {}
     for doc in _db(db)["pages"].find({"project_id": project_id}, {"_id": 1, "url": 1}):
         raw_url = str(doc.get("url") or "")
         if not raw_url:
             continue
+        page_info = {"page_id": str(doc["_id"]), "url": raw_url}
         normalized = normalize_url(raw_url)
-        page_map[normalized] = {"page_id": str(doc["_id"]), "url": raw_url}
+        page_map.setdefault(normalized, page_info)
+        page_map.setdefault(_strip_query_and_fragment(normalized), page_info)
     return page_map
 
 
@@ -111,6 +119,8 @@ def sync_gsc_metrics_for_project(
     for normalized_url, metrics in aggregated.items():
         page_info = page_map.get(normalized_url)
         if page_info is None:
+            page_info = page_map.get(_strip_query_and_fragment(normalized_url))
+        if page_info is None:
             unmatched_urls.append(normalized_url)
             continue
         pages_matched += 1
@@ -135,4 +145,3 @@ def sync_gsc_metrics_for_project(
         "start_date": start,
         "end_date": end,
     }
-

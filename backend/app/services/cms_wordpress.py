@@ -23,6 +23,11 @@ def _parse_datetime(value: Any) -> datetime | None:
     return None
 
 
+def is_wordpress_com_host(base_url: str) -> bool:
+    host = (httpx.URL(base_url).host or "").lower()
+    return host.endswith("wordpress.com")
+
+
 class WordPressClient:
     def __init__(self, *, base_url: str, username: str, app_password: str):
         self.base_url = base_url.rstrip("/")
@@ -88,3 +93,72 @@ class WordPressClient:
             "url": str(resource.get("link") or ""),
         }
 
+
+class WordPressComClient:
+    def __init__(self, *, base_url: str, username: str, app_password: str):
+        self.base_url = base_url.rstrip("/")
+        self.site = httpx.URL(self.base_url).host or self.base_url
+        self.api_url = f"https://public-api.wordpress.com/rest/v1.1/sites/{self.site}"
+        self.auth = (username, app_password)
+
+    async def _get(self, path: str, params: dict[str, Any] | None = None) -> dict:
+        async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
+            response = await client.get(f"{self.api_url}{path}", params=params, auth=self.auth)
+            response.raise_for_status()
+            payload = response.json()
+            return payload if isinstance(payload, dict) else {}
+
+    async def test_connection(self) -> dict[str, Any]:
+        payload = await self._get("/")
+        return {
+            "connected": True,
+            "user": str(payload.get("name") or payload.get("slug") or self.site),
+            "capabilities": ["read_public_content", "wpcom_rest_v1"],
+        }
+
+    async def _list_by_type(self, *, resource_type: str, page: int, per_page: int) -> tuple[list[dict[str, Any]], int]:
+        offset = max(0, (page - 1) * per_page)
+        payload = await self._get("/posts/", {"type": resource_type, "number": per_page, "offset": offset})
+        posts = payload.get("posts") or []
+        found = int(payload.get("found") or 0)
+        total_pages = max(1, (found + per_page - 1) // per_page)
+        return [item for item in posts if isinstance(item, dict)], total_pages
+
+    async def list_posts(self, *, page: int = 1, per_page: int = MAX_PER_PAGE) -> tuple[list[dict[str, Any]], int]:
+        return await self._list_by_type(resource_type="post", page=page, per_page=per_page)
+
+    async def list_pages(self, *, page: int = 1, per_page: int = MAX_PER_PAGE) -> tuple[list[dict[str, Any]], int]:
+        return await self._list_by_type(resource_type="page", page=page, per_page=per_page)
+
+    async def get_post(self, post_id: int) -> dict[str, Any]:
+        return await self._get(f"/posts/{post_id}")
+
+    async def get_page(self, page_id: int) -> dict[str, Any]:
+        return await self._get(f"/posts/{page_id}")
+
+    async def get_resource(self, resource_type: str, resource_id: str) -> dict[str, Any]:
+        numeric_id = int(resource_id)
+        if resource_type in {"post", "product"}:
+            return await self.get_post(numeric_id)
+        if resource_type == "page":
+            return await self.get_page(numeric_id)
+        raise ValueError(f"Unsupported WordPress.com resource type: {resource_type}")
+
+    @staticmethod
+    def extract_mapping_fields(resource: dict[str, Any], resource_type: str) -> dict[str, Any]:
+        title = resource.get("title")
+        if isinstance(title, dict):
+            title_text = str(title.get("rendered") or "")
+        else:
+            title_text = str(title or "")
+        modified = _parse_datetime(resource.get("modified") or resource.get("date"))
+        resource_id = resource.get("id") or resource.get("ID")
+        return {
+            "cms_type": "wordpress",
+            "cms_resource_type": resource_type,
+            "cms_resource_id": str(resource_id or ""),
+            "cms_resource_slug": str(resource.get("slug") or ""),
+            "cms_title": title_text,
+            "cms_updated_at": modified,
+            "url": str(resource.get("link") or resource.get("URL") or ""),
+        }

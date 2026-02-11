@@ -14,6 +14,7 @@ import {
   Rocket,
   Radar,
   Target,
+  Link2,
 } from "lucide-react"
 import { fetchJSON } from "@/lib/api-client"
 import { BrandLogo } from "@/components/brand-logo"
@@ -41,6 +42,7 @@ const navItems = [
   { id: "audit", label: "Site Issues", icon: AlertSquare },
   { id: "pages", label: "Pages", icon: FileText, countKey: "pages" as const },
   { id: "crawl", label: "Site Scan", icon: Radar },
+  { id: "connections", label: "Connections", icon: Link2 },
   { id: "deploy", label: "Publish", icon: Rocket },
 ]
 

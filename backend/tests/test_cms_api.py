@@ -168,3 +168,28 @@ def test_cms_status_is_multi_tenant_isolated(client):
 
     status_res = client.get(f"/projects/{project_b}/cms/status", headers=_auth_headers(auth_a["access_token"]))
     assert status_res.status_code == 403, status_res.text
+
+
+def test_cms_connect_supports_wordpress_dot_com(client, monkeypatch):
+    monkeypatch.setattr("app.api.cms.WordPressComClient", _FakeWordPressClient)
+
+    auth = _signup(client, name="CMS WPcom", email="cms_wpcom@example.com", password="password123")
+    project_id = _create_project(
+        client,
+        token=auth["access_token"],
+        name="CMS WPcom Project",
+        base_url="https://example.com",
+    )
+
+    connect_res = client.post(
+        f"/projects/{project_id}/cms/connect",
+        headers=_auth_headers(auth["access_token"]),
+        json={
+            "cms_type": "wordpress",
+            "base_url": "https://mysite.wordpress.com",
+            "username": "admin",
+            "app_password": "app-pass",
+        },
+    )
+    assert connect_res.status_code == 200, connect_res.text
+    assert connect_res.json()["status"] == "CONNECTED"
