@@ -36,13 +36,27 @@ def _load_model() -> Any | None:
     if _MODEL is not None:
         return _MODEL
 
-    model_name = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+    provider = os.getenv("EMBEDDING_PROVIDER", "auto").strip().lower()
+    model_name = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2").strip()
+
+    if provider in {"none", "fallback", "hash"}:
+        _MODEL = None
+        _MODEL_NAME = "fallback-hash"
+        logger.info("Embeddings provider disabled (EMBEDDING_PROVIDER=%s), using fallback embeddings", provider)
+        return None
+
+    if not model_name:
+        _MODEL = None
+        _MODEL_NAME = "fallback-hash"
+        logger.info("EMBEDDING_MODEL is empty, using fallback embeddings")
+        return None
+
     try:
         from sentence_transformers import SentenceTransformer  # type: ignore
     except Exception:
         logger.info("sentence-transformers unavailable, using fallback embeddings")
         _MODEL = None
-        _MODEL_NAME = model_name
+        _MODEL_NAME = "fallback-hash"
         return None
 
     try:
@@ -53,14 +67,17 @@ def _load_model() -> Any | None:
     except Exception as exc:  # noqa: BLE001
         logger.warning("Embedding model load failed (%s), using fallback embeddings", exc)
         _MODEL = None
-        _MODEL_NAME = model_name
+        _MODEL_NAME = "fallback-hash"
         return None
 
 
 def embedding_model_name() -> str:
     if _MODEL_NAME:
         return _MODEL_NAME
-    return os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+    provider = os.getenv("EMBEDDING_PROVIDER", "auto").strip().lower()
+    if provider in {"none", "fallback", "hash"}:
+        return "fallback-hash"
+    return os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2").strip() or "fallback-hash"
 
 
 def compute_embedding(text: str, max_chars: int = MAX_EMBEDDING_CHARS) -> list[float]:
@@ -69,7 +86,12 @@ def compute_embedding(text: str, max_chars: int = MAX_EMBEDDING_CHARS) -> list[f
     if model is None:
         return _fallback_embedding(truncated)
 
-    vector = model.encode(truncated, normalize_embeddings=True)
+    try:
+        vector = model.encode(truncated, normalize_embeddings=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Embedding encode failed (%s), using fallback embeddings", exc)
+        return _fallback_embedding(truncated)
+
     values = vector.tolist() if hasattr(vector, "tolist") else list(vector)
     if not values:
         return [0.0] * EMBEDDING_DIMENSION
