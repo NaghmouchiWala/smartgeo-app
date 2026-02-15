@@ -14,6 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from app.api.actions import router as actions_router
 from app.api.audit import router as audit_router
 from app.api.auth import router as auth_router
+from app.api.collector import router as collector_router
 from app.api.crawl_jobs import router as crawl_jobs_router
 from app.api.cms import router as cms_router
 from app.api.dashboard import router as dashboard_router
@@ -101,6 +102,7 @@ app.include_router(dashboard_router)
 app.include_router(geo_router)
 app.include_router(google_auth_router)
 app.include_router(cms_router)
+app.include_router(collector_router)
 
 
 @app.exception_handler(StarletteHTTPException)

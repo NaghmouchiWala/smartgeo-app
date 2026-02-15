@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=380, initial-scale=1">
+  <title>1Click SEO Collector</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="container">
+    <!-- Header -->
+    <header class="header">
+      <div class="logo">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="12" cy="12" r="11" stroke="url(#grad)" stroke-width="2"/>
+          <path d="M8 12l3 3 5-6" stroke="url(#grad)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          <defs>
+            <linearGradient id="grad" x1="0" y1="0" x2="24" y2="24">
+              <stop offset="0%" stop-color="#6366f1"/>
+              <stop offset="100%" stop-color="#8b5cf6"/>
+            </linearGradient>
+          </defs>
+        </svg>
+        <span class="logo-text">1Click SEO</span>
+      </div>
+      <div class="status-badge" id="statusBadge">
+        <span class="status-dot" id="statusDot"></span>
+        <span id="statusText">Disconnected</span>
+      </div>
+    </header>
+
+    <!-- Config Section -->
+    <section class="config-section" id="configSection">
+      <div class="input-group">
+        <label for="apiUrl">API URL</label>
+        <input type="url" id="apiUrl" placeholder="https://your-api.onrender.com" spellcheck="false">
+      </div>
+      <div class="input-group">
+        <label for="collectorToken">Collector Token</label>
+        <input type="password" id="collectorToken" placeholder="Paste from dashboard..." spellcheck="false">
+      </div>
+      <div class="input-group">
+        <label for="projectId">Project ID</label>
+        <input type="text" id="projectId" placeholder="Project ID" spellcheck="false">
+      </div>
+      <button class="btn btn-primary" id="saveConfigBtn">Save Configuration</button>
+    </section>
+
+    <!-- Stats Section -->
+    <section class="stats-section" id="statsSection" style="display:none;">
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-value" id="pagesScanned">0</div>
+          <div class="stat-label">Pages Scanned</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-value stat-error" id="pagesErrored">0</div>
+          <div class="stat-label">Errors</div>
+        </div>
+      </div>
+
+      <!-- Error display -->
+      <div class="error-bar" id="errorBar" style="display:none;">
+        <span id="errorText"></span>
+      </div>
+
+      <!-- Controls -->
+      <div class="controls">
+        <button class="btn btn-success" id="startBtn">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><polygon points="4,2 14,8 4,14"/></svg>
+          Start
+        </button>
+        <button class="btn btn-warning" id="pauseBtn" style="display:none;">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="2" width="4" height="12"/><rect x="9" y="2" width="4" height="12"/></svg>
+          Pause
+        </button>
+        <button class="btn btn-danger" id="stopBtn" style="display:none;">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="2"/></svg>
+          Stop
+        </button>
+      </div>
+
+      <button class="btn-link" id="editConfigBtn">Edit Configuration</button>
+    </section>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

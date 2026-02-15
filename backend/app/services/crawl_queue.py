@@ -24,8 +24,11 @@ URL_STATE_AUDITED = "AUDITED"
 URL_STATE_ACTIONED = "ACTIONED"
 URL_STATE_FAILED = "FAILED"
 URL_STATE_SKIPPED = "SKIPPED"
+URL_STATE_PENDING_COLLECTOR = "PENDING_COLLECTOR"
+URL_STATE_FETCHING_COLLECTOR = "FETCHING_COLLECTOR"
 
 FETCH_ACTIVE_STATES = {URL_STATE_PENDING, URL_STATE_FETCHING}
+COLLECTOR_ACTIVE_STATES = {URL_STATE_PENDING_COLLECTOR, URL_STATE_FETCHING_COLLECTOR}
 
 URL_LOCK_SECONDS = 120
 URL_MAX_ATTEMPTS = 3
@@ -330,9 +333,37 @@ def compute_coverage_stats(*, job_id: str, db: Optional[Database] = None) -> dic
     )
     total = col.count_documents({"job_id": job_id})
     skipped = col.count_documents({"job_id": job_id, "state": URL_STATE_SKIPPED})
+    pending_collector = col.count_documents({"job_id": job_id, "state": URL_STATE_PENDING_COLLECTOR})
     noise_ratio = float(skipped / total) if total else 0.0
     return {
         "missing_from_sitemap_count": missing_from_sitemap,
         "not_crawlable_from_sitemap_count": not_crawlable_from_sitemap,
         "noise_ratio": noise_ratio,
+        "pending_collector_count": pending_collector,
     }
+
+
+def transition_to_pending_collector(
+    *,
+    job_id: str,
+    error_code: str = "SITE_PROTECTED",
+    db: Optional[Database] = None,
+) -> int:
+    """Move all SITE_PROTECTED failures for a job to PENDING_COLLECTOR state."""
+    now = _utc_now()
+    result = _col(db).update_many(
+        {
+            "job_id": job_id,
+            "state": URL_STATE_FAILED,
+            "error_code": error_code,
+        },
+        {
+            "$set": {
+                "state": URL_STATE_PENDING_COLLECTOR,
+                "locked_by": None,
+                "locked_until": None,
+                "updated_at": now,
+            },
+        },
+    )
+    return result.modified_count

@@ -97,3 +97,70 @@ def test_mark_retry_then_fail(test_env):
     failed = db["crawl_job_urls"].find_one({"job_id": job_id, "url_key": url_key})
     assert failed is not None
     assert failed["state"] == URL_STATE_FAILED
+
+
+def test_transition_to_pending_collector(test_env):
+    """Only SITE_PROTECTED failures should transition, others stay FAILED."""
+    from app.services.crawl_queue import (
+        URL_STATE_PENDING_COLLECTOR,
+        transition_to_pending_collector,
+    )
+
+    db = get_db()
+    db["crawl_job_urls"].delete_many({})
+
+    job_id = "507f1f77bcf86cd799439031"
+    project_id = "507f1f77bcf86cd799439032"
+    policy = {"allow_params": ["page"], "pagination_max": 10}
+
+    # Enqueue 3 URLs
+    for i, raw in enumerate([
+        "https://example.com/page-a",
+        "https://example.com/page-b",
+        "https://example.com/page-c",
+    ]):
+        enqueue_url(
+            job_id=job_id, project_id=project_id,
+            raw_url=raw, source="CRAWL", depth=0, params_policy=policy,
+        )
+
+    # Claim all 3
+    for _ in range(3):
+        claim_next_url(job_id=job_id, worker_id="w")
+
+    # Fail page-a and page-b as SITE_PROTECTED
+    mark_retry_or_fail(
+        job_id=job_id, url_key="https://example.com/page-a",
+        attempts=3, error_code="SITE_PROTECTED",
+        error_detail="status=403; circuit_open host=example.com",
+        retryable=False,
+    )
+    mark_retry_or_fail(
+        job_id=job_id, url_key="https://example.com/page-b",
+        attempts=3, error_code="SITE_PROTECTED",
+        error_detail="circuit_open host=example.com",
+        retryable=False,
+    )
+    # Fail page-c as FETCH_TIMEOUT (should NOT transition)
+    mark_retry_or_fail(
+        job_id=job_id, url_key="https://example.com/page-c",
+        attempts=3, error_code="FETCH_TIMEOUT",
+        error_detail="timeout",
+        retryable=False,
+    )
+
+    # Transition
+    count = transition_to_pending_collector(job_id=job_id)
+    assert count == 2, f"Expected 2, got {count}"
+
+    # Verify page-a and page-b are PENDING_COLLECTOR
+    for url_key in ["https://example.com/page-a", "https://example.com/page-b"]:
+        doc = db["crawl_job_urls"].find_one({"job_id": job_id, "url_key": url_key})
+        assert doc["state"] == URL_STATE_PENDING_COLLECTOR, f"{url_key} should be PENDING_COLLECTOR"
+        assert doc["locked_by"] is None
+        assert doc["locked_until"] is None
+
+    # Verify page-c stays FAILED
+    doc_c = db["crawl_job_urls"].find_one({"job_id": job_id, "url_key": "https://example.com/page-c"})
+    assert doc_c["state"] == URL_STATE_FAILED, "FETCH_TIMEOUT should stay FAILED"
+

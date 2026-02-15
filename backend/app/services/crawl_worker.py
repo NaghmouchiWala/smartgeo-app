@@ -50,6 +50,7 @@ from app.services.crawl_queue import (
     mark_skipped,
     pending_or_fetching_count,
     renew_url_lock,
+    transition_to_pending_collector,
     transition_url_state,
 )
 from app.services.embedding_service import compute_embedding, embedding_model_name
@@ -268,6 +269,22 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
                 "consecutive_fail": runtime.consecutive_fail,
             },
         )
+
+        # ── Collector fallback: move SITE_PROTECTED failures → PENDING_COLLECTOR ──
+        collector_count = transition_to_pending_collector(job_id=job_id)
+        if collector_count > 0:
+            logger.info(
+                "job=%s transitioned %d SITE_PROTECTED URLs to PENDING_COLLECTOR",
+                job_id, collector_count,
+            )
+            set_job_stats(
+                job_id=job_id,
+                values={
+                    "needs_collector": True,
+                    "pending_collector_count": collector_count,
+                },
+            )
+
         finalize_job(job_id=job_id, status=STATUS_DONE)
     finally:
         heartbeat_task.cancel()

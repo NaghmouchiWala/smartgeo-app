@@ -8,8 +8,8 @@ python-dotenv==1.2.1
 beautifulsoup4==4.12.3
 lxml==5.2.2
 
-# HTTP client
-httpx==0.28.1
+# HTTP client + HTTP/2 anti-detection
+httpx[http2]==0.28.1
 google-auth==2.38.0
 google-auth-oauthlib==1.2.1
 google-api-python-client==2.164.0
@@ -28,3 +28,4 @@ redis==7.1.0
 
 # Tests
 pytest>=8.0,<9
+anyio[trio]>=4.0

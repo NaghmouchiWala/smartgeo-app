@@ -66,7 +66,7 @@ async def test_fetch_page_retries_queryless_after_403(monkeypatch):
     call_urls: list[str] = []
 
     class StubClient:
-        def stream(self, method: str, url: str):
+        def stream(self, method: str, url: str, **kwargs):
             call_urls.append(url)
             request = httpx.Request(method, url)
             if "utm_source" in url:
@@ -121,7 +121,7 @@ async def test_fetch_page_caps_alt_host_retry_to_avoid_ping_pong(monkeypatch):
     call_urls: list[str] = []
 
     class StubClient:
-        def stream(self, method: str, url: str):
+        def stream(self, method: str, url: str, **kwargs):
             call_urls.append(url)
             request = httpx.Request(method, url)
             return _StaticResponseContextManager(
@@ -183,7 +183,7 @@ async def test_fetch_page_short_circuits_when_circuit_is_open(monkeypatch):
             return None
 
     class ShouldNotCallClient:
-        def stream(self, method: str, url: str):
+        def stream(self, method: str, url: str, **kwargs):
             raise AssertionError("HTTP client must not be called when circuit is open")
 
         async def aclose(self):

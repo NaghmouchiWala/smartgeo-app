@@ -55,4 +55,10 @@ Thumbs.db
 test_data/
 frontend/artifacts/
 
-
+# ======================
+# IDE / Linter config (machine-specific)
+# ======================
+.pyre_configuration
+pyrightconfig.json
+pyproject.toml
+frontend/pnpm_error.log

@@ -11,6 +11,11 @@ from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx
 
+from app.services.browser_profiles import (
+    BrowserProfile,
+    get_navigation_headers,
+    get_random_profile,
+)
 from app.services.crawl_circuit_breaker import get_crawl_circuit_breaker
 from app.services.ssrf import assert_safe_public_http_url
 from app.services.url_policy import is_host_in_scope
@@ -19,13 +24,16 @@ from app.services.utils import get_logger
 
 logger = get_logger(__name__)
 
-HTTP_USER_AGENT = os.getenv(
-    "CRAWL_USER_AGENT",
-    (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
-    ),
-)
+# Legacy env-var override — if set, locks the UA to a single static string.
+# When empty (default), the fetcher rotates realistic browser profiles.
+_STATIC_USER_AGENT = (os.getenv("CRAWL_USER_AGENT") or "").strip() or None
+
+# Try to load HTTP/2 support (requires `pip install httpx[http2]`).
+try:
+    import h2  # noqa: F401
+    _HTTP2_AVAILABLE = True
+except ImportError:
+    _HTTP2_AVAILABLE = False
 MAX_FETCH_TIMEOUT_SECONDS = float(os.getenv("CRAWL_FETCH_TIMEOUT_SECONDS", "15"))
 MAX_REDIRECTS = 10
 MAX_HTML_BYTES = int(os.getenv("CRAWL_MAX_HTML_BYTES", "2000000"))
@@ -123,27 +131,31 @@ def _parse_robots_rules(content: str) -> list[str]:
 
 class CrawlFetcher:
     def __init__(self) -> None:
+        # --- Anti-detection: pick a random browser profile ---
+        self._profile: BrowserProfile = get_random_profile()
+        if _STATIC_USER_AGENT:
+            logger.info("Using static CRAWL_USER_AGENT override")
+        else:
+            logger.info("Anti-detection profile: %s", self._profile.name)
+
         self._client = httpx.AsyncClient(
             timeout=httpx.Timeout(MAX_FETCH_TIMEOUT_SECONDS),
             follow_redirects=False,
+            http2=_HTTP2_AVAILABLE,
             limits=httpx.Limits(
                 max_connections=max(1, HTTP_MAX_CONNECTIONS),
                 max_keepalive_connections=max(1, HTTP_MAX_KEEPALIVE_CONNECTIONS),
             ),
-            headers={
-                "User-Agent": HTTP_USER_AGENT,
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Accept-Language": "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.6",
-                "Accept-Encoding": "gzip, deflate, br",
-                "DNT": "1",
-                "Connection": "keep-alive",
-                "Upgrade-Insecure-Requests": "1",
-            },
+            # Persistent cookie jar — keeps session cookies across requests
+            # (critical for passing Cloudflare "Under Attack" challenges).
+            cookies=httpx.Cookies(),
         )
         self._circuit_breaker = get_crawl_circuit_breaker()
         self._robots_cache: dict[str, tuple[float, list[str], str | None]] = {}
         self._host_last_request_at: dict[str, float] = {}
         self._host_locks: dict[str, asyncio.Lock] = {}
+        # Track the last URL fetched per host to build realistic Referer headers.
+        self._host_last_url: dict[str, str] = {}
 
     @staticmethod
     def _retry_delay_seconds(attempt: int) -> float:
@@ -258,8 +270,26 @@ class CrawlFetcher:
 
             await self._apply_politeness(host)
             requested_urls.add(current_url)
+
+            # --- Anti-detection: build per-request realistic headers ---
+            referer = self._host_last_url.get(host)
+            if _STATIC_USER_AGENT:
+                req_headers = {
+                    "User-Agent": _STATIC_USER_AGENT,
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.6",
+                    "Accept-Encoding": "gzip, deflate, br",
+                    "DNT": "1",
+                    "Connection": "keep-alive",
+                    "Upgrade-Insecure-Requests": "1",
+                }
+            else:
+                req_headers = get_navigation_headers(
+                    self._profile, current_url, referer=referer,
+                )
+
             try:
-                async with self._client.stream("GET", current_url) as response:
+                async with self._client.stream("GET", current_url, headers=req_headers) as response:
                     content_type = (response.headers.get("content-type") or "").lower()
                     status = response.status_code
                     content_length = _header_content_length(response)
@@ -393,6 +423,8 @@ class CrawlFetcher:
 
                     charset = response.charset_encoding or "utf-8"
                     html = bytes(body).decode(charset, errors="ignore")
+                    # Track successful fetch for Referer on next request.
+                    self._host_last_url[host] = str(response.url)
                     return FetchResult(
                         state="FETCHED",
                         url_fetched=str(response.url),
