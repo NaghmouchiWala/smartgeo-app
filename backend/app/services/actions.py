@@ -18,6 +18,8 @@ STATUS_REJECTED = "REJECTED"
 STATUS_APPLIED = "APPLIED"
 
 FINAL_STATUSES = {STATUS_APPROVED, STATUS_APPLIED}
+ALLOWED_SEVERITIES = {"LOW", "MEDIUM", "HIGH"}
+ALLOWED_EASES = {"EASY", "MEDIUM", "HARD"}
 
 
 def _col(db: Optional[Database] = None) -> Collection:
@@ -50,6 +52,17 @@ def _compute_fingerprint(action_type: str, target: dict[str, Any], payload: dict
     }
     raw = _stable_json(base).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
+
+
+def _get_source_rule_value(action: dict[str, Any], key: str) -> str | None:
+    source_rule = action.get("source_rule")
+    if not isinstance(source_rule, dict):
+        return None
+    value = source_rule.get(key)
+    if not isinstance(value, str):
+        return None
+    normalized = value.strip().upper()
+    return normalized or None
 
 
 def upsert_action_proposals(
@@ -112,6 +125,7 @@ def upsert_action_proposals(
             "payload": payload,
             "fingerprint": fingerprint,
             "rationale": a.get("rationale"),
+            "source_rule": a.get("source_rule"),
             "status": STATUS_PROPOSED,
             "source_audit_history_id": source_audit_history_id,
             "updated_at": now,
@@ -312,11 +326,15 @@ def list_actions_with_priority(
 
 def _infer_severity_from_action(action: dict) -> str:
     """
-    Infer severity from action type.
-    
-    Sprint 4 V0: severity derived from action.type heuristic.
-    Future: will come from audit rule metadata (source_rule.severity).
+    Infer severity for priority scoring.
+
+    Prefer audit metadata when available: source_rule.severity.
+    Fallback to action.type heuristic for backward compatibility.
     """
+    source_severity = _get_source_rule_value(action, "severity")
+    if source_severity in ALLOWED_SEVERITIES:
+        return source_severity
+
     action_type = action.get("type", "")
     
     # HIGH: critical for rankings and CTR
@@ -333,13 +351,15 @@ def _infer_severity_from_action(action: dict) -> str:
 
 def _infer_ease_from_action(action: dict) -> str:
     """
-    Infer ease of fix from action type.
-    
-    Sprint 4 V0: ease derived from action.type heuristic.
-    Future: will come from audit rule metadata (source_rule.ease_of_fix).
-    
-    Most SEO fixes are EASY (simple text/attribute changes).
+    Infer ease of fix for priority scoring.
+
+    Prefer audit metadata when available: source_rule.ease_of_fix.
+    Fallback to action.type heuristic for backward compatibility.
     """
+    source_ease = _get_source_rule_value(action, "ease_of_fix")
+    if source_ease in ALLOWED_EASES:
+        return source_ease
+
     action_type = action.get("type", "")
     
     # EASY: simple text or meta changes

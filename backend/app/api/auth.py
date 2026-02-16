@@ -15,7 +15,7 @@ from app.services.auth import (
     get_current_user,
 )
 from app.services.utils import get_logger
-from app.middleware.rate_limit import rate_limit_login
+from app.middleware.rate_limit import rate_limit_login, rate_limit_signup
 
 
 logger = get_logger(__name__)
@@ -52,11 +52,13 @@ class AuthResponse(BaseModel):
 # Endpoints
 # ---------------------------------------------------------------------------
 @router.post("/signup", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-def signup(req: SignupRequest):
+async def signup(req: SignupRequest, request: Request):
     """
     Create a new user account.
     Returns access token and user info.
     """
+    await rate_limit_signup(request)
+
     try:
         user = create_user(
             name=req.name,

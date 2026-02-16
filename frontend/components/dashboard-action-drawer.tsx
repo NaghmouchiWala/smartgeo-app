@@ -1,9 +1,9 @@
 "use client"
 
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { X } from "lucide-react"
+import { X, Loader2 } from "lucide-react"
+import { StatusBadge } from "@/components/ui/status-badge"
 
 interface Action {
   id: string
@@ -32,6 +32,7 @@ interface ActionDrawerProps {
   onClose: () => void
   onApprove?: (actionId: string) => void
   onReject?: (actionId: string) => void
+  isProcessing?: boolean
 }
 
 export function DashboardActionDrawer({
@@ -40,6 +41,7 @@ export function DashboardActionDrawer({
   onClose,
   onApprove,
   onReject,
+  isProcessing = false,
 }: ActionDrawerProps) {
   if (!isOpen || !action) return null
 
@@ -62,6 +64,7 @@ export function DashboardActionDrawer({
           <button
             onClick={onClose}
             className="p-2 hover:bg-muted rounded-lg transition-colors"
+            aria-label="Close action drawer"
           >
             <X className="h-5 w-5" />
           </button>
@@ -78,17 +81,7 @@ export function DashboardActionDrawer({
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <Badge
-                  variant={
-                    action.status === "PROPOSED"
-                      ? "secondary"
-                      : action.status === "APPROVED"
-                        ? "default"
-                        : "outline"
-                  }
-                >
-                  {action.status}
-                </Badge>
+                <StatusBadge status={action.status} />
               </CardContent>
             </Card>
 
@@ -133,7 +126,7 @@ export function DashboardActionDrawer({
                   </CardHeader>
                   <CardContent>
                     <div className="text-lg font-bold">
-                      {action.gsc_metrics.clicks || "—"}
+                      {action.gsc_metrics.clicks ?? "\u2014"}
                     </div>
                   </CardContent>
                 </Card>
@@ -143,7 +136,7 @@ export function DashboardActionDrawer({
                   </CardHeader>
                   <CardContent>
                     <div className="text-lg font-bold">
-                      {action.gsc_metrics.impressions || "—"}
+                      {action.gsc_metrics.impressions ?? "\u2014"}
                     </div>
                   </CardContent>
                 </Card>
@@ -153,9 +146,9 @@ export function DashboardActionDrawer({
                   </CardHeader>
                   <CardContent>
                     <div className="text-lg font-bold">
-                      {action.gsc_metrics.position
+                      {typeof action.gsc_metrics.position === "number"
                         ? action.gsc_metrics.position.toFixed(1)
-                        : "—"}
+                        : "\u2014"}
                     </div>
                   </CardContent>
                 </Card>
@@ -221,15 +214,16 @@ export function DashboardActionDrawer({
                 <Button
                   onClick={() => onApprove?.(action.id)}
                   className="flex-1"
-                  disabled={!onApprove}
+                  disabled={!onApprove || isProcessing}
                 >
+                  {isProcessing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                   Approve
                 </Button>
                 <Button
                   onClick={() => onReject?.(action.id)}
                   variant="outline"
                   className="flex-1"
-                  disabled={!onReject}
+                  disabled={!onReject || isProcessing}
                 >
                   Reject
                 </Button>

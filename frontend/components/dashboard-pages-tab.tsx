@@ -48,6 +48,7 @@ interface AuditItem {
   page_id: string
   score?: number
   issues?: unknown[]
+  issues_count?: number
 }
 
 interface AuditsResponse {
@@ -77,20 +78,20 @@ function getHealthBadge(score: number) {
     return {
       label: "Healthy",
       variant: "outline" as const,
-      className: "border-green-300 bg-green-50 text-green-700",
+      className: "border-green-500/40 text-green-600 bg-green-500/10",
     }
   }
   if (score >= 60) {
     return {
       label: "Needs attention",
       variant: "outline" as const,
-      className: "border-amber-300 bg-amber-50 text-amber-700",
+      className: "border-amber-500/40 text-amber-600 bg-amber-500/10",
     }
   }
   return {
     label: "Urgent",
-    variant: "outline" as const,
-    className: "border-red-300 bg-red-50 text-red-700",
+    variant: "destructive" as const,
+    className: "",
   }
 }
 
@@ -157,6 +158,7 @@ export function DashboardPagesTab({
           project_id: projectId,
           limit: 100,
           offset: 0,
+          include_details: false,
         })
 
         const scopedActionsPromise = fetchJSON<ActionsResponse>(
@@ -220,7 +222,9 @@ export function DashboardPagesTab({
 
     return rawPages.map((rawPage) => {
       const audit = auditByPageId.get(rawPage.id)
-      const issuesFromAudit = Array.isArray(audit?.issues) ? audit.issues.length : 0
+      const issuesFromAudit = typeof audit?.issues_count === "number"
+        ? audit.issues_count
+        : (Array.isArray(audit?.issues) ? audit.issues.length : 0)
       const issuesFromActions = proposedCountByPageId.get(rawPage.id) || 0
       const issuesCount = Math.max(issuesFromAudit, issuesFromActions)
 
@@ -416,20 +420,20 @@ export function DashboardPagesTab({
                       <th className="px-2 py-3 text-left text-xs font-medium uppercase text-muted-foreground">
                         URL / Title
                       </th>
-                      <th className="px-2 py-3 text-center">
+                      <th className="hidden px-2 py-3 text-center md:table-cell">Status</th>
+                      <th className="px-2 py-3 text-right">
                         <SortButton field="seo_score">Score</SortButton>
                       </th>
-                      <th className="hidden px-2 py-3 text-center md:table-cell">Status</th>
-                      <th className="hidden px-2 py-3 text-center lg:table-cell">
+                      <th className="hidden px-2 py-3 text-right lg:table-cell">
                         <SortButton field="clicks">Clicks</SortButton>
                       </th>
-                      <th className="hidden px-2 py-3 text-center lg:table-cell">
+                      <th className="hidden px-2 py-3 text-right lg:table-cell">
                         <SortButton field="impressions">Impr.</SortButton>
                       </th>
-                      <th className="hidden px-2 py-3 text-center md:table-cell">
+                      <th className="hidden px-2 py-3 text-right md:table-cell">
                         <SortButton field="position">Pos.</SortButton>
                       </th>
-                      <th className="hidden px-2 py-3 text-center lg:table-cell">
+                      <th className="hidden px-2 py-3 text-right lg:table-cell">
                         <SortButton field="issues_count">Issues</SortButton>
                       </th>
                     </tr>
@@ -447,24 +451,24 @@ export function DashboardPagesTab({
                               {page.url.replace(/^https?:\/\//, "")}
                             </p>
                           </td>
-                          <td className="px-2 py-3 text-center">
-                            <span className={`text-lg font-bold ${getScoreColor(page.seo_score)}`}>{page.seo_score}</span>
-                          </td>
                           <td className="hidden px-2 py-3 text-center md:table-cell">
                             <Badge variant={health.variant} className={`text-xs ${health.className}`}>
                               {health.label}
                             </Badge>
                           </td>
-                          <td className="hidden px-2 py-3 text-center font-medium lg:table-cell">
+                          <td className="px-2 py-3 text-right">
+                            <span className={`text-lg font-bold ${getScoreColor(page.seo_score)}`}>{page.seo_score}</span>
+                          </td>
+                          <td className="hidden px-2 py-3 text-right font-medium lg:table-cell">
                             {page.clicks.toLocaleString()}
                           </td>
-                          <td className="hidden px-2 py-3 text-center lg:table-cell">
+                          <td className="hidden px-2 py-3 text-right lg:table-cell">
                             {page.impressions.toLocaleString()}
                           </td>
-                          <td className="hidden px-2 py-3 text-center md:table-cell">
+                          <td className="hidden px-2 py-3 text-right md:table-cell">
                             {page.position > 0 ? page.position.toFixed(1) : "--"}
                           </td>
-                          <td className="hidden px-2 py-3 text-center lg:table-cell">
+                          <td className="hidden px-2 py-3 text-right lg:table-cell">
                             {page.issues_count > 0 ? (
                               <Badge variant="secondary" className="text-xs">
                                 {page.issues_count}

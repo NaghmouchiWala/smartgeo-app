@@ -12,6 +12,7 @@ from app.services.crawl_jobs import (
     create_crawl_job,
     finalize_job,
     is_cancel_requested,
+    list_crawl_jobs,
     request_cancel_crawl_job,
 )
 from app.config.limits import get_limit
@@ -195,3 +196,53 @@ def test_create_crawl_job_caps_limits_by_plan(test_env):
     assert job["config"]["params_policy"]["allow_params"] == ["page", "paged"]
     assert job["config"]["params_policy"]["pagination_max"] == 100
     assert job["config"]["seed_url"] == "https://example.com/"
+
+
+def test_list_crawl_jobs_excludes_heavy_samples_but_keeps_lease(test_env):
+    db = get_db()
+    col = db["crawl_jobs"]
+    col.delete_many({})
+
+    now = _utc_now()
+    project_id = str(ObjectId())
+    lease_until = now + timedelta(seconds=45)
+    col.insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "created_by_user_id": str(ObjectId()),
+            "status": STATUS_RUNNING,
+            "strategy": "HYBRID",
+            "seed_url": "https://example.com",
+            "config": {},
+            "stats": {"fetched_ok": 1},
+            "errors_sample": [{"url": "https://example.com/a", "error_code": "HTTP_500"}],
+            "missing_from_sitemap_sample": [{"url": "https://example.com/b"}],
+            "not_crawlable_from_sitemap_sample": [{"url": "https://example.com/c"}],
+            "created_at": now,
+            "updated_at": now,
+            "started_at": now,
+            "finished_at": None,
+            "cancel_requested_at": None,
+            "locked_by": "worker-1",
+            "lease_expires_at": lease_until,
+            "heartbeat_at": now,
+        }
+    )
+
+    jobs = list_crawl_jobs(project_id=project_id, limit=20, offset=0)
+    assert len(jobs) == 1
+    job = jobs[0]
+
+    # Heavy/internal fields excluded from list payload
+    assert "errors_sample" not in job
+    assert "missing_from_sitemap_sample" not in job
+    assert "not_crawlable_from_sitemap_sample" not in job
+    assert "locked_by" not in job
+    assert "heartbeat_at" not in job
+
+    # Kept for onboarding stale-running detection
+    lease_in_doc = job.get("lease_expires_at")
+    assert lease_in_doc is not None
+    expected_lease = lease_until.astimezone(timezone.utc).replace(tzinfo=None)
+    assert abs((lease_in_doc - expected_lease).total_seconds()) < 1

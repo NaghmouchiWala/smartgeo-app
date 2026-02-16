@@ -1,23 +1,12 @@
 from __future__ import annotations
-import pytest
 from datetime import datetime
-from unittest.mock import MagicMock
-import sys
 
-# Mock dependencies before importing the target module
-# This allows running the tests in environments where these dependencies are missing
-if "pymongo" not in sys.modules:
-    sys.modules["pymongo"] = MagicMock()
-if "pymongo.collection" not in sys.modules:
-    sys.modules["pymongo.collection"] = MagicMock()
-if "pymongo.database" not in sys.modules:
-    sys.modules["pymongo.database"] = MagicMock()
-if "app.services.mongo" not in sys.modules:
-    sys.modules["app.services.mongo"] = MagicMock()
-if "app.services.utils" not in sys.modules:
-    sys.modules["app.services.utils"] = MagicMock()
-
-from app.services.actions import _stable_json, _compute_fingerprint
+from app.services.actions import (
+    _compute_fingerprint,
+    _infer_ease_from_action,
+    _infer_severity_from_action,
+    _stable_json,
+)
 
 def test_stable_json_sorts_keys():
     data = {"b": 2, "a": 1, "c": 3}
@@ -83,3 +72,32 @@ def test_compute_fingerprint_stable_with_target_order():
     payload = {"p": 1}
 
     assert _compute_fingerprint(action_type, target1, payload) == _compute_fingerprint(action_type, target2, payload)
+
+
+def test_infer_severity_prefers_source_rule_metadata():
+    action = {
+        "type": "UPDATE_META_DESCRIPTION",  # heuristic => MEDIUM
+        "source_rule": {"severity": "HIGH"},
+    }
+    assert _infer_severity_from_action(action) == "HIGH"
+
+
+def test_infer_ease_prefers_source_rule_metadata():
+    action = {
+        "type": "UPDATE_TITLE",  # heuristic => EASY
+        "source_rule": {"ease_of_fix": "hard"},
+    }
+    assert _infer_ease_from_action(action) == "HARD"
+
+
+def test_infer_severity_falls_back_when_metadata_invalid():
+    action = {
+        "type": "UPDATE_TITLE",
+        "source_rule": {"severity": "CRITICAL"},  # unsupported
+    }
+    assert _infer_severity_from_action(action) == "HIGH"
+
+
+def test_infer_ease_falls_back_when_metadata_missing():
+    action = {"type": "SET_CANONICAL"}
+    assert _infer_ease_from_action(action) == "EASY"

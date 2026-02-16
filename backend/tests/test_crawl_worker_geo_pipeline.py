@@ -17,7 +17,8 @@ def _utc_now() -> datetime:
 
 
 @pytest.mark.anyio
-async def test_crawl_worker_produces_nlp_and_geo_signals(monkeypatch):
+async def test_crawl_worker_produces_nlp_and_geo_signals(monkeypatch, test_env):
+    _ = test_env
     db = get_db()
 
     project_id = str(ObjectId())
@@ -150,7 +151,8 @@ async def test_crawl_worker_produces_nlp_and_geo_signals(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_crawl_worker_prompt_test_limit_is_strict(monkeypatch):
+async def test_crawl_worker_prompt_test_limit_is_strict(monkeypatch, test_env):
+    _ = test_env
     db = get_db()
 
     project_id = str(ObjectId())

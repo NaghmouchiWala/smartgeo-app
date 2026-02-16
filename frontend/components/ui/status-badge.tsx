@@ -23,6 +23,12 @@ export function StatusBadge({ status, className = "", showPing }: StatusBadgePro
     FAILED: { variant: "destructive", className: "" },
     CANCELLED: { variant: "outline", className: "border-amber-500/40 text-amber-600 bg-amber-500/10" },
 
+    // Generic States
+    SUCCESS: { variant: "outline", className: "border-green-500/40 text-green-600 bg-green-500/10" },
+    WARNING: { variant: "outline", className: "border-amber-500/40 text-amber-600 bg-amber-500/10" },
+    ERROR: { variant: "destructive", className: "" },
+    NEUTRAL: { variant: "outline", className: "text-muted-foreground border-muted-foreground" },
+
     // URL States
     PENDING: { variant: "secondary", className: "bg-secondary text-secondary-foreground" },
     FETCHING: { variant: "outline", className: "border-blue-500/40 text-blue-600 bg-blue-500/10" },
@@ -31,6 +37,12 @@ export function StatusBadge({ status, className = "", showPing }: StatusBadgePro
     AUDITED: { variant: "outline", className: "border-green-500/40 text-green-600 bg-green-500/10" },
     ACTIONED: { variant: "outline", className: "border-green-500/40 text-green-600 bg-green-500/10" },
     SKIPPED: { variant: "outline", className: "border-amber-500/40 text-amber-600 bg-amber-500/10" },
+
+    // Action States
+    PROPOSED: { variant: "secondary", className: "bg-secondary text-secondary-foreground", label: "TO REVIEW" },
+    APPROVED: { variant: "outline", className: "border-green-500/40 text-green-600 bg-green-500/10", label: "READY" },
+    REJECTED: { variant: "destructive", className: "" },
+    APPLIED: { variant: "outline", className: "border-blue-500/40 text-blue-600 bg-blue-500/10", label: "PUBLISHED" },
   }
 
   const cfg = map[normalizedStatus] ?? { variant: "outline", className: "text-muted-foreground border-muted-foreground" }
@@ -47,7 +59,7 @@ export function StatusBadge({ status, className = "", showPing }: StatusBadgePro
           <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500" />
         </span>
       )}
-      {status}
+      {cfg.label || status}
     </Badge>
   )
 }

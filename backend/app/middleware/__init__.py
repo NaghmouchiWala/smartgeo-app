@@ -8,6 +8,7 @@ from app.middleware.rate_limit import (
     
     # Rate limit dependencies
     rate_limit_login,
+    rate_limit_signup,
     rate_limit_bootstrap,
     rate_limit_api,
     get_client_ip,
@@ -25,6 +26,7 @@ __all__ = [
     "close_redis",
     "check_rate_limit",
     "rate_limit_login",
+    "rate_limit_signup",
     "rate_limit_bootstrap",
     "rate_limit_api",
     "get_client_ip",

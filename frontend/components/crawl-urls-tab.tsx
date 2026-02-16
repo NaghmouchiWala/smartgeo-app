@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { ChevronLeft, ChevronRight } from "lucide-react"
 import { listJobUrls } from "@/lib/crawl-api"
 import type { CrawlUrlItem, UrlState, UrlSource } from "@/lib/crawl-types"
+import { StatusBadge } from "@/components/ui/status-badge"
 
 interface CrawlUrlsTabProps {
   projectId: string
@@ -27,24 +28,6 @@ const URL_STATES: UrlState[] = [
 ]
 const URL_SOURCES: UrlSource[] = ["SITEMAP", "CRAWL"]
 const LIMIT_OPTIONS = [20, 50, 100]
-
-function urlStateBadgeClass(s: string) {
-  switch (s) {
-    case "FETCHED":
-    case "EXTRACTED":
-    case "AUDITED":
-    case "ACTIONED":
-      return "border-green-500/40 text-green-600 bg-green-500/10"
-    case "FAILED":
-      return "border-red-500/40 text-red-600 bg-red-500/10"
-    case "SKIPPED":
-      return "border-amber-500/40 text-amber-600 bg-amber-500/10"
-    case "FETCHING":
-      return "border-blue-500/40 text-blue-600 bg-blue-500/10"
-    default:
-      return ""
-  }
-}
 
 export function CrawlUrlsTab({ projectId, jobId }: CrawlUrlsTabProps) {
   const [items, setItems] = useState<CrawlUrlItem[]>([])
@@ -170,9 +153,7 @@ export function CrawlUrlsTab({ projectId, jobId }: CrawlUrlsTabProps) {
                     </TooltipProvider>
                   </td>
                   <td className="py-2 px-2">
-                    <Badge variant="outline" className={`text-xs ${urlStateBadgeClass(item.state)}`}>
-                      {item.state}
-                    </Badge>
+                    <StatusBadge status={item.state} />
                   </td>
                   <td className="py-2 px-2 text-xs text-muted-foreground">
                     {item.sources?.join(", ") ?? "\u2014"}

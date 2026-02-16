@@ -79,6 +79,7 @@ export function DashboardContent() {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [refreshTrigger, setRefreshTrigger] = useState(0)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [isProcessingAction, setIsProcessingAction] = useState(false)
 
   useEffect(() => {
     const pid = getProjectId()
@@ -161,6 +162,7 @@ export function DashboardContent() {
   }
 
   const handleApproveAction = async (actionId: string) => {
+    setIsProcessingAction(true)
     try {
       const res = await fetchJSON(`/actions/${actionId}/approve`, {}, { method: "POST" })
       
@@ -188,10 +190,13 @@ export function DashboardContent() {
         description: error instanceof Error ? error.message : "An unexpected error occurred",
         variant: "destructive"
       })
+    } finally {
+      setIsProcessingAction(false)
     }
   }
 
   const handleRejectAction = async (actionId: string) => {
+    setIsProcessingAction(true)
     try {
       const res = await fetchJSON(`/actions/${actionId}/reject`, {}, { method: "POST" })
       
@@ -219,6 +224,8 @@ export function DashboardContent() {
         description: error instanceof Error ? error.message : "An unexpected error occurred",
         variant: "destructive"
       })
+    } finally {
+      setIsProcessingAction(false)
     }
   }
 
@@ -340,6 +347,7 @@ export function DashboardContent() {
         onClose={() => setDrawerOpen(false)}
         onApprove={handleApproveAction}
         onReject={handleRejectAction}
+        isProcessing={isProcessingAction}
       />
     </div>
   )

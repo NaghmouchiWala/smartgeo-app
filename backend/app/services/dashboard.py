@@ -335,6 +335,78 @@ def get_project_overview_stats(
     }
 
 
+def _aggregate_weekly_gsc_history(
+    *,
+    project_id: str,
+    week_starts: list[date],
+    db: Optional[Database] = None,
+) -> dict[date, dict[str, int]]:
+    weekly_map = {week_start: {"clicks": 0, "impressions": 0} for week_start in week_starts}
+    if not week_starts:
+        return weekly_map
+
+    window_start = week_starts[0]
+    window_end_exclusive = week_starts[-1] + timedelta(days=7)
+    window_start_dt = datetime.combine(window_start, datetime.min.time(), tzinfo=UTC)
+    window_end_dt = datetime.combine(window_end_exclusive, datetime.min.time(), tzinfo=UTC)
+
+    # Aggregate directly in Mongo to avoid loading full history in Python memory.
+    pipeline = [
+        {
+            "$match": {
+                "project_id": project_id,
+                "date": {"$exists": True, "$ne": None},
+            }
+        },
+        {
+            "$project": {
+                "clicks": {"$toDouble": {"$ifNull": ["$clicks", 0]}},
+                "impressions": {"$toDouble": {"$ifNull": ["$impressions", 0]}},
+                "parsed_date": {
+                    "$switch": {
+                        "branches": [
+                            {"case": {"$eq": [{"$type": "$date"}, "date"]}, "then": "$date"},
+                            {
+                                "case": {"$eq": [{"$type": "$date"}, "string"]},
+                                "then": {"$dateFromString": {"dateString": "$date", "onError": None, "onNull": None}},
+                            },
+                        ],
+                        "default": None,
+                    }
+                },
+            }
+        },
+        {"$match": {"parsed_date": {"$ne": None, "$gte": window_start_dt, "$lt": window_end_dt}}},
+        {
+            "$group": {
+                "_id": {
+                    "$dateTrunc": {
+                        "date": "$parsed_date",
+                        "unit": "week",
+                        "startOfWeek": "monday",
+                        "timezone": "UTC",
+                    }
+                },
+                "clicks": {"$sum": "$clicks"},
+                "impressions": {"$sum": "$impressions"},
+            }
+        },
+        {"$project": {"_id": 0, "week_start": "$_id", "clicks": 1, "impressions": 1}},
+    ]
+
+    for row in _gsc_history_col(db).aggregate(pipeline):
+        week_start_dt = row.get("week_start")
+        if not isinstance(week_start_dt, datetime):
+            continue
+        week_start = week_start_dt.date()
+        if week_start not in weekly_map:
+            continue
+        weekly_map[week_start]["clicks"] = int(round(float(row.get("clicks") or 0)))
+        weekly_map[week_start]["impressions"] = int(round(float(row.get("impressions") or 0)))
+
+    return weekly_map
+
+
 def get_project_insights_performance(
     *,
     project_id: str,
@@ -360,23 +432,7 @@ def get_project_insights_performance(
     current_week_monday = today - timedelta(days=today.weekday())
     for i in range(3, -1, -1):
         week_starts.append(current_week_monday - timedelta(weeks=i))
-    weekly_map = {week_start: {"clicks": 0, "impressions": 0} for week_start in week_starts}
-
-    for row in _gsc_history_col(db).find({"project_id": project_id}, {"date": 1, "clicks": 1, "impressions": 1}):
-        raw_date = row.get("date")
-        try:
-            if isinstance(raw_date, str):
-                day = date.fromisoformat(raw_date)
-            elif isinstance(raw_date, datetime):
-                day = raw_date.date()
-            else:
-                continue
-        except ValueError:
-            continue
-        week_start = day - timedelta(days=day.weekday())
-        if week_start in weekly_map:
-            weekly_map[week_start]["clicks"] += int(float(row.get("clicks") or 0))
-            weekly_map[week_start]["impressions"] += int(float(row.get("impressions") or 0))
+    weekly_map = _aggregate_weekly_gsc_history(project_id=project_id, week_starts=week_starts, db=db)
 
     weekly_performance = []
     for index, week_start in enumerate(week_starts, start=1):

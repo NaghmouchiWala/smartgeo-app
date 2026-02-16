@@ -27,6 +27,16 @@ TERMINAL_STATUSES = {STATUS_DONE, STATUS_FAILED, STATUS_CANCELLED}
 JOB_HEARTBEAT_SECONDS = 15
 JOB_LEASE_SECONDS = 90
 
+# Keep list queries lightweight: sample arrays can be large and are not used by
+# the public list response. Keep `lease_expires_at` for onboarding stale checks.
+LIST_CRAWL_JOBS_PROJECTION: dict[str, int] = {
+    "errors_sample": 0,
+    "missing_from_sitemap_sample": 0,
+    "not_crawlable_from_sitemap_sample": 0,
+    "locked_by": 0,
+    "heartbeat_at": 0,
+}
+
 
 def _col(db: Optional[Database] = None) -> Collection:
     database = db if db is not None else get_db()
@@ -182,7 +192,7 @@ def list_crawl_jobs(
     validate_object_id(project_id, "project_id")
     cursor = (
         _col(db)
-        .find({"project_id": project_id})
+        .find({"project_id": project_id}, LIST_CRAWL_JOBS_PROJECTION)
         .sort("created_at", DESCENDING)
         .skip(offset)
         .limit(limit)

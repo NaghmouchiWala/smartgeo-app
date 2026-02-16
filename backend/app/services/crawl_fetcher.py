@@ -130,9 +130,9 @@ def _parse_robots_rules(content: str) -> list[str]:
 
 
 class CrawlFetcher:
-    def __init__(self) -> None:
+    def __init__(self, *, mobile: bool = False) -> None:
         # --- Anti-detection: pick a random browser profile ---
-        self._profile: BrowserProfile = get_random_profile()
+        self._profile: BrowserProfile = get_random_profile(mobile=mobile)
         if _STATIC_USER_AGENT:
             logger.info("Using static CRAWL_USER_AGENT override")
         else:

@@ -184,6 +184,27 @@ async def rate_limit_login(request: Request) -> int:
     )
 
 
+async def rate_limit_signup(request: Request) -> int:
+    """
+    Rate limit signup attempts - Anti spam/abuse protection.
+
+    Limit: 10 attempts per minute per IP (free tier)
+    Key format: rl:signup:{ip}
+    """
+    ip = get_client_ip(request)
+    key = f"rl:signup:{ip}"
+
+    # Signup is pre-auth, reuse free-tier login ceiling by IP.
+    limit = get_limit("free", "login_per_minute_per_ip")
+
+    return await check_rate_limit(
+        key=key,
+        limit=limit,
+        window_seconds=60,
+        error_message="Too many signup attempts. Please try again later."
+    )
+
+
 async def rate_limit_oauth_callback_ip(ip: str, plan: str = "free") -> int:
     """
     Rate limit OAuth callback endpoint (anti-abuse).

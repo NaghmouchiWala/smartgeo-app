@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { X, RefreshCw, Ban, Loader2 } from "lucide-react"
 import { getCrawlJob, cancelCrawlJob } from "@/lib/crawl-api"
-import { StatusBadge, shortId } from "@/components/crawl-job-table"
+import { StatusBadge } from "@/components/ui/status-badge"
 import { CrawlUrlsTab } from "@/components/crawl-urls-tab"
 import { CrawlErrorsTab } from "@/components/crawl-errors-tab"
 import type { CrawlJob, CrawlJobStats, CrawlJobConfig } from "@/lib/crawl-types"
@@ -21,6 +21,10 @@ interface CrawlJobDrawerProps {
   onClose: () => void
   onJobUpdated?: () => void
   onToast?: (msg: string, variant?: "default" | "destructive") => void
+}
+
+function shortId(id: string) {
+  return id.length > 8 ? id.slice(0, 8) : id
 }
 
 // ── Stats KPI grid ───────────────────────────────────────────────

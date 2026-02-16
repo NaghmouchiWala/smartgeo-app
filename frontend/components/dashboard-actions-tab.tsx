@@ -11,6 +11,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ArrowUpDown, Search, Zap } from "lucide-react"
 import { AppEmptyState } from "@/components/empty-state"
+import { StatusBadge } from "@/components/ui/status-badge"
 
 interface Action {
   id: string
@@ -62,38 +63,6 @@ type StatusFilter = (typeof STATUS_TABS)[number]["value"]
 
 function formatActionType(type: string): string {
   return ACTION_TYPE_LABELS[type] || type.replaceAll("_", " ").toLowerCase().replace(/^\w/, (m) => m.toUpperCase())
-}
-
-function statusBadgeVariant(
-  status: string,
-): "default" | "secondary" | "destructive" | "outline" | null | undefined {
-  switch (status) {
-    case "PROPOSED":
-      return "secondary"
-    case "APPROVED":
-      return "default"
-    case "APPLIED":
-      return "outline"
-    case "REJECTED":
-      return "destructive"
-    default:
-      return "outline"
-  }
-}
-
-function statusLabel(status: string): string {
-  switch (status) {
-    case "PROPOSED":
-      return "TO REVIEW"
-    case "APPROVED":
-      return "READY"
-    case "APPLIED":
-      return "PUBLISHED"
-    case "REJECTED":
-      return "REJECTED"
-    default:
-      return status
-  }
 }
 
 function priorityColor(score: number) {
@@ -284,47 +253,47 @@ export function DashboardActionsTab({
             />
           ) : (
             <div className="space-y-2">
-              {filteredActions.map((action) => (
-                <button
-                  key={action.id}
-                  onClick={() => onActionClick?.(action)}
-                  className="flex w-full items-center gap-4 rounded-lg border border-border p-4 text-left transition-all hover:border-border/80 hover:bg-muted/50"
-                >
-                  <div
-                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border text-sm font-bold ${priorityColor(action.priority_score)}`}
+              {filteredActions.map((action) => {
+                return (
+                  <button
+                    key={action.id}
+                    onClick={() => onActionClick?.(action)}
+                    className="flex w-full items-center gap-4 rounded-lg border border-border p-4 text-left transition-all hover:border-border/80 hover:bg-muted/50"
                   >
-                    {action.priority_score}
-                  </div>
+                    <div
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border text-sm font-bold ${priorityColor(action.priority_score)}`}
+                    >
+                      {action.priority_score}
+                    </div>
 
-                  <div className="min-w-0 flex-1">
-                    <div className="mb-1 flex flex-wrap items-center gap-2">
-                      <Badge variant="outline" className="shrink-0 text-xs">
-                        {formatActionType(action.type)}
-                      </Badge>
-                      <Badge variant={statusBadgeVariant(action.status)} className="shrink-0 text-xs">
-                        {statusLabel(action.status)}
-                      </Badge>
+                    <div className="min-w-0 flex-1">
+                      <div className="mb-1 flex flex-wrap items-center gap-2">
+                        <Badge variant="outline" className="shrink-0 text-xs">
+                          {formatActionType(action.type)}
+                        </Badge>
+                        <StatusBadge status={action.status} className="shrink-0" />
+                      </div>
+                      <p className="truncate font-mono text-sm text-muted-foreground">{action.url.replace(/^https?:\/\//, "")}</p>
+                      {action.rationale ? <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">{action.rationale}</p> : null}
                     </div>
-                    <p className="truncate font-mono text-sm text-muted-foreground">{action.url.replace(/^https?:\/\//, "")}</p>
-                    {action.rationale ? <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">{action.rationale}</p> : null}
-                  </div>
 
-                  <div className="hidden shrink-0 items-center gap-6 text-sm md:flex">
-                    <div className="text-center">
-                      <p className="font-semibold">{action.gsc_metrics?.clicks?.toLocaleString() || "--"}</p>
-                      <p className="text-[10px] uppercase text-muted-foreground">Clicks</p>
+                    <div className="hidden shrink-0 items-center gap-6 text-sm md:flex">
+                      <div className="text-right w-16">
+                        <p className="font-semibold">{action.gsc_metrics?.clicks?.toLocaleString() || "--"}</p>
+                        <p className="text-[10px] uppercase text-muted-foreground">Clicks</p>
+                      </div>
+                      <div className="text-right w-16">
+                        <p className="font-semibold">{action.gsc_metrics?.impressions?.toLocaleString() || "--"}</p>
+                        <p className="text-[10px] uppercase text-muted-foreground">Impr.</p>
+                      </div>
+                      <div className="text-right w-16">
+                        <p className="font-semibold">{action.gsc_metrics?.position?.toFixed(1) || "--"}</p>
+                        <p className="text-[10px] uppercase text-muted-foreground">Pos.</p>
+                      </div>
                     </div>
-                    <div className="text-center">
-                      <p className="font-semibold">{action.gsc_metrics?.impressions?.toLocaleString() || "--"}</p>
-                      <p className="text-[10px] uppercase text-muted-foreground">Impr.</p>
-                    </div>
-                    <div className="text-center">
-                      <p className="font-semibold">{action.gsc_metrics?.position?.toFixed(1) || "--"}</p>
-                      <p className="text-[10px] uppercase text-muted-foreground">Pos.</p>
-                    </div>
-                  </div>
-                </button>
-              ))}
+                  </button>
+                )
+              })}
             </div>
           )}
         </CardContent>
