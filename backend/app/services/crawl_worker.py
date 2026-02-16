@@ -192,11 +192,12 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
         "pagination_max": 10,
     }
     crawl_discovery_budget = max(1, int(max_urls_total * discovery_ratio))
+    mobile = bool(config.get("mobile", False))
 
     runtime = JobRuntime()
     runtime_lock = asyncio.Lock()
 
-    fetcher = CrawlFetcher()
+    fetcher = CrawlFetcher(mobile=mobile)
     heartbeat_task = asyncio.create_task(_heartbeat_job_loop(job_id=job_id, worker_id=worker_id, stop_event=stop_event))
 
     try:

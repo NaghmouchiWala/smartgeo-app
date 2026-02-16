@@ -40,6 +40,8 @@ const STAT_LABELS: { key: keyof CrawlJobStats; label: string }[] = [
   { key: "not_crawlable_from_sitemap_count", label: "Not Crawlable (Sitemap)" },
   { key: "noise_ratio", label: "Noise Ratio" },
   { key: "consecutive_fail", label: "Consec. Fail" },
+  { key: "pending_collector_count", label: "Pending Collector" },
+  { key: "collector_fetched", label: "Protections Bypassed" },
 ]
 
 function StatsGrid({ stats }: { stats: CrawlJobStats }) {

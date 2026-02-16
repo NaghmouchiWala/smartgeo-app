@@ -25,6 +25,7 @@ class CreateCrawlJobRequest(BaseModel):
     respect_robots: bool = True
     sitemap_only: bool = False
     crawl_discovery_budget_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
+    mobile: bool = False
     params_policy: ParamsPolicy = Field(default_factory=ParamsPolicy)
 
 

@@ -15,9 +15,21 @@ Usage::
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass
 from urllib.parse import urlparse
+
+
+# ---------------------------------------------------------------------------
+# Known multi-part TLDs for accurate eTLD+1 classification
+# ---------------------------------------------------------------------------
+_MULTI_PART_TLDS: frozenset[str] = frozenset({
+    "co.uk", "co.jp", "co.kr", "co.nz", "co.za", "co.in", "co.id",
+    "com.au", "com.br", "com.cn", "com.mx", "com.tr", "com.tw",
+    "com.sg", "com.ar", "com.co", "com.eg", "com.hk", "com.my",
+    "com.ph", "com.pk", "com.sa", "com.ua", "com.vn",
+    "org.uk", "org.au", "net.au", "net.br",
+    "ac.uk", "gov.uk", "gov.au", "edu.au",
+})
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,7 +47,8 @@ class BrowserProfile:
         "application/signed-exchange;v=b3;q=0.7"
     )
     accept_language: str = "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7"
-    accept_encoding: str = "gzip, deflate, br, zstd"
+    # NOTE: zstd removed — httpx cannot decode it, would cause garbled responses
+    accept_encoding: str = "gzip, deflate, br"
 
 
 # ---------------------------------------------------------------------------
@@ -128,12 +141,65 @@ PROFILES: list[BrowserProfile] = [
         sec_ch_ua_mobile="?0",
         sec_ch_ua_platform='"Windows"',
     ),
+    # --- Chrome 131 / Android (mobile) ---
+    BrowserProfile(
+        name="chrome_131_android",
+        user_agent=(
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Mobile Safari/537.36"
+        ),
+        sec_ch_ua='"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+        sec_ch_ua_mobile="?1",
+        sec_ch_ua_platform='"Android"',
+    ),
+    # --- Edge 132 / Android (mobile) ---
+    BrowserProfile(
+        name="edge_132_android",
+        user_agent=(
+            "Mozilla/5.0 (Linux; Android 14; SM-S928B) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/132.0.0.0 Mobile Safari/537.36 EdgA/132.0.0.0"
+        ),
+        sec_ch_ua='"Microsoft Edge";v="132", "Chromium";v="132", "Not_A Brand";v="24"',
+        sec_ch_ua_mobile="?1",
+        sec_ch_ua_platform='"Android"',
+    ),
 ]
 
+# Separate desktop and mobile profiles for targeted selection
+DESKTOP_PROFILES = [p for p in PROFILES if p.sec_ch_ua_mobile == "?0"]
+MOBILE_PROFILES = [p for p in PROFILES if p.sec_ch_ua_mobile == "?1"]
 
-def get_random_profile() -> BrowserProfile:
-    """Return a random browser profile from the pool."""
-    return random.choice(PROFILES)
+
+def get_random_profile(*, mobile: bool = False) -> BrowserProfile:
+    """Return a random browser profile from the pool.
+
+    Parameters
+    ----------
+    mobile:
+        If ``True``, pick only from mobile profiles.  Defaults to desktop.
+    """
+    pool = MOBILE_PROFILES if mobile else DESKTOP_PROFILES
+    return random.choice(pool)
+
+
+def _extract_etld_plus_one(hostname: str) -> str:
+    """Extract the effective TLD+1 (registrable domain) from a hostname.
+
+    Handles multi-part TLDs like ``co.uk``, ``com.br``, etc.
+    Falls back to the last two labels for unknown TLDs.
+    """
+    parts = hostname.lower().rstrip(".").split(".")
+    if len(parts) <= 2:
+        return hostname.lower()
+
+    # Check if last two parts form a known multi-part TLD
+    candidate = ".".join(parts[-2:])
+    if candidate in _MULTI_PART_TLDS and len(parts) >= 3:
+        return ".".join(parts[-3:])
+
+    return ".".join(parts[-2:])
 
 
 def _classify_fetch_site(target_url: str, referer: str | None) -> str:
@@ -142,6 +208,9 @@ def _classify_fetch_site(target_url: str, referer: str | None) -> str:
 
     Returns one of: ``"none"``, ``"same-origin"``, ``"same-site"``,
     ``"cross-site"``.
+
+    Uses eTLD+1 comparison to correctly handle subdomains and multi-part
+    TLDs (e.g. ``co.uk``, ``com.br``).
     """
     if not referer:
         return "none"
@@ -149,18 +218,14 @@ def _classify_fetch_site(target_url: str, referer: str | None) -> str:
     target_parsed = urlparse(target_url)
     ref_parsed = urlparse(referer)
 
+    # Same origin = same scheme + same host + same port
     if target_parsed.scheme == ref_parsed.scheme and target_parsed.netloc == ref_parsed.netloc:
         return "same-origin"
 
-    # Same registrable domain (e.g. www.example.com → api.example.com)
+    # Same site = same eTLD+1 (registrable domain)
     target_host = target_parsed.hostname or ""
     ref_host = ref_parsed.hostname or ""
-    target_parts = target_host.rsplit(".", 2)
-    ref_parts = ref_host.rsplit(".", 2)
-    target_domain = ".".join(target_parts[-2:]) if len(target_parts) >= 2 else target_host
-    ref_domain = ".".join(ref_parts[-2:]) if len(ref_parts) >= 2 else ref_host
-
-    if target_domain == ref_domain:
+    if _extract_etld_plus_one(target_host) == _extract_etld_plus_one(ref_host):
         return "same-site"
 
     return "cross-site"
@@ -171,6 +236,7 @@ def get_navigation_headers(
     url: str,
     *,
     referer: str | None = None,
+    user_activated: bool = True,
 ) -> dict[str, str]:
     """Build the full header dict for a page navigation request.
 
@@ -186,6 +252,10 @@ def get_navigation_headers(
     referer:
         The URL of the page that linked to *url* (``None`` for the first
         page visit on a domain).
+    user_activated:
+        Whether this navigation was triggered by a user action (click,
+        address bar).  Set to ``False`` for redirects — Chrome does NOT
+        send ``Sec-Fetch-User`` on redirect-initiated navigations.
     """
     headers: dict[str, str] = {
         # --- Identity ---
@@ -201,13 +271,17 @@ def get_navigation_headers(
         "Sec-Fetch-Dest": "document",
         "Sec-Fetch-Mode": "navigate",
         "Sec-Fetch-Site": _classify_fetch_site(url, referer),
-        "Sec-Fetch-User": "?1",
         # --- Misc browser headers ---
         "DNT": "1",
         "Upgrade-Insecure-Requests": "1",
         "Connection": "keep-alive",
         "Cache-Control": "max-age=0",
     }
+
+    # Sec-Fetch-User is ONLY sent on user-activated navigations (top-level
+    # clicks, address bar entry), NOT on redirects or prefetch.
+    if user_activated:
+        headers["Sec-Fetch-User"] = "?1"
 
     if referer:
         headers["Referer"] = referer

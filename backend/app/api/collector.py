@@ -135,7 +135,13 @@ def submit_html(
             collector_id=body.collector_id,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        detail = str(exc)
+        # Return appropriate HTTP status based on error type
+        if "Rate limit" in detail:
+            raise HTTPException(status_code=429, detail=detail) from exc
+        if "not in scope" in detail or "locked by another" in detail or "expected FETCHING_COLLECTOR" in detail:
+            raise HTTPException(status_code=403, detail=detail) from exc
+        raise HTTPException(status_code=400, detail=detail) from exc
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Pipeline error: {str(exc)[:200]}") from exc
 

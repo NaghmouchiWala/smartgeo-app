@@ -60,8 +60,48 @@ def _run_async_reset(breaker, host: str) -> None:
 COLLECTOR_TOKEN_EXPIRE_HOURS = int(os.getenv("COLLECTOR_TOKEN_EXPIRE_HOURS", "72"))
 COLLECTOR_SCOPE = "collector"
 COLLECTOR_TASK_LIMIT = int(os.getenv("COLLECTOR_TASK_LIMIT", "20"))
+# Rate limit: max ingestions per collector per minute
+COLLECTOR_RATE_LIMIT_PER_MINUTE = int(os.getenv("COLLECTOR_RATE_LIMIT_PER_MINUTE", "30"))
 
 COLLECTION = "collector_sessions"
+
+
+# ---------------------------------------------------------------------------
+# In-memory rate limiter (per collector_id)
+# ---------------------------------------------------------------------------
+
+class _CollectorRateLimiter:
+    """Sliding-window rate limiter tracking ingestions per collector.
+
+    Thread-safe via a lock.  Uses a dict of timestamps per collector_id.
+    Entries older than the window are pruned automatically.
+    """
+
+    def __init__(self, max_per_minute: int = COLLECTOR_RATE_LIMIT_PER_MINUTE) -> None:
+        self._max = max_per_minute
+        self._window = 60.0  # seconds
+        self._lock = threading.Lock()
+        # collector_id -> list of timestamps (monotonic)
+        self._buckets: dict[str, list[float]] = {}
+
+    def check_and_record(self, collector_id: str) -> bool:
+        """Return ``True`` if the request is allowed, ``False`` if rate-limited."""
+        import time as _time
+        now = _time.monotonic()
+        cutoff = now - self._window
+        with self._lock:
+            bucket = self._buckets.get(collector_id, [])
+            # Prune old entries
+            bucket = [t for t in bucket if t > cutoff]
+            if len(bucket) >= self._max:
+                self._buckets[collector_id] = bucket
+                return False
+            bucket.append(now)
+            self._buckets[collector_id] = bucket
+            return True
+
+
+_rate_limiter = _CollectorRateLimiter()
 
 
 # ---------------------------------------------------------------------------
@@ -239,8 +279,21 @@ def ingest_html(
 
     This is the core function — it does the same work as _url_worker_loop
     but receives HTML externally instead of fetching it.
+
+    Security checks performed:
+    1. URL must belong to the project's allowed hosts.
+    2. If job_id/url_key provided, the URL must be in FETCHING_COLLECTOR state
+       and locked by this collector_id.
+    3. Rate limited per collector_id.
     """
     validate_object_id(project_id, "project_id")
+
+    # --- Security: rate limit per collector ---
+    if not _rate_limiter.check_and_record(collector_id):
+        raise ValueError(
+            f"Rate limit exceeded for collector '{collector_id}': "
+            f"max {COLLECTOR_RATE_LIMIT_PER_MINUTE} ingestions per minute"
+        )
 
     project = get_project(project_id)
     if not project:
@@ -250,6 +303,45 @@ def ingest_html(
     base_host = (urlparse(base_url).hostname or "").lower().strip(".")
     allowed_hosts = build_allowed_hosts(base_url)
     allow_subdomains = False
+
+    # --- Security: URL scope validation ---
+    url_host = (urlparse(url).hostname or "").lower().strip(".")
+    if not url_host:
+        raise ValueError(f"Invalid URL: {url}")
+    if url_host not in allowed_hosts and not any(
+        url_host.endswith(f".{h}") for h in allowed_hosts
+    ):
+        raise ValueError(
+            f"URL host '{url_host}' is not in scope for project "
+            f"(allowed: {', '.join(sorted(allowed_hosts))})"
+        )
+
+    # --- Security: task claim verification ---
+    if job_id and url_key:
+        url_doc = _urls_col(db).find_one(
+            {"job_id": job_id, "url_key": url_key}
+        )
+        if url_doc:
+            doc_state = url_doc.get("state", "")
+            doc_locked_by = url_doc.get("locked_by")
+            if doc_state != "FETCHING_COLLECTOR":
+                logger.warning(
+                    "Collector ingest rejected: url_key=%s state=%s expected=FETCHING_COLLECTOR",
+                    url_key, doc_state,
+                )
+                raise ValueError(
+                    f"URL is in state '{doc_state}', expected FETCHING_COLLECTOR. "
+                    f"Task may have expired or already been processed."
+                )
+            if doc_locked_by and doc_locked_by != collector_id:
+                logger.warning(
+                    "Collector ingest rejected: url_key=%s locked_by=%s collector=%s",
+                    url_key, doc_locked_by, collector_id,
+                )
+                raise ValueError(
+                    f"URL is locked by another collector ('{doc_locked_by}'). "
+                    f"Anti-replay: each task can only be submitted by its claimer."
+                )
 
     now = _utc_now()
     html_sha = hashlib.sha256(html.encode("utf-8", errors="ignore")).hexdigest()

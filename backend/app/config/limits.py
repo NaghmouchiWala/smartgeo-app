@@ -7,17 +7,17 @@ These limits protect the API from abuse and enforce tier restrictions.
 PLAN_LIMITS = {
     "free": {
         # Rate limits
-        "bootstrap_per_hour": 3,       # Expensive operation (launch-safe)
-        "api_per_minute": 30,          # Global API calls (launch-safe)
-        "login_per_minute_per_ip": 8,  # Anti brute-force
-        "oauth_callback_per_minute_per_ip": 20,
+        "bootstrap_per_hour": 5,       # Increased to allow more trials
+        "api_per_minute": 60,          # Doubled capacity
+        "login_per_minute_per_ip": 10,
+        "oauth_callback_per_minute_per_ip": 30,
         
         # Resource limits
-        "pages_per_project": 300,
-        "projects_per_user": 1,
-        "crawl_max_urls_total": 300,
-        "crawl_concurrency": 2,
-        "crawl_discovery_budget_ratio": 0.15,
+        "pages_per_project": 1000,     # Was 300
+        "projects_per_user": 3,        # Was 1
+        "crawl_max_urls_total": 1000,  # Was 300
+        "crawl_concurrency": 4,        # Was 2
+        "crawl_discovery_budget_ratio": 0.2, # Aligned with Pro
     },
     "pro": {
         # Rate limits

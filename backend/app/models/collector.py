@@ -3,7 +3,11 @@ Pydantic models for the Collector API endpoints.
 """
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+# Maximum HTML payload size: 5 MB
+MAX_INGEST_HTML_BYTES = 5_000_000
 
 
 class GenerateTokenRequest(BaseModel):
@@ -38,9 +42,22 @@ class IngestRequest(BaseModel):
     html: str = Field(..., description="The raw HTML content")
     job_id: str | None = Field(None, description="Linked crawl job ID")
     url_key: str | None = Field(None, description="URL key for state tracking")
+    task_id: str | None = Field(None, description="Task ID from claim (for anti-replay)")
     status_code: int = Field(200, description="HTTP status code from fetch")
     content_type: str = Field("text/html", description="Content-Type header")
     collector_id: str = Field("unknown", description="Collector identifier")
+
+    @field_validator("html")
+    @classmethod
+    def validate_html_size(cls, v: str) -> str:
+        """Reject HTML payloads exceeding 5 MB to prevent abuse."""
+        size = len(v.encode("utf-8", errors="ignore"))
+        if size > MAX_INGEST_HTML_BYTES:
+            raise ValueError(
+                f"HTML payload too large: {size:,} bytes "
+                f"(max {MAX_INGEST_HTML_BYTES:,} bytes)"
+            )
+        return v
 
 
 class IngestResponse(BaseModel):

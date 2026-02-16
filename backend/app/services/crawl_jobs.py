@@ -46,6 +46,7 @@ def _build_default_config(plan: str, base_url: str) -> dict[str, Any]:
         "allow_subdomains": False,
         "respect_robots": True,
         "sitemap_only": False,
+        "mobile": False,
         "crawl_discovery_budget_ratio": get_limit(plan, "crawl_discovery_budget_ratio"),
         "params_policy": {
             "mode": "allowlist",
@@ -114,6 +115,9 @@ def create_crawl_job(
 
     if payload.get("sitemap_only") is not None and bool(payload["sitemap_only"]):
         strategy = "SITEMAP_ONLY"
+
+    if payload.get("mobile") is not None:
+        config["mobile"] = bool(payload["mobile"])
 
     config["sitemap_only"] = strategy == "SITEMAP_ONLY"
 

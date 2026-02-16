@@ -19,6 +19,7 @@ export interface CreateCrawlJobPayload {
   respect_robots: boolean
   sitemap_only: boolean
   crawl_discovery_budget_ratio: number | null
+  mobile: boolean
   params_policy: ParamsPolicy
 }
 
@@ -37,6 +38,9 @@ export interface CrawlJobStats {
   not_crawlable_from_sitemap_count?: number
   noise_ratio?: number
   consecutive_fail?: number
+  pending_collector_count?: number
+  needs_collector?: boolean
+  collector_fetched?: number
 }
 
 export interface CrawlJobConfig {
@@ -48,6 +52,7 @@ export interface CrawlJobConfig {
   respect_robots?: boolean
   sitemap_only?: boolean
   crawl_discovery_budget_ratio?: number | null
+  mobile?: boolean
   params_policy?: ParamsPolicy
   [key: string]: unknown
 }
@@ -134,6 +139,7 @@ export const DEFAULT_CRAWL_FORM: CreateCrawlJobPayload = {
   respect_robots: true,
   sitemap_only: false,
   crawl_discovery_budget_ratio: null,
+  mobile: false,
   params_policy: {
     mode: "allowlist",
     allow_params: ["page", "p", "paged"],
