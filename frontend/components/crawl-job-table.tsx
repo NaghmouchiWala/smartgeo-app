@@ -75,7 +75,10 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
                 {jobs.map((job) => {
                   const fetched = job.stats.fetched_ok ?? 0
                   const maxUrls = job.config.max_urls_total
-                  const hasProgress = job.status === "RUNNING" && maxUrls && maxUrls > 0
+                  const isCancelling =
+                    !!job.cancel_requested_at && (job.status === "RUNNING" || job.status === "QUEUED")
+                  const displayStatus = isCancelling ? "CANCELLING" : job.status
+                  const hasProgress = (job.status === "RUNNING" || job.status === "QUEUED") && maxUrls && maxUrls > 0
                   const progressPercent = hasProgress ? Math.min((fetched / maxUrls) * 100, 100) : 0
                   
                   return (
@@ -88,7 +91,14 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
                           {shortId(job.id)}
                         </td>
                         <td className="py-3 px-2 text-center">
-                          <StatusBadge status={job.status} showPing={true} className="mx-auto" />
+                          <div className="flex flex-col items-center gap-1">
+                            <StatusBadge status={displayStatus} showPing={!isCancelling} className="mx-auto" />
+                            {isCancelling ? (
+                              <span className="text-[10px] text-muted-foreground uppercase tracking-wide">
+                                Cancel requested
+                              </span>
+                            ) : null}
+                          </div>
                         </td>
                         <td className="py-3 px-2">
                           <Badge variant="outline" className="text-xs">

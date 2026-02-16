@@ -148,13 +148,13 @@ export function DashboardPagesTab({
         setLoading(true)
         setError(null)
 
-        const pageResPromise = fetchJSON<PagesResponse>("/pages", {
+        const pageResPromise = fetchJSON<PagesResponse>("/pages/", {
           project_id: projectId,
           limit: 100,
           offset: 0,
         })
 
-        const auditResPromise = fetchJSON<AuditsResponse>("/audit", {
+        const auditResPromise = fetchJSON<AuditsResponse>("/audit/", {
           project_id: projectId,
           limit: 100,
           offset: 0,

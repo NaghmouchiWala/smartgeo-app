@@ -191,31 +191,52 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                     </AlertDescription>
                   </Alert>
 
-                  <div className="space-y-3">
+                  <form
+                    className="space-y-3"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      void handleConnect()
+                    }}
+                  >
                     <div className="space-y-2">
                       <Label htmlFor="cms-base-url">WordPress Site URL</Label>
-                      <Input id="cms-base-url" type="url" placeholder="https://example.com" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
+                      <Input
+                        id="cms-base-url"
+                        type="url"
+                        autoComplete="url"
+                        placeholder="https://example.com"
+                        value={baseUrl}
+                        onChange={(e) => setBaseUrl(e.target.value)}
+                      />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="cms-username">Username</Label>
-                      <Input id="cms-username" type="text" placeholder="admin" value={username} onChange={(e) => setUsername(e.target.value)} />
+                      <Input
+                        id="cms-username"
+                        type="text"
+                        autoComplete="username"
+                        placeholder="admin"
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                      />
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="cms-password">Application Password</Label>
                       <Input
                         id="cms-password"
                         type="password"
+                        autoComplete="current-password"
                         placeholder="xxxx xxxx xxxx xxxx xxxx xxxx"
                         value={appPassword}
                         onChange={(e) => setAppPassword(e.target.value)}
                       />
                       <p className="text-xs text-muted-foreground">Create it in WordPress: Users → Profile → Application Passwords.</p>
                     </div>
-                    <Button onClick={handleConnect} disabled={connecting} className="gap-2">
+                    <Button type="submit" disabled={connecting} className="gap-2">
                       {connecting && <Loader2 className="h-4 w-4 animate-spin" />}
                       Connect WordPress
                     </Button>
-                  </div>
+                  </form>
                 </div>
               )}
 

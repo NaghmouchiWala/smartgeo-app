@@ -167,6 +167,7 @@ def create_crawl_job(
         "updated_at": now,
         "started_at": None,
         "finished_at": None,
+        "failure_reason": None,
         "cancel_requested_at": None,
         "locked_by": None,
         "lease_expires_at": None,
@@ -228,15 +229,39 @@ def request_cancel_crawl_job(
     validate_object_id(project_id, "project_id")
     oid = validate_object_id(job_id, "job_id")
     now = _utc_now()
+
+    # Fast-path for queued jobs: cancel immediately and prevent claim.
     doc = _col(db).find_one_and_update(
         {
             "_id": oid,
             "project_id": project_id,
-            "status": {"$nin": list(TERMINAL_STATUSES)},
+            "status": STATUS_QUEUED,
         },
-        {"$set": {"cancel_requested_at": now, "updated_at": now}},
+        {
+            "$set": {
+                "status": STATUS_CANCELLED,
+                "cancel_requested_at": now,
+                "finished_at": now,
+                "updated_at": now,
+                "lease_expires_at": None,
+                "locked_by": None,
+                "failure_reason": None,
+            }
+        },
         return_document=ReturnDocument.AFTER,
     )
+
+    if doc is None:
+        doc = _col(db).find_one_and_update(
+            {
+                "_id": oid,
+                "project_id": project_id,
+                "status": {"$nin": list(TERMINAL_STATUSES)},
+            },
+            {"$set": {"cancel_requested_at": now, "updated_at": now}},
+            return_document=ReturnDocument.AFTER,
+        )
+
     if doc is None:
         return None
     doc["id"] = str(doc.pop("_id"))
@@ -252,7 +277,7 @@ def claim_next_job(
     lease_until = now + timedelta(seconds=JOB_LEASE_SECONDS)
     query = {
         "$or": [
-            {"status": STATUS_QUEUED},
+            {"status": STATUS_QUEUED, "cancel_requested_at": None},
             {
                 "status": STATUS_RUNNING,
                 "lease_expires_at": {"$lt": now},
@@ -267,6 +292,7 @@ def claim_next_job(
             "heartbeat_at": now,
             "updated_at": now,
             "started_at": now,
+            "failure_reason": None,
         }
     }
     doc = _col(db).find_one_and_update(
@@ -354,6 +380,7 @@ def finalize_job(
     *,
     job_id: str,
     status: str,
+    failure_reason: str | None = None,
     db: Optional[Database] = None,
 ) -> bool:
     oid = validate_object_id(job_id, "job_id")
@@ -367,6 +394,7 @@ def finalize_job(
                 "updated_at": now,
                 "lease_expires_at": None,
                 "locked_by": None,
+                "failure_reason": (failure_reason[:500] if failure_reason else None),
             }
         },
     )

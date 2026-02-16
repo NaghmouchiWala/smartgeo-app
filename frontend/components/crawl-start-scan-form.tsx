@@ -16,9 +16,15 @@ interface StartScanFormProps {
   onSubmit: (payload: CreateCrawlJobPayload) => Promise<void>
   isSubmitting: boolean
   hasActiveJob?: boolean
+  hasCancellingJob?: boolean
 }
 
-export function StartScanForm({ onSubmit, isSubmitting, hasActiveJob = false }: StartScanFormProps) {
+export function StartScanForm({
+  onSubmit,
+  isSubmitting,
+  hasActiveJob = false,
+  hasCancellingJob = false,
+}: StartScanFormProps) {
   const [form, setForm] = useState<CreateCrawlJobPayload>({ ...DEFAULT_CRAWL_FORM })
   const [chipInput, setChipInput] = useState("")
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -327,7 +333,9 @@ export function StartScanForm({ onSubmit, isSubmitting, hasActiveJob = false }: 
           </Button>
           {hasActiveJob && (
             <p className="text-xs text-muted-foreground">
-              A scan is already running for this project.
+              {hasCancellingJob
+                ? "Cancellation in progress. Please wait for job shutdown."
+                : "A scan is already running for this project."}
             </p>
           )}
         </div>

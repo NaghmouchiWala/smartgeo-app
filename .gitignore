@@ -62,3 +62,11 @@ frontend/artifacts/
 pyrightconfig.json
 pyproject.toml
 frontend/pnpm_error.log
+
+# ======================
+# Local runtime logs
+# ======================
+backend-dev.err.log
+backend-dev.out.log
+frontend-dev.err.log
+frontend-dev.out.log

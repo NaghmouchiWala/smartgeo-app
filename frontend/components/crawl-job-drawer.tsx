@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Switch } from "@/components/ui/switch"
 import { Skeleton } from "@/components/ui/skeleton"
+import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { X, RefreshCw, Ban, Loader2 } from "lucide-react"
 import { getCrawlJob, cancelCrawlJob } from "@/lib/crawl-api"
@@ -130,9 +131,12 @@ export function CrawlJobDrawer({
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const inFlightRef = useRef(false)
   const lastRateLimitToastAtRef = useRef(0)
+  const lastStatusRef = useRef<string | null>(null)
   const onToastRef = useRef(onToast)
 
   const isRunning = job?.status === "RUNNING" || job?.status === "QUEUED"
+  const isCancelling = !!job?.cancel_requested_at && isRunning
+  const displayStatus = isCancelling ? "CANCELLING" : job?.status ?? "NEUTRAL"
 
   useEffect(() => {
     onToastRef.current = onToast
@@ -144,6 +148,11 @@ export function CrawlJobDrawer({
     const res = await getCrawlJob(projectId, jobId)
     if (res.data) {
       setJob(res.data)
+      const nextStatus = res.data.status
+      if (lastStatusRef.current !== nextStatus) {
+        lastStatusRef.current = nextStatus
+        onJobUpdated?.()
+      }
     } else if (res.error) {
       if (res.status === 429) {
         const now = Date.now()
@@ -158,13 +167,14 @@ export function CrawlJobDrawer({
     }
     setLoading(false)
     inFlightRef.current = false
-  }, [projectId, jobId])
+  }, [projectId, jobId, onJobUpdated])
 
   // Initial load
   useEffect(() => {
     if (isOpen && jobId) {
       setLoading(true)
       setJob(null)
+      lastStatusRef.current = null
       fetchJob()
     }
   }, [isOpen, jobId, fetchJob])
@@ -196,6 +206,14 @@ export function CrawlJobDrawer({
       onToast?.(res.error, "destructive")
     } else {
       onToast?.("Cancel requested")
+      setJob((prev) =>
+        prev
+          ? {
+              ...prev,
+              cancel_requested_at: res.data?.cancel_requested_at ?? new Date().toISOString(),
+            }
+          : prev,
+      )
       fetchJob()
       onJobUpdated?.()
     }
@@ -245,15 +263,15 @@ export function CrawlJobDrawer({
               variant="outline"
               size="sm"
               onClick={handleCancel}
-              disabled={cancelling}
+              disabled={cancelling || isCancelling}
               className="text-destructive border-destructive/30 hover:bg-destructive/10"
             >
-              {cancelling ? (
+              {cancelling || isCancelling ? (
                 <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
               ) : (
                 <Ban className="h-3.5 w-3.5 mr-1.5" />
               )}
-              Cancel Job
+              {isCancelling ? "Cancelling..." : "Cancel Job"}
             </Button>
           )}
         </div>
@@ -273,12 +291,26 @@ export function CrawlJobDrawer({
             <>
               {/* Status line */}
               <div className="flex items-center gap-3">
-                <StatusBadge status={job.status} />
+                <StatusBadge status={displayStatus} />
                 <Badge variant="outline" className="text-xs">{job.strategy}</Badge>
                 <span className="text-xs text-muted-foreground">
                   Created {new Date(job.created_at).toLocaleString()}
                 </span>
               </div>
+
+              {isCancelling ? (
+                <Alert>
+                  <AlertDescription>
+                    Cancellation requested. Waiting for the current crawl step to stop safely.
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+
+              {job.status === "FAILED" && job.failure_reason ? (
+                <Alert variant="destructive" className="border-destructive/30 bg-destructive/10">
+                  <AlertDescription>{job.failure_reason}</AlertDescription>
+                </Alert>
+              ) : null}
 
               {/* Stats KPI grid */}
               <div>

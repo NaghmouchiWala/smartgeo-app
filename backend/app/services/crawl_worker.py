@@ -95,6 +95,19 @@ _worker_task: asyncio.Task | None = None
 _worker_stop_event: asyncio.Event | None = None
 
 
+def _prompt_test_timeout_seconds() -> float:
+    raw = os.getenv("CRAWL_PROMPT_TEST_TIMEOUT_SECONDS", "20").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning("Invalid CRAWL_PROMPT_TEST_TIMEOUT_SECONDS=%r, using default 20s", raw)
+        return 20.0
+    return max(5.0, value)
+
+
+PROMPT_TEST_TIMEOUT_SECONDS = _prompt_test_timeout_seconds()
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -114,7 +127,13 @@ class JobRuntime:
     consecutive_fail: int = 0
     warned_on_fail_ratio: bool = False
     forced_status: str | None = None
+    forced_reason: str | None = None
     prompt_tested: int = 0  # reserved prompt-test slots for current crawl job
+
+
+def _format_failure_reason(reason: str | None, *, fallback: str) -> str:
+    cleaned = (reason or "").strip()
+    return (cleaned or fallback)[:500]
 
 
 async def _claim_prompt_test_slot(*, runtime: JobRuntime, runtime_lock: asyncio.Lock) -> bool:
@@ -162,7 +181,11 @@ async def _worker_loop(stop_event: asyncio.Event) -> None:
             await _process_job(worker_id=worker_id, job=job, stop_event=stop_event)
         except Exception as exc:  # noqa: BLE001
             logger.exception("Crawl job crashed job_id=%s error=%s", job_id, exc)
-            finalize_job(job_id=job_id, status=STATUS_FAILED)
+            finalize_job(
+                job_id=job_id,
+                status=STATUS_FAILED,
+                failure_reason=_format_failure_reason(str(exc), fallback="Unhandled crawl worker exception"),
+            )
 
 
 async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: asyncio.Event) -> None:
@@ -172,7 +195,11 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
 
     project = get_project(project_id)
     if not project:
-        finalize_job(job_id=job_id, status=STATUS_FAILED)
+        finalize_job(
+            job_id=job_id,
+            status=STATUS_FAILED,
+            failure_reason="Project not found or inaccessible for this crawl job",
+        )
         return
 
     base_url = project["base_url"]
@@ -225,6 +252,10 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
         elif not sitemap_only:
             crawl_discovery_budget = max_urls_total
 
+        if is_cancel_requested(job_id=job_id):
+            finalize_job(job_id=job_id, status=STATUS_CANCELLED)
+            return
+
         workers = [
             asyncio.create_task(
                 _url_worker_loop(
@@ -252,7 +283,8 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
         await asyncio.gather(*workers)
 
         if runtime.forced_status:
-            finalize_job(job_id=job_id, status=runtime.forced_status)
+            failure_reason = runtime.forced_reason if runtime.forced_status == STATUS_FAILED else None
+            finalize_job(job_id=job_id, status=runtime.forced_status, failure_reason=failure_reason)
             return
 
         if is_cancel_requested(job_id=job_id):
@@ -437,6 +469,9 @@ async def _url_worker_loop(
             respect_robots=respect_robots,
         )
 
+        if is_cancel_requested(job_id=job_id):
+            return
+
         if result.state == "SKIPPED":
             mark_skipped(
                 job_id=job_id,
@@ -498,6 +533,9 @@ async def _url_worker_loop(
                     runtime.consecutive_fail += 1
                     if runtime.consecutive_fail >= _consecutive_fail_limit(concurrency):
                         runtime.forced_status = STATUS_FAILED
+                        runtime.forced_reason = (
+                            f"Too many consecutive URL failures ({runtime.consecutive_fail})"
+                        )
                         return
             continue
 
@@ -534,6 +572,9 @@ async def _url_worker_loop(
         increment_job_stats(job_id=job_id, increments={"fetched_ok": 1})
         renew_url_lock(job_id=job_id, url_key=url_key, worker_id=worker_id)
 
+        if is_cancel_requested(job_id=job_id):
+            return
+
         extracted = extract_features(result.html, doc["url_normalized"])
         upsert_features(page_id=page_id, url=doc["url_normalized"], project_id=project_id, extracted=extracted)
         transition_url_state(
@@ -546,8 +587,11 @@ async def _url_worker_loop(
         increment_job_stats(job_id=job_id, increments={"extracted_done": 1})
         renew_url_lock(job_id=job_id, url_key=url_key, worker_id=worker_id)
 
+        if is_cancel_requested(job_id=job_id):
+            return
+
         try:
-            nlp_signals = extract_nlp_signals(result.html, doc["url_normalized"])
+            nlp_signals = extract_nlp_signals(result.html, doc["url_normalized"], features=extracted)
             clean_text = str(nlp_signals.pop("clean_text", "") or "")
             embedding = compute_embedding(clean_text)
             nlp_latest = upsert_nlp_signals_latest(
@@ -588,6 +632,9 @@ async def _url_worker_loop(
                     runtime.consecutive_fail += 1
                     if runtime.consecutive_fail >= _consecutive_fail_limit(concurrency):
                         runtime.forced_status = STATUS_FAILED
+                        runtime.forced_reason = (
+                            f"Too many consecutive URL failures ({runtime.consecutive_fail})"
+                        )
                         return
             continue
 
@@ -600,8 +647,13 @@ async def _url_worker_loop(
         )
         renew_url_lock(job_id=job_id, url_key=url_key, worker_id=worker_id)
 
+        if is_cancel_requested(job_id=job_id):
+            return
+
         prompt_test: dict[str, Any]
         should_run_prompt_test = await _claim_prompt_test_slot(runtime=runtime, runtime_lock=runtime_lock)
+        if is_cancel_requested(job_id=job_id):
+            return
         if not should_run_prompt_test:
             prompt_test = {
                 "prompts_tested": 0,
@@ -615,12 +667,33 @@ async def _url_worker_loop(
             }
         else:
             try:
-                prompt_test = await run_prompt_tests(
-                    page_text=clean_text,
-                    page_url=doc["url_normalized"],
-                    intent=str(nlp_signals.get("intent", "other")),
-                    topics=list(nlp_signals.get("topics", [])),
+                prompt_test = await asyncio.wait_for(
+                    run_prompt_tests(
+                        page_text=clean_text,
+                        page_url=doc["url_normalized"],
+                        intent=str(nlp_signals.get("intent", "other")),
+                        topics=list(nlp_signals.get("topics", [])),
+                    ),
+                    timeout=PROMPT_TEST_TIMEOUT_SECONDS,
                 )
+            except asyncio.TimeoutError:
+                logger.warning(
+                    "Prompt test timeout job_id=%s url_key=%s timeout=%.1fs",
+                    job_id,
+                    url_key,
+                    PROMPT_TEST_TIMEOUT_SECONDS,
+                )
+                prompt_test = {
+                    "prompts_tested": 0,
+                    "presence_score": 0.0,
+                    "facts_reused_score": 0.0,
+                    "attribution_score": 0.0,
+                    "geo_visibility_score": 0.0,
+                    "results": [],
+                    "mock": True,
+                    "error_code": "PROMPT_TEST_TIMEOUT",
+                    "error_detail": f"Prompt test timed out after {PROMPT_TEST_TIMEOUT_SECONDS:.1f}s",
+                }
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Prompt test fail-open job_id=%s url_key=%s error=%r", job_id, url_key, exc)
                 prompt_test = {
@@ -634,6 +707,9 @@ async def _url_worker_loop(
                     "error_code": "PROMPT_TEST_ERROR",
                     "error_detail": str(exc)[:300],
                 }
+
+        if is_cancel_requested(job_id=job_id):
+            return
 
         try:
             geo_signals = compute_geo_signals(
@@ -680,8 +756,14 @@ async def _url_worker_loop(
                     runtime.consecutive_fail += 1
                     if runtime.consecutive_fail >= _consecutive_fail_limit(concurrency):
                         runtime.forced_status = STATUS_FAILED
+                        runtime.forced_reason = (
+                            f"Too many consecutive URL failures ({runtime.consecutive_fail})"
+                        )
                         return
             continue
+
+        if is_cancel_requested(job_id=job_id):
+            return
 
         transition_url_state(
             job_id=job_id,
@@ -691,6 +773,9 @@ async def _url_worker_loop(
             keep_lock=True,
         )
         renew_url_lock(job_id=job_id, url_key=url_key, worker_id=worker_id)
+
+        if is_cancel_requested(job_id=job_id):
+            return
 
         audit = run_audit({"page_id": page_id, "url": doc["url_normalized"], **extracted})
         audit_history_id = upsert_audit(audit=audit, project_id=project_id)
@@ -727,6 +812,9 @@ async def _url_worker_loop(
                 ratio = runtime.fail_total / runtime.fetched_total
                 if ratio >= FAIL_RATIO_FAIL_THRESHOLD:
                     runtime.forced_status = STATUS_FAILED
+                    runtime.forced_reason = (
+                        f"Failure ratio too high ({ratio:.0%}) after {runtime.fetched_total} fetched pages"
+                    )
                     return
                 if ratio >= FAIL_RATIO_WARN_THRESHOLD and not runtime.warned_on_fail_ratio:
                     runtime.warned_on_fail_ratio = True
@@ -742,6 +830,8 @@ async def _url_worker_loop(
             continue
 
         for discovered in _extract_links(result.html, result.url_fetched):
+            if is_cancel_requested(job_id=job_id):
+                return
             if not discovered:
                 continue
             host = urlparse(discovered).hostname or ""

@@ -52,6 +52,8 @@ def create_job(
         updated_at=job["updated_at"],
         started_at=job.get("started_at"),
         finished_at=job.get("finished_at"),
+        cancel_requested_at=job.get("cancel_requested_at"),
+        failure_reason=job.get("failure_reason"),
     )
 
 
@@ -77,6 +79,8 @@ def list_jobs(
             updated_at=job["updated_at"],
             started_at=job.get("started_at"),
             finished_at=job.get("finished_at"),
+            cancel_requested_at=job.get("cancel_requested_at"),
+            failure_reason=job.get("failure_reason"),
         )
         for job in jobs
     ]
@@ -104,6 +108,8 @@ def get_job(
         updated_at=job["updated_at"],
         started_at=job.get("started_at"),
         finished_at=job.get("finished_at"),
+        cancel_requested_at=job.get("cancel_requested_at"),
+        failure_reason=job.get("failure_reason"),
     )
 
 

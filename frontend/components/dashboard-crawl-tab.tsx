@@ -67,12 +67,19 @@ export function DashboardCrawlTab({ projectId }: DashboardCrawlTabProps) {
     formRef.current?.scrollIntoView({ behavior: "smooth" })
   }
 
-  const hasActiveJob = jobs.some((job) => job.status === "RUNNING" || job.status === "QUEUED")
+  const activeJob = jobs.find((job) => job.status === "RUNNING" || job.status === "QUEUED")
+  const hasActiveJob = !!activeJob
+  const hasCancellingJob = !!(activeJob && activeJob.cancel_requested_at)
 
   return (
     <div className="p-6 space-y-6">
       <div ref={formRef}>
-        <StartScanForm onSubmit={handleCreateJob} isSubmitting={isSubmitting} hasActiveJob={hasActiveJob} />
+        <StartScanForm
+          onSubmit={handleCreateJob}
+          isSubmitting={isSubmitting}
+          hasActiveJob={hasActiveJob}
+          hasCancellingJob={hasCancellingJob}
+        />
       </div>
 
       <CrawlJobTable jobs={jobs} loading={loadingJobs} onViewJob={handleViewJob} onStartScanClick={scrollToForm} />

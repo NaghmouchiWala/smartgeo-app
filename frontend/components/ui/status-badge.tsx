@@ -19,6 +19,11 @@ export function StatusBadge({ status, className = "", showPing }: StatusBadgePro
     // Job Statuses
     QUEUED: { variant: "secondary", className: "bg-secondary text-secondary-foreground" },
     RUNNING: { variant: "outline", className: "border-blue-500/40 text-blue-600 bg-blue-500/10" },
+    CANCELLING: {
+      variant: "outline",
+      className: "border-amber-500/40 text-amber-600 bg-amber-500/10",
+      label: "CANCELLING",
+    },
     DONE: { variant: "outline", className: "border-green-500/40 text-green-600 bg-green-500/10" },
     FAILED: { variant: "destructive", className: "" },
     CANCELLED: { variant: "outline", className: "border-amber-500/40 text-amber-600 bg-amber-500/10" },

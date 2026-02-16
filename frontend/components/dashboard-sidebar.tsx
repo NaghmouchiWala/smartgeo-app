@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
-import { Sheet, SheetContent } from "@/components/ui/sheet"
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import {
   LogOut,
   BarChart3,
@@ -155,6 +155,10 @@ export function DashboardSidebar({
         }}
       >
         <SheetContent side="left" className="w-64 p-0 flex flex-col">
+          <SheetHeader className="sr-only">
+            <SheetTitle>Dashboard Navigation</SheetTitle>
+            <SheetDescription>Navigate between dashboard sections</SheetDescription>
+          </SheetHeader>
           {sidebarContent}
         </SheetContent>
       </Sheet>

@@ -6,6 +6,7 @@ export interface FetchOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
   headers?: Record<string, string>
   body?: unknown
+  timeoutMs?: number
 }
 
 export interface ApiResponse<T> {
@@ -19,6 +20,10 @@ export async function fetchJSON<T>(
   params?: Record<string, string | number | boolean>,
   options?: FetchOptions
 ): Promise<ApiResponse<T>> {
+  const timeoutMs = options?.timeoutMs ?? 30_000
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
+
   try {
     let url = `${API_BASE_URL}${path}`
 
@@ -50,6 +55,7 @@ export async function fetchJSON<T>(
       method: options?.method || 'GET',
       headers,
       body: options?.body ? JSON.stringify(options.body) : undefined,
+      signal: controller.signal,
     })
 
     if (!response.ok) {
@@ -68,11 +74,20 @@ export async function fetchJSON<T>(
       status: response.status,
     }
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      return {
+        data: null,
+        error: `Request timeout after ${timeoutMs}ms`,
+        status: 0,
+      }
+    }
     const errorMessage = error instanceof Error ? error.message : 'Unknown error'
     return {
       data: null,
       error: `Network error: ${errorMessage}`,
       status: 0,
     }
+  } finally {
+    clearTimeout(timeoutId)
   }
 }

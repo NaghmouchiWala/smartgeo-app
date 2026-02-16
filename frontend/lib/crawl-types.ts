@@ -68,6 +68,8 @@ export interface CrawlJob {
   updated_at: string
   started_at: string | null
   finished_at: string | null
+  cancel_requested_at?: string | null
+  failure_reason?: string | null
 }
 
 export interface CancelJobResponse {
