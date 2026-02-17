@@ -1,0 +1,149 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from app.api.cms import _build_cms_client
+from app.api.deps import rate_limit_current_user
+from app.services.auth import get_current_user
+from app.services.cms_connections import get_cms_connection, get_cms_credentials
+from app.services.execution_engine import ExecutionEngine
+from app.services.projects import ensure_user_has_access
+from app.services.serializers import isoify
+from app.services.utils import validate_object_id
+
+
+router = APIRouter(prefix="/projects/{project_id}/executions", tags=["executions"])
+
+
+class ActionIdsRequest(BaseModel):
+    action_ids: list[str] = Field(default_factory=list)
+
+
+class RollbackRequest(BaseModel):
+    force: bool = False
+
+
+def _build_engine(*, project_id: str, current_user: dict) -> ExecutionEngine:
+    connection = get_cms_connection(project_id)
+    credentials = get_cms_credentials(project_id)
+    if connection is None or connection.get("status") == "DISCONNECTED" or credentials is None:
+        raise HTTPException(status_code=404, detail="CMS connection not found")
+
+    base_url = str(connection.get("base_url") or "")
+    cms_type = str(connection.get("cms_type") or "wordpress")
+    client = _build_cms_client(
+        base_url=base_url,
+        username=str(credentials.get("username") or ""),
+        app_password=str(credentials.get("app_password") or ""),
+    )
+    return ExecutionEngine(
+        project_id=project_id,
+        user_id=current_user["id"],
+        cms_client=client,
+        cms_type=cms_type,
+    )
+
+
+def _validate_action_ids(action_ids: list[str]) -> None:
+    if not action_ids or len(action_ids) > 50:
+        raise HTTPException(status_code=400, detail="action_ids must contain 1..50 IDs")
+    for action_id in action_ids:
+        try:
+            validate_object_id(action_id, "action_id")
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/dry-run")
+async def dry_run_actions(
+    project_id: str,
+    body: ActionIdsRequest,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    _validate_action_ids(body.action_ids)
+    engine = _build_engine(project_id=project_id, current_user=current_user)
+    payload = await engine.dry_run(body.action_ids)
+    return isoify(payload)
+
+
+@router.post("/apply")
+async def apply_actions(
+    project_id: str,
+    body: ActionIdsRequest,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    _validate_action_ids(body.action_ids)
+    engine = _build_engine(project_id=project_id, current_user=current_user)
+    ExecutionEngine.cleanup_zombie_executions()
+    payload = await engine.execute(body.action_ids)
+    return isoify(payload)
+
+
+@router.post("/{execution_id}/rollback")
+async def rollback_execution(
+    project_id: str,
+    execution_id: str,
+    body: RollbackRequest,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    try:
+        validate_object_id(execution_id, "execution_id")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    engine = _build_engine(project_id=project_id, current_user=current_user)
+    try:
+        payload = await engine.rollback(execution_id, force=body.force)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return isoify(payload)
+
+
+@router.get("/timeline/{page_id}")
+def timeline_by_page(
+    project_id: str,
+    page_id: str,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    status: str | None = Query(default=None),
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    try:
+        validate_object_id(page_id, "page_id")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    engine = _build_engine(project_id=project_id, current_user=current_user)
+    payload = engine.get_timeline(page_id=page_id, limit=limit, offset=offset, status=status)
+    return isoify(payload)
+
+
+@router.get("")
+def list_project_executions(
+    project_id: str,
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    status: str | None = Query(default=None),
+    page_id: str | None = Query(default=None),
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    if page_id is not None:
+        try:
+            validate_object_id(page_id, "page_id")
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    engine = _build_engine(project_id=project_id, current_user=current_user)
+    payload = engine.list_executions(limit=limit, offset=offset, status=status, page_id=page_id)
+    return isoify(payload)

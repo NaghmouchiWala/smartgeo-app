@@ -40,6 +40,13 @@ class WordPressClient:
             response.raise_for_status()
             return response.json(), response
 
+    async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
+        async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
+            response = await client.post(f"{self.api_url}{path}", json=payload, auth=self.auth)
+            response.raise_for_status()
+            parsed = response.json()
+            return parsed if isinstance(parsed, dict) else {}
+
     async def test_connection(self) -> dict[str, Any]:
         payload, _ = await self._get("/users/me")
         capabilities = list((payload.get("capabilities") or {}).keys())
@@ -75,6 +82,20 @@ class WordPressClient:
             return await self.get_page(numeric_id)
         raise ValueError(f"Unsupported WordPress resource type: {resource_type}")
 
+    async def update_post(self, post_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._post(f"/posts/{post_id}", payload)
+
+    async def update_page(self, page_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._post(f"/pages/{page_id}", payload)
+
+    async def update_resource(self, resource_type: str, resource_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        numeric_id = int(resource_id)
+        if resource_type == "post":
+            return await self.update_post(numeric_id, payload)
+        if resource_type == "page":
+            return await self.update_page(numeric_id, payload)
+        raise ValueError(f"Unsupported WordPress resource type: {resource_type}")
+
     @staticmethod
     def extract_mapping_fields(resource: dict[str, Any], resource_type: str) -> dict[str, Any]:
         title = resource.get("title")
@@ -107,6 +128,13 @@ class WordPressComClient:
             response.raise_for_status()
             payload = response.json()
             return payload if isinstance(payload, dict) else {}
+
+    async def _post(self, path: str, payload: dict[str, Any]) -> dict:
+        async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
+            response = await client.post(f"{self.api_url}{path}", json=payload, auth=self.auth)
+            response.raise_for_status()
+            parsed = response.json()
+            return parsed if isinstance(parsed, dict) else {}
 
     async def test_connection(self) -> dict[str, Any]:
         payload = await self._get("/")
@@ -142,6 +170,20 @@ class WordPressComClient:
             return await self.get_post(numeric_id)
         if resource_type == "page":
             return await self.get_page(numeric_id)
+        raise ValueError(f"Unsupported WordPress.com resource type: {resource_type}")
+
+    async def update_post(self, post_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._post(f"/posts/{post_id}", payload)
+
+    async def update_page(self, page_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._post(f"/posts/{page_id}", payload)
+
+    async def update_resource(self, resource_type: str, resource_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        numeric_id = int(resource_id)
+        if resource_type in {"post", "product"}:
+            return await self.update_post(numeric_id, payload)
+        if resource_type == "page":
+            return await self.update_page(numeric_id, payload)
         raise ValueError(f"Unsupported WordPress.com resource type: {resource_type}")
 
     @staticmethod

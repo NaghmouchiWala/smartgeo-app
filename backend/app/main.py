@@ -18,6 +18,7 @@ from app.api.collector import router as collector_router
 from app.api.crawl_jobs import router as crawl_jobs_router
 from app.api.cms import router as cms_router
 from app.api.dashboard import router as dashboard_router
+from app.api.executions import router as executions_router
 from app.api.features import router as features_router
 from app.api.geo import router as geo_router
 from app.api.google_auth import router as google_auth_router
@@ -29,6 +30,7 @@ from app.middleware.rate_limit import close_redis, get_redis
 from app.middleware.request_id import RequestIdMiddleware
 from app.services.crawl_worker import start_crawl_worker, stop_crawl_worker
 from app.services.env import is_prod_env
+from app.services.execution_engine import ExecutionEngine
 from app.services.indexes import ensure_indexes
 from app.services.mongo import close_client, get_primary_status, ping
 from app.services.utils import get_logger
@@ -44,6 +46,10 @@ logger = get_logger(__name__)
 async def lifespan(app: FastAPI):
     if ping():
         ensure_indexes()
+        try:
+            ExecutionEngine.cleanup_zombie_executions()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Execution zombie cleanup failed on startup: %s", exc)
     else:
         logger.warning("Mongo down, skipping ensure_indexes")
 
@@ -102,6 +108,7 @@ app.include_router(dashboard_router)
 app.include_router(geo_router)
 app.include_router(google_auth_router)
 app.include_router(cms_router)
+app.include_router(executions_router)
 app.include_router(collector_router)
 
 

@@ -339,6 +339,41 @@ def ensure_indexes() -> None:
             name="ix_cms_page_mappings_project_sync_status_updated_at_desc",
         )
 
+        # ----------------------------------------------------------------
+        # Action executions (Sprint 8)
+        # ----------------------------------------------------------------
+        action_executions = db["action_executions"]
+        action_executions.create_index(
+            [("project_id", ASCENDING), ("created_at", DESCENDING)],
+            name="ix_action_executions_project_created_at_desc",
+        )
+        action_executions.create_index(
+            [("project_id", ASCENDING), ("status", ASCENDING), ("updated_at", DESCENDING)],
+            name="ix_action_executions_project_status_updated_at_desc",
+        )
+        action_executions.create_index(
+            [("project_id", ASCENDING), ("page_id", ASCENDING), ("applied_at", DESCENDING)],
+            name="ix_action_executions_project_page_applied_at_desc",
+        )
+        action_executions.create_index(
+            [("execution_key", ASCENDING)],
+            unique=True,
+            name="ux_action_executions_execution_key",
+        )
+        try:
+            action_executions.create_index(
+                [("created_at", ASCENDING)],
+                expireAfterSeconds=604800,
+                partialFilterExpression={"dry_run": True},
+                name="ix_action_executions_dry_run_ttl",
+            )
+        except PyMongoError:
+            action_executions.create_index(
+                [("created_at", ASCENDING)],
+                expireAfterSeconds=604800,
+                name="ix_action_executions_ttl",
+            )
+
         logger.info("All indexes ensured successfully")
 
     except PyMongoError as e:
