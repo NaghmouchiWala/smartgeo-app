@@ -34,6 +34,7 @@ frontend/.pnpm-debug.log*
 # Documentation (internal planning)
 # ======================
 docs/Plan*Instructions*Important*
+docs/sprint-*-codex-prompt.md
 
 # ======================
 # OS / Editor
@@ -70,3 +71,5 @@ backend-dev.err.log
 backend-dev.out.log
 frontend-dev.err.log
 frontend-dev.out.log
+backend/backend-debug.err.log
+backend/backend-debug.out.log

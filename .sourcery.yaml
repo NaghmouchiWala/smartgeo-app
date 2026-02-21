@@ -1,0 +1,24 @@
+version: "1"
+
+ignore:
+  - .git
+  - .venv
+  - venv
+  - node_modules
+
+rule_settings:
+  enable:
+    - default
+  disable:
+    - inline-immediately-returned-variable
+    - use-named-expression
+    - swap-if-else-branches
+    - reintroduce-else
+    - simplify-constant-sum
+    - or-if-exp-identity
+    - no-loop-in-tests
+    - extract-duplicate-method
+  rule_types:
+    - refactoring
+    - suggestion
+    - comment
