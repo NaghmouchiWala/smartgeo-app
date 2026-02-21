@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { fetchJSON } from "@/lib/api-client"
 import { setToken, setUser, isAuthenticated, getProjectId } from "@/lib/auth"
 import { BrandLogo } from "@/components/brand-logo"
+import { Eye, EyeOff } from "lucide-react"
 
 export default function LoginPage() {
   const router = useRouter()
@@ -17,6 +18,8 @@ export default function LoginPage() {
   const [password, setPassword] = useState("")
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState("")
+  const [showPassword, setShowPassword] = useState(false)
+  const [shake, setShake] = useState(false)
 
   useEffect(() => {
     if (isAuthenticated() && getProjectId()) {
@@ -32,6 +35,8 @@ export default function LoginPage() {
 
     if (!email || !password) {
       setError("Please enter your email and password")
+      setShake(true)
+      setTimeout(() => setShake(false), 500)
       return
     }
 
@@ -40,6 +45,7 @@ export default function LoginPage() {
     try {
       const response = await fetchJSON("/auth/login", undefined, {
         method: "POST",
+        autoLogoutOn401: false,
         body: {
           email,
           password,
@@ -48,6 +54,8 @@ export default function LoginPage() {
 
       if (response.error) {
         setError(response.error)
+        setShake(true)
+        setTimeout(() => setShake(false), 500)
         setIsLoading(false)
         return
       }
@@ -67,6 +75,8 @@ export default function LoginPage() {
       }
     } catch {
       setError("Login failed. Please try again.")
+      setShake(true)
+      setTimeout(() => setShake(false), 500)
       setIsLoading(false)
     }
   }
@@ -87,7 +97,7 @@ export default function LoginPage() {
           </CardHeader>
 
           <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-6">
+            <form onSubmit={handleSubmit} className={`space-y-6 ${shake ? "animate-shake" : ""}`}>
               {error ? (
                 <div className="p-3 bg-destructive/10 text-destructive border border-destructive/20 rounded-lg text-sm">
                   {error}
@@ -110,18 +120,31 @@ export default function LoginPage() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="password" className="text-sm font-medium">
-                  Password
-                </Label>
-                <Input
-                  id="password"
-                  type="password"
-                  placeholder="********"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  required
-                  className="h-10"
-                />
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="password" className="text-sm font-medium">
+                    Password
+                  </Label>
+                  <span className="text-xs text-muted-foreground">Forgot password? (soon)</span>
+                </div>
+                <div className="relative">
+                  <Input
+                    id="password"
+                    type={showPassword ? "text" : "password"}
+                    placeholder="********"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    className="h-10 pr-10"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
               </div>
 
               <Button type="submit" className="w-full h-11 font-semibold text-base" disabled={isLoading}>

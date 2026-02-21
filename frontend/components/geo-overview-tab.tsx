@@ -314,7 +314,7 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
                   <>
                     <div className="rounded-lg border p-4">
                       <p className="text-xs text-muted-foreground">AI response coverage</p>
-                      <p className="text-2xl font-bold">
+                      <p className="text-2xl font-bold font-data">
                         {Math.round((overview?.promptTestCoverageRatio ?? 0) * 100)}%
                       </p>
                     </div>

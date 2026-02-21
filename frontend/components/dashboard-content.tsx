@@ -80,6 +80,15 @@ export function DashboardContent() {
   const [refreshTrigger, setRefreshTrigger] = useState(0)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [isProcessingAction, setIsProcessingAction] = useState(false)
+  const BATCH_ACTION_MAX = 500
+
+  const chunkActionIds = (ids: string[], chunkSize: number): string[][] => {
+    const chunks: string[][] = []
+    for (let i = 0; i < ids.length; i += chunkSize) {
+      chunks.push(ids.slice(i, i + chunkSize))
+    }
+    return chunks
+  }
 
   useEffect(() => {
     const pid = getProjectId()
@@ -229,6 +238,78 @@ export function DashboardContent() {
     }
   }
 
+  const handleBatchApprove = async (actionIds: string[]) => {
+    if (!activeProjectId || actionIds.length === 0) return
+    setIsProcessingAction(true)
+    try {
+      let updated = 0
+      let skipped = 0
+      const chunks = chunkActionIds(actionIds, BATCH_ACTION_MAX)
+
+      for (const chunk of chunks) {
+        const res = await fetchJSON<{ updated: number; skipped: number }>("/actions/batch/approve", {}, {
+          method: "POST",
+          body: { project_id: activeProjectId, action_ids: chunk },
+        })
+        if (res.error) {
+          throw new Error(res.error)
+        }
+        updated += res.data?.updated ?? 0
+        skipped += res.data?.skipped ?? 0
+      }
+
+      toast({
+        title: `${updated} action${updated !== 1 ? "s" : ""} approved`,
+        description: `${skipped} skipped (already processed).`,
+      })
+      setRefreshTrigger(prev => prev + 1)
+    } catch (error) {
+      toast({
+        title: "Batch approve failed",
+        description: error instanceof Error ? error.message : "An unexpected error occurred",
+        variant: "destructive",
+      })
+    } finally {
+      setIsProcessingAction(false)
+    }
+  }
+
+  const handleBatchReject = async (actionIds: string[]) => {
+    if (!activeProjectId || actionIds.length === 0) return
+    setIsProcessingAction(true)
+    try {
+      let updated = 0
+      let skipped = 0
+      const chunks = chunkActionIds(actionIds, BATCH_ACTION_MAX)
+
+      for (const chunk of chunks) {
+        const res = await fetchJSON<{ updated: number; skipped: number }>("/actions/batch/reject", {}, {
+          method: "POST",
+          body: { project_id: activeProjectId, action_ids: chunk },
+        })
+        if (res.error) {
+          throw new Error(res.error)
+        }
+        updated += res.data?.updated ?? 0
+        skipped += res.data?.skipped ?? 0
+      }
+
+      toast({
+        title: `${updated} action${updated !== 1 ? "s" : ""} rejected`,
+        description: `${skipped} skipped (already processed).`,
+      })
+      setRefreshTrigger(prev => prev + 1)
+    } catch (error) {
+      toast({
+        title: "Batch reject failed",
+        description: error instanceof Error ? error.message : "An unexpected error occurred",
+        variant: "destructive",
+      })
+    } finally {
+      setIsProcessingAction(false)
+    }
+  }
+
   const tabLabels: Record<string, { label: string; description: string }> = {
     overview: { label: "Summary", description: "Health snapshot and top opportunities" },
     actions: { label: "Recommendations", description: "Improvements ready for review and publish" },
@@ -252,6 +333,7 @@ export function DashboardContent() {
         onLogout={handleLogout}
         mobileOpen={mobileMenuOpen}
         onMobileClose={() => setMobileMenuOpen(false)}
+        refreshTrigger={refreshTrigger}
       />
 
       {/* Main content */}
@@ -301,6 +383,9 @@ export function DashboardContent() {
               projectId={activeProjectId} 
               onActionClick={handleActionClick}
               refreshTrigger={refreshTrigger}
+              onBatchApprove={handleBatchApprove}
+              onBatchReject={handleBatchReject}
+              isProcessing={isProcessingAction}
             />
           )}
 

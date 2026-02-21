@@ -50,7 +50,7 @@ export function GeoScoreCard({ title, score, icon: Icon, tooltip }: GeoScoreCard
         <Icon className="h-4 w-4 text-primary" />
       </CardHeader>
       <CardContent>
-        <p className={`text-2xl font-bold ${getScoreColor(score)}`}>
+        <p className={`text-2xl font-bold font-data ${getScoreColor(score)}`}>
           {typeof score === "number" ? Math.round(score) : "-"}
         </p>
       </CardContent>

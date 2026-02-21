@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
 import { fetchJSON } from "@/lib/api-client"
+import { formatIssueLabel } from "@/lib/constants"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
   AlertTriangle,
@@ -104,40 +105,7 @@ const SEVERITY_ORDER: Record<"HIGH" | "MEDIUM" | "LOW", number> = {
   LOW: 2,
 }
 
-const ACTION_TYPE_LABELS: Record<string, string> = {
-  UPDATE_TITLE: "Missing or weak title tag",
-  UPDATE_META_DESCRIPTION: "Missing or short meta description",
-  META_DESCRIPTION: "Missing or short meta description",
-  SET_CANONICAL: "Missing canonical URL",
-  ADD_H1: "Missing H1 heading",
-  ADD_ALT_TEXT: "Images missing alt text",
-  SET_HTML_LANG: "Missing HTML lang attribute",
-  // Audit engine issue codes (from backend audit_rules.py)
-  TITLE_MISSING: "Missing title tag",
-  TITLE_TOO_SHORT: "Title tag too short",
-  TITLE_TOO_LONG: "Title tag too long",
-  META_DESCRIPTION_MISSING: "Missing meta description",
-  META_DESCRIPTION_TOO_SHORT: "Meta description too short",
-  META_DESCRIPTION_TOO_LONG: "Meta description too long",
-  CANONICAL_MISSING: "Missing canonical URL",
-  ROBOTS_NOINDEX: "Page set to noindex",
-  H1_MISSING: "Missing H1 heading",
-  MULTIPLE_H1: "Multiple H1 headings",
-  IMAGES_MISSING_ALT_HIGH: "Many images missing alt text",
-  IMAGES_MISSING_ALT: "Some images missing alt text",
-  HTML_LANG_MISSING: "Missing HTML lang attribute",
-  VIEWPORT_MISSING: "Missing viewport meta tag",
-}
 
-function formatIssueLabel(type: string): string {
-  return (
-    ACTION_TYPE_LABELS[type] ||
-    type
-      .replaceAll("_", " ")
-      .toLowerCase()
-      .replace(/^\w/, (m) => m.toUpperCase())
-  )
-}
 
 function severityLabel(severity: "HIGH" | "MEDIUM" | "LOW"): string {
   if (severity === "HIGH") return "Urgent"
@@ -162,7 +130,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
             `/projects/${projectId}/actions/prioritized`,
             {
               status: "PROPOSED",
-              limit: 100,
+              limit: 2000,
               offset: 0,
             },
           ),
@@ -313,7 +281,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
               </CardHeader>
               <CardContent>
                 <div
-                  className={`text-3xl font-bold ${
+                  className={`text-3xl font-bold font-data ${
                     auditScore >= 70
                       ? "text-green-600"
                       : auditScore >= 40
@@ -333,7 +301,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                 <AlertCircle className="h-4 w-4 text-muted-foreground" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold">{totalIssues}</div>
+                <div className="text-3xl font-bold font-data">{totalIssues}</div>
                 <p className="mt-1 text-xs text-muted-foreground">Items detected in your latest scan</p>
               </CardContent>
             </Card>
@@ -344,7 +312,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                 <AlertTriangle className="h-4 w-4 text-red-500" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold text-red-600">{highSeverity}</div>
+                <div className="text-3xl font-bold font-data text-red-600">{highSeverity}</div>
                 <p className="mt-1 text-xs text-muted-foreground">High impact fixes</p>
               </CardContent>
             </Card>
@@ -355,7 +323,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                 <AlertTriangle className="h-4 w-4 text-amber-500" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold text-amber-600">{mediumSeverity}</div>
+                <div className="text-3xl font-bold font-data text-amber-600">{mediumSeverity}</div>
                 <p className="mt-1 text-xs text-muted-foreground">Medium impact fixes</p>
               </CardContent>
             </Card>
@@ -366,7 +334,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                 <Info className="h-4 w-4 text-blue-500" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold text-blue-600">{lowSeverity}</div>
+                <div className="text-3xl font-bold font-data text-blue-600">{lowSeverity}</div>
                 <p className="mt-1 text-xs text-muted-foreground">Low impact fixes</p>
               </CardContent>
             </Card>
@@ -456,7 +424,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                         </p>
                       </div>
                       <div className="ml-4 shrink-0 text-right">
-                        <p className="text-lg font-bold">{issue.count}</p>
+                        <p className="text-lg font-bold font-data">{issue.count}</p>
                         <p className="text-[10px] text-muted-foreground">items</p>
                       </div>
                     </div>

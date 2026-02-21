@@ -1,9 +1,11 @@
 "use client"
 
+import { useEffect, useCallback } from "react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
-import { X, Loader2 } from "lucide-react"
+import { X, Loader2, ArrowRight } from "lucide-react"
 import { StatusBadge } from "@/components/ui/status-badge"
+import { formatActionType } from "@/lib/constants"
 
 interface Action {
   id: string
@@ -43,6 +45,20 @@ export function DashboardActionDrawer({
   onReject,
   isProcessing = false,
 }: ActionDrawerProps) {
+  const handleEscape = useCallback(
+    (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose()
+    },
+    [onClose],
+  )
+
+  useEffect(() => {
+    if (isOpen) {
+      document.addEventListener("keydown", handleEscape)
+      return () => document.removeEventListener("keydown", handleEscape)
+    }
+  }, [isOpen, handleEscape])
+
   if (!isOpen || !action) return null
 
   return (
@@ -54,12 +70,12 @@ export function DashboardActionDrawer({
       />
 
       {/* Drawer */}
-      <div className="fixed right-0 top-0 bottom-0 w-full max-w-lg bg-background border-l border-border shadow-lg z-50 overflow-y-auto">
+      <div className="fixed right-0 top-0 bottom-0 w-full max-w-lg bg-background border-l border-border shadow-lg z-50 overflow-y-auto animate-slide-in-right">
         {/* Header */}
         <div className="sticky top-0 bg-background border-b border-border p-6 flex items-center justify-between">
           <div>
             <h2 className="text-xl font-bold">Action Details</h2>
-            <p className="text-sm text-muted-foreground mt-1">{action.type}</p>
+            <p className="text-sm text-muted-foreground mt-1">{formatActionType(action.type)}</p>
           </div>
           <button
             onClick={onClose}
@@ -92,7 +108,7 @@ export function DashboardActionDrawer({
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold">{action.priority_score}</div>
+                <div className="text-2xl font-bold font-data">{action.priority_score}</div>
               </CardContent>
             </Card>
           </div>
@@ -125,7 +141,7 @@ export function DashboardActionDrawer({
                     <CardTitle className="text-xs text-muted-foreground">Clicks</CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <div className="text-lg font-bold">
+                    <div className="text-lg font-bold font-data">
                       {action.gsc_metrics.clicks ?? "\u2014"}
                     </div>
                   </CardContent>
@@ -135,7 +151,7 @@ export function DashboardActionDrawer({
                     <CardTitle className="text-xs text-muted-foreground">Impressions</CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <div className="text-lg font-bold">
+                    <div className="text-lg font-bold font-data">
                       {action.gsc_metrics.impressions ?? "\u2014"}
                     </div>
                   </CardContent>
@@ -145,7 +161,7 @@ export function DashboardActionDrawer({
                     <CardTitle className="text-xs text-muted-foreground">Position</CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <div className="text-lg font-bold">
+                    <div className="text-lg font-bold font-data">
                       {typeof action.gsc_metrics.position === "number"
                         ? action.gsc_metrics.position.toFixed(1)
                         : "\u2014"}
@@ -169,27 +185,41 @@ export function DashboardActionDrawer({
           )}
 
           {/* Current vs Proposed */}
-          {action.payload && (
-            <div className="space-y-4">
-              {action.payload.current && (
-                <div>
-                  <label className="text-sm font-medium text-muted-foreground uppercase">
-                    Current
-                  </label>
-                  <pre className="mt-2 p-3 bg-muted rounded-lg text-xs overflow-auto max-h-32">
-                    {action.payload.current}
-                  </pre>
+          {action.payload && (action.payload.current || action.payload.proposed) && (
+            <div className="space-y-3">
+              <label className="text-sm font-medium text-muted-foreground uppercase">Changes</label>
+              {action.payload.current && action.payload.proposed ? (
+                <div className="rounded-lg border border-border overflow-hidden">
+                  <div className="bg-red-500/5 border-b border-border p-3">
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-red-600 bg-red-500/10 px-1.5 py-0.5 rounded">Current</span>
+                    </div>
+                    <p className="text-xs font-mono text-red-700 dark:text-red-400 whitespace-pre-wrap break-all leading-relaxed">
+                      {action.payload.current}
+                    </p>
+                  </div>
+                  <div className="flex items-center justify-center py-1 bg-muted/30">
+                    <ArrowRight className="h-3 w-3 text-muted-foreground" />
+                  </div>
+                  <div className="bg-green-500/5 p-3">
+                    <div className="flex items-center gap-2 mb-1.5">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-green-600 bg-green-500/10 px-1.5 py-0.5 rounded">Proposed</span>
+                    </div>
+                    <p className="text-xs font-mono text-green-700 dark:text-green-400 whitespace-pre-wrap break-all leading-relaxed">
+                      {action.payload.proposed}
+                    </p>
+                  </div>
                 </div>
-              )}
-
-              {action.payload.proposed && (
-                <div>
-                  <label className="text-sm font-medium text-muted-foreground uppercase">
-                    Proposed
-                  </label>
-                  <pre className="mt-2 p-3 bg-primary/5 border border-primary/20 rounded-lg text-xs overflow-auto max-h-32 font-mono">
-                    {action.payload.proposed}
-                  </pre>
+              ) : (
+                <div className="rounded-lg border border-primary/20 bg-primary/5 p-3">
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-primary bg-primary/10 px-1.5 py-0.5 rounded">
+                      {action.payload.proposed ? "Proposed" : "Current"}
+                    </span>
+                  </div>
+                  <p className="text-xs font-mono whitespace-pre-wrap break-all leading-relaxed">
+                    {action.payload.proposed || action.payload.current}
+                  </p>
                 </div>
               )}
             </div>

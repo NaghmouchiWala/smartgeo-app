@@ -75,8 +75,9 @@
 }
 
 @theme inline {
-  --font-sans: 'Geist', 'Geist Fallback';
-  --font-mono: 'Geist Mono', 'Geist Mono Fallback';
+  --font-sans: var(--font-geist, 'Geist', 'Geist Fallback');
+  --font-mono: var(--font-geist-mono, 'Geist Mono', 'Geist Mono Fallback');
+  --font-data: var(--font-fira, 'Fira Code', 'Geist Mono', monospace);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -157,8 +158,29 @@
       transform: translateY(0);
     }
   }
+
+  @keyframes shake {
+    0%, 100% { transform: translateX(0); }
+    20% { transform: translateX(-6px); }
+    40% { transform: translateX(6px); }
+    60% { transform: translateX(-4px); }
+    80% { transform: translateX(4px); }
+  }
+
+  @keyframes slide-in-right {
+    from { transform: translateX(100%); }
+    to { transform: translateX(0); }
+  }
   
   .animate-fade-in {
     animation: fade-in 0.8s ease-out;
+  }
+
+  .animate-shake {
+    animation: shake 0.4s ease-in-out;
+  }
+
+  .animate-slide-in-right {
+    animation: slide-in-right 0.25s ease-out;
   }
 }

@@ -8,6 +8,16 @@ export const ACTION_TYPE_LABELS: Record<string, string> = {
   SET_HTML_LANG: "Set page language",
 }
 
+export function formatActionType(type: string): string {
+  return (
+    ACTION_TYPE_LABELS[type] ||
+    type
+      .replaceAll("_", " ")
+      .toLowerCase()
+      .replace(/^\w/, (m) => m.toUpperCase())
+  )
+}
+
 export const AUDIT_ISSUE_LABELS: Record<string, string> = {
   UPDATE_TITLE: "Missing or weak title tag",
   UPDATE_META_DESCRIPTION: "Missing or short meta description",
@@ -31,4 +41,14 @@ export const AUDIT_ISSUE_LABELS: Record<string, string> = {
   IMAGES_MISSING_ALT: "Some images missing alt text",
   HTML_LANG_MISSING: "Missing HTML lang attribute",
   VIEWPORT_MISSING: "Missing viewport meta tag",
+}
+
+export function formatIssueLabel(type: string): string {
+  return (
+    AUDIT_ISSUE_LABELS[type] ||
+    type
+      .replaceAll("_", " ")
+      .toLowerCase()
+      .replace(/^\w/, (m) => m.toUpperCase())
+  )
 }

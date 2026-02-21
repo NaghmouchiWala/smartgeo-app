@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { fetchJSON } from "@/lib/api-client"
+import { formatActionType } from "@/lib/constants"
 import {
   AreaChart,
   Area,
@@ -49,19 +50,7 @@ interface ActionsResponse {
   total?: number
 }
 
-const ACTION_TYPE_LABELS: Record<string, string> = {
-  UPDATE_TITLE: "Update title",
-  UPDATE_META_DESCRIPTION: "Update meta description",
-  META_DESCRIPTION: "Meta description",
-  SET_CANONICAL: "Set canonical",
-  ADD_H1: "Add H1",
-  ADD_ALT_TEXT: "Add alt text",
-  SET_HTML_LANG: "Set HTML lang",
-}
 
-function formatActionType(type: string): string {
-  return ACTION_TYPE_LABELS[type] || type.replaceAll("_", " ").toLowerCase().replace(/^\w/, (m) => m.toUpperCase())
-}
 
 function getLastSevenDays() {
   const days: Array<{ key: string; label: string }> = []
@@ -104,7 +93,7 @@ export function DashboardOverviewTab({
             `/projects/${projectId}/actions/prioritized`,
             {
               status: "ALL",
-              limit: 100,
+              limit: 2000,
               offset: 0,
             },
           ),
@@ -222,11 +211,6 @@ export function DashboardOverviewTab({
   const priorityTicks = makeIntTicks(maxPriorityCount)
   const typeTicks = makeIntTicks(maxTypeCount)
 
-  const quickWins = useMemo(
-    () => [...proposedActions].sort((a, b) => b.priority_score - a.priority_score).slice(0, 5),
-    [proposedActions],
-  )
-
   const topActions = useMemo(
     () => [...proposedActions].sort((a, b) => b.priority_score - a.priority_score).slice(0, 10),
     [proposedActions],
@@ -302,7 +286,7 @@ export function DashboardOverviewTab({
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className={`text-4xl font-bold ${healthScoreLoaded ? healthColorClass : "text-muted-foreground"}`}>
+                  <span className={`text-4xl font-bold font-data ${healthScoreLoaded ? healthColorClass : "text-muted-foreground"}`}>
                     {healthScoreLoaded ? healthScore : "--"}
                   </span>
                   <span className="text-xs text-muted-foreground">/100</span>
@@ -350,7 +334,7 @@ export function DashboardOverviewTab({
                 <Zap className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold">{proposedActions.length}</div>
+                <div className="text-3xl font-bold font-data">{proposedActions.length}</div>
                 <p className="text-xs text-muted-foreground">Waiting for your approval</p>
               </CardContent>
             </Card>
@@ -373,7 +357,7 @@ export function DashboardOverviewTab({
                 <CheckCircle2 className="h-4 w-4 text-green-600" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold">{approvedActions.length}</div>
+                <div className="text-3xl font-bold font-data">{approvedActions.length}</div>
                 <p className="text-xs text-muted-foreground">Validated and ready to push live</p>
               </CardContent>
             </Card>
@@ -396,7 +380,7 @@ export function DashboardOverviewTab({
                 <TrendingUp className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold">{appliedActions.length}</div>
+                <div className="text-3xl font-bold font-data">{appliedActions.length}</div>
                 <p className="text-xs text-muted-foreground">Already live on your site</p>
               </CardContent>
             </Card>
@@ -423,7 +407,7 @@ export function DashboardOverviewTab({
                 <MousePointerClick className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold">{totalClicks.toLocaleString()}</div>
+                <div className="text-3xl font-bold font-data">{totalClicks.toLocaleString()}</div>
                 <p className="text-xs text-muted-foreground">Traffic tied to these recommendations</p>
               </CardContent>
             </Card>
@@ -446,7 +430,7 @@ export function DashboardOverviewTab({
                 <Eye className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold">{totalImpressions.toLocaleString()}</div>
+                <div className="text-3xl font-bold font-data">{totalImpressions.toLocaleString()}</div>
                 <p className="text-xs text-muted-foreground">Search exposure on impacted pages</p>
               </CardContent>
             </Card>
@@ -469,8 +453,8 @@ export function DashboardOverviewTab({
                 <FileText className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold">{pagesCovered}</div>
-                <p className="text-xs text-muted-foreground">Average impact score: {avgPriority}</p>
+                <div className="text-3xl font-bold font-data">{pagesCovered}</div>
+                <p className="text-xs text-muted-foreground">Average impact score: <span className="font-data">{avgPriority}</span></p>
               </CardContent>
             </Card>
           </>
@@ -593,13 +577,15 @@ export function DashboardOverviewTab({
                 <Skeleton key={i} className="h-10 w-full" />
               ))}
             </div>
-          ) : quickWins.length === 0 ? (
+          ) : displayedTopActions.length === 0 ? (
             <div className="rounded-md border border-border bg-muted/20 p-4 text-sm text-muted-foreground">
-              No opportunities yet. Run a site scan to generate recommendations.
+              {selectedTypeFilter
+                ? `No opportunities of type "${formatActionType(selectedTypeFilter)}" found.`
+                : "No opportunities yet. Run a site scan to generate recommendations."}
             </div>
           ) : (
             <div className="space-y-3">
-              {quickWins.map((action) => (
+              {displayedTopActions.slice(0, 5).map((action) => (
                 <button
                   key={action.id}
                   onClick={() => onActionClick?.(action)}

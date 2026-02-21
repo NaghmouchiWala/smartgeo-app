@@ -150,13 +150,13 @@ export function DashboardPagesTab({
 
         const pageResPromise = fetchJSON<PagesResponse>("/pages/", {
           project_id: projectId,
-          limit: 100,
+          limit: 500,
           offset: 0,
         })
 
         const auditResPromise = fetchJSON<AuditsResponse>("/audit/", {
           project_id: projectId,
-          limit: 100,
+          limit: 500,
           offset: 0,
           include_details: false,
         })
@@ -165,7 +165,7 @@ export function DashboardPagesTab({
           `/projects/${projectId}/actions/prioritized`,
           {
             status: "ALL",
-            limit: 100,
+            limit: 500,
             offset: 0,
           },
         )
@@ -337,7 +337,7 @@ export function DashboardPagesTab({
                 <CheckCircle2 className="h-4 w-4 text-green-600" />
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold text-green-600">{goodCount}</div>
+                <div className="text-2xl font-bold font-data text-green-600">{goodCount}</div>
                 <p className="text-xs text-muted-foreground">Score 80+</p>
               </CardContent>
             </Card>
@@ -348,7 +348,7 @@ export function DashboardPagesTab({
                 <AlertTriangle className="h-4 w-4 text-amber-600" />
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold text-amber-600">{warningCount}</div>
+                <div className="text-2xl font-bold font-data text-amber-600">{warningCount}</div>
                 <p className="text-xs text-muted-foreground">Score 60-79</p>
               </CardContent>
             </Card>
@@ -359,7 +359,7 @@ export function DashboardPagesTab({
                 <AlertCircle className="h-4 w-4 text-red-600" />
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold text-red-600">{criticalCount}</div>
+                <div className="text-2xl font-bold font-data text-red-600">{criticalCount}</div>
                 <p className="text-xs text-muted-foreground">Score {'<'} 60</p>
               </CardContent>
             </Card>
@@ -457,15 +457,15 @@ export function DashboardPagesTab({
                             </Badge>
                           </td>
                           <td className="px-2 py-3 text-right">
-                            <span className={`text-lg font-bold ${getScoreColor(page.seo_score)}`}>{page.seo_score}</span>
+                            <span className={`text-lg font-bold font-data ${getScoreColor(page.seo_score)}`}>{page.seo_score}</span>
                           </td>
-                          <td className="hidden px-2 py-3 text-right font-medium lg:table-cell">
+                          <td className="hidden px-2 py-3 text-right font-medium font-data tabular-nums lg:table-cell">
                             {page.clicks.toLocaleString()}
                           </td>
-                          <td className="hidden px-2 py-3 text-right lg:table-cell">
+                          <td className="hidden px-2 py-3 text-right font-data tabular-nums lg:table-cell">
                             {page.impressions.toLocaleString()}
                           </td>
-                          <td className="hidden px-2 py-3 text-right md:table-cell">
+                          <td className="hidden px-2 py-3 text-right font-data tabular-nums md:table-cell">
                             {page.position > 0 ? page.position.toFixed(1) : "--"}
                           </td>
                           <td className="hidden px-2 py-3 text-right lg:table-cell">
@@ -487,7 +487,9 @@ export function DashboardPagesTab({
               {totalPages > 1 ? (
                 <div className="mt-4 flex items-center justify-between border-t border-border pt-4">
                   <p className="text-xs text-muted-foreground">
-                    Page {safePage} of {totalPages} ({filteredPages.length} total)
+                    Page <span className="font-data tabular-nums">{safePage}</span> of{" "}
+                    <span className="font-data tabular-nums">{totalPages}</span>{" "}
+                    (<span className="font-data tabular-nums">{filteredPages.length}</span> total)
                   </p>
                   <div className="flex gap-1">
                     <Button
@@ -498,20 +500,26 @@ export function DashboardPagesTab({
                     >
                       <ChevronLeft className="h-4 w-4" />
                     </Button>
-                    {Array.from({ length: Math.min(totalPages, 5) }, (_, i) => {
-                      const pageNumber = i + 1
-                      return (
-                        <Button
-                          key={pageNumber}
-                          variant={safePage === pageNumber ? "default" : "outline"}
-                          size="sm"
-                          onClick={() => setCurrentPage(pageNumber)}
-                          className="w-8"
-                        >
-                          {pageNumber}
-                        </Button>
-                      )
-                    })}
+                    {(() => {
+                      const windowSize = 5
+                      let start = Math.max(1, safePage - Math.floor(windowSize / 2))
+                      const end = Math.min(totalPages, start + windowSize - 1)
+                      start = Math.max(1, end - windowSize + 1)
+                      return Array.from({ length: end - start + 1 }, (_, i) => {
+                        const pageNumber = start + i
+                        return (
+                          <Button
+                            key={pageNumber}
+                            variant={safePage === pageNumber ? "default" : "outline"}
+                            size="sm"
+                            onClick={() => setCurrentPage(pageNumber)}
+                            className="w-8 font-data tabular-nums"
+                          >
+                            {pageNumber}
+                          </Button>
+                        )
+                      })
+                    })()}
                     <Button
                       variant="outline"
                       size="sm"

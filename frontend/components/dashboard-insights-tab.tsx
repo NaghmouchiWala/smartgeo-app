@@ -141,7 +141,7 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
                 <Eye className="h-4 w-4 text-chart-1" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold">{totalImpressions.toLocaleString()}</div>
+                <div className="text-3xl font-bold font-data">{totalImpressions.toLocaleString()}</div>
                 <p className="mt-1 text-xs text-muted-foreground">Total times your pages appeared</p>
               </CardContent>
             </Card>
@@ -152,7 +152,7 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
                 <MousePointerClick className="h-4 w-4 text-chart-2" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold">{totalClicks.toLocaleString()}</div>
+                <div className="text-3xl font-bold font-data">{totalClicks.toLocaleString()}</div>
                 <p className="mt-1 text-xs text-muted-foreground">Estimated clicks from search</p>
               </CardContent>
             </Card>
@@ -163,7 +163,7 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
                 <TrendingUp className="h-4 w-4 text-chart-3" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold">{avgCtr}%</div>
+                <div className="text-3xl font-bold font-data">{avgCtr}%</div>
                 <p className="mt-1 text-xs text-muted-foreground">How often impressions become visits</p>
               </CardContent>
             </Card>
@@ -174,7 +174,7 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
                 <Target className="h-4 w-4 text-chart-4" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold">{avgPosition}</div>
+                <div className="text-3xl font-bold font-data">{avgPosition}</div>
                 <p className="mt-1 text-xs text-muted-foreground">Average position in search results</p>
               </CardContent>
             </Card>

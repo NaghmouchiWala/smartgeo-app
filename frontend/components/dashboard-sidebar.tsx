@@ -27,6 +27,7 @@ interface SidebarProps {
   onLogout: () => void
   mobileOpen?: boolean
   onMobileClose?: () => void
+  refreshTrigger?: number
 }
 
 interface CountsResponse {
@@ -54,6 +55,7 @@ export function DashboardSidebar({
   onLogout,
   mobileOpen,
   onMobileClose,
+  refreshTrigger = 0,
 }: SidebarProps) {
   const [counts, setCounts] = useState<{ pending: number; pages: number }>({ pending: 0, pages: 0 })
 
@@ -76,7 +78,7 @@ export function DashboardSidebar({
     }
 
     void loadCounts()
-  }, [projectId])
+  }, [projectId, refreshTrigger])
 
   const sidebarContent = (
     <>

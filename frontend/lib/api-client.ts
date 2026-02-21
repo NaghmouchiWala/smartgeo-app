@@ -1,4 +1,4 @@
-import { getToken } from './auth'
+import { getToken, logout } from './auth'
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://127.0.0.1:8000'
 
@@ -7,6 +7,7 @@ export interface FetchOptions {
   headers?: Record<string, string>
   body?: unknown
   timeoutMs?: number
+  autoLogoutOn401?: boolean
 }
 
 export interface ApiResponse<T> {
@@ -59,6 +60,19 @@ export async function fetchJSON<T>(
     })
 
     if (!response.ok) {
+      // Auto-logout on 401 Unauthorized
+      if (response.status === 401 && options?.autoLogoutOn401 !== false) {
+        logout()
+        if (typeof window !== 'undefined') {
+          window.location.href = '/login'
+        }
+        return {
+          data: null,
+          error: 'Session expired. Please log in again.',
+          status: 401,
+        }
+      }
+
       const errorText = await response.text()
       return {
         data: null,
