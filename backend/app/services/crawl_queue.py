@@ -187,7 +187,7 @@ def transition_url_state(
     now = _utc_now()
     payload = {"state": state, "updated_at": now}
     if extra:
-        payload.update(extra)
+        payload |= extra
     if keep_lock:
         payload["locked_until"] = now + timedelta(seconds=URL_LOCK_SECONDS)
         payload["locked_by"] = worker_id
@@ -261,7 +261,7 @@ def mark_skipped(
         "locked_until": None,
     }
     if extra:
-        payload.update(extra)
+        payload |= extra
     _col(db).update_one({"job_id": job_id, "url_key": url_key}, {"$set": payload})
 
 

@@ -25,9 +25,7 @@ def _flatten_jsonld(data: object) -> list[dict]:
     if isinstance(data, dict):
         graph = data.get("@graph")
         if isinstance(graph, list):
-            for node in graph:
-                if isinstance(node, dict):
-                    items.append(node)
+            items.extend(node for node in graph if isinstance(node, dict))
             return items
 
         items.append(data)
@@ -199,9 +197,7 @@ def extract_features(html: str, url: str) -> dict:
                 if isinstance(ctx, str):
                     jsonld_contexts.append(ctx)
                 elif isinstance(ctx, list):
-                    for c in ctx:
-                        if isinstance(c, str):
-                            jsonld_contexts.append(c)
+                    jsonld_contexts.extend(c for c in ctx if isinstance(c, str))
                 elif isinstance(ctx, dict):
                     jsonld_contexts.append(json.dumps(ctx, ensure_ascii=False))
 
@@ -214,17 +210,13 @@ def extract_features(html: str, url: str) -> dict:
                 if isinstance(ctx, str):
                     jsonld_contexts.append(ctx)
                 elif isinstance(ctx, list):
-                    for c in ctx:
-                        if isinstance(c, str):
-                            jsonld_contexts.append(c)
+                    jsonld_contexts.extend(c for c in ctx if isinstance(c, str))
                 elif isinstance(ctx, dict):
                     jsonld_contexts.append(json.dumps(ctx, ensure_ascii=False))
 
                 t = obj.get("@type")
                 if isinstance(t, list):
-                    for x in t:
-                        if isinstance(x, str):
-                            jsonld_types.append(x)
+                    jsonld_types.extend(x for x in t if isinstance(x, str))
                 elif isinstance(t, str):
                     jsonld_types.append(t)
         except Exception:

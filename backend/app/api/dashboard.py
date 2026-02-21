@@ -10,6 +10,8 @@ from app.services.actions import (
     STATUS_APPROVED,
     STATUS_PROPOSED,
     STATUS_REJECTED,
+    count_actions,
+    count_actions_by_status,
     list_actions_with_priority,
 )
 from app.services.auth import get_current_user
@@ -44,7 +46,7 @@ def _updated_at_for_sort(value: object) -> datetime:
 def project_prioritized_actions(
     project_id: str,
     status: str | None = Query(default=None, description="Filter by status (default: PROPOSED, use ALL for all statuses)"),
-    limit: int = Query(default=20, ge=1, le=1000),
+    limit: int = Query(default=20, ge=1, le=5000),
     offset: int = Query(default=0, ge=0),
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
@@ -55,7 +57,7 @@ def project_prioritized_actions(
         raise HTTPException(status_code=422, detail="Invalid status")
 
     if status == "ALL":
-        per_status_limit = max(limit + offset, 100)
+        per_status_limit = max(limit + offset, 1000)
         all_items = []
         for allowed_status in _ALLOWED_STATUSES:
             all_items.extend(
@@ -74,6 +76,7 @@ def project_prioritized_actions(
             reverse=True,
         )
         items = all_items[offset : offset + limit]
+        total = count_actions(project_id)
     else:
         items = list_actions_with_priority(
             status=status,
@@ -81,9 +84,14 @@ def project_prioritized_actions(
             limit=limit,
             offset=offset,
         )
+        total = count_actions(project_id, status=status or STATUS_PROPOSED)
+
+    status_counts = count_actions_by_status(project_id)
 
     return {
         "items": isoify(items),
+        "total": total,
+        "status_counts": status_counts,
         "limit": limit,
         "offset": offset,
         "status": status or STATUS_PROPOSED,

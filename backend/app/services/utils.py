@@ -156,9 +156,7 @@ def normalize_url(url: str, default_scheme: str = "https") -> str:
     query = parsed.query
     
     # Reconstruct
-    normalized = urlunparse((scheme, netloc, path, parsed.params, query, fragment))
-    
-    return normalized
+    return urlunparse((scheme, netloc, path, parsed.params, query, fragment))
 
 
 # --- ObjectId validation ---

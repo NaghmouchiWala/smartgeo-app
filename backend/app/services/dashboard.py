@@ -149,12 +149,13 @@ def get_project_pages_snapshot(
 
     page_ids = [str(doc["_id"]) for doc in raw_pages]
 
-    audits_map: dict[str, dict[str, Any]] = {}
-    for audit in _audits_col(db).find(
-        {"project_id": project_id, "page_id": {"$in": page_ids}},
-        {"page_id": 1, "score": 1, "issues": 1},
-    ):
-        audits_map[audit.get("page_id")] = audit
+    audits_map: dict[str, dict[str, Any]] = {
+        audit.get("page_id"): audit
+        for audit in _audits_col(db).find(
+            {"project_id": project_id, "page_id": {"$in": page_ids}},
+            {"page_id": 1, "score": 1, "issues": 1},
+        )
+    }
 
     features_map: dict[str, str] = {}
     for feature in _features_col(db).find(
@@ -165,12 +166,13 @@ def get_project_pages_snapshot(
         if isinstance(title, str) and title.strip():
             features_map[feature.get("page_id")] = title.strip()
 
-    gsc_map: dict[str, dict[str, Any]] = {}
-    for metrics in _gsc_latest_col(db).find(
-        {"project_id": project_id, "page_id": {"$in": page_ids}},
-        {"page_id": 1, "clicks": 1, "impressions": 1, "position": 1},
-    ):
-        gsc_map[metrics.get("page_id")] = metrics
+    gsc_map: dict[str, dict[str, Any]] = {
+        metrics.get("page_id"): metrics
+        for metrics in _gsc_latest_col(db).find(
+            {"project_id": project_id, "page_id": {"$in": page_ids}},
+            {"page_id": 1, "clicks": 1, "impressions": 1, "position": 1},
+        )
+    }
 
     proposed_counts: Counter[str] = Counter()
     pipeline = [
@@ -424,14 +426,13 @@ def get_project_insights_performance(
     avg_position = round(sum(position_values) / len(position_values), 2) if position_values else 0.0
 
     page_count = max(len(pages), 1)
-    visible_pages = sum(1 for item in gsc_latest if float(item.get("impressions") or 0) > 0)
+    visible_pages = sum(bool(float(item.get("impressions") or 0) > 0)
+                    for item in gsc_latest)
     avg_visibility = round((visible_pages / page_count) * 100, 1)
 
     today = datetime.now(UTC).date()
-    week_starts = []
     current_week_monday = today - timedelta(days=today.weekday())
-    for i in range(3, -1, -1):
-        week_starts.append(current_week_monday - timedelta(weeks=i))
+    week_starts = [current_week_monday - timedelta(weeks=i) for i in range(3, -1, -1)]
     weekly_map = _aggregate_weekly_gsc_history(project_id=project_id, week_starts=week_starts, db=db)
 
     weekly_performance = []
@@ -575,17 +576,16 @@ def get_project_audit_summary(
             if page_id:
                 item["affected_pages"].add(page_id)
 
-    issue_details = []
-    for grouped_issue in grouped.values():
-        issue_details.append(
-            {
-                "id": grouped_issue["id"],
-                "type": grouped_issue["type"],
-                "severity": grouped_issue["severity"],
-                "affected_pages": len(grouped_issue["affected_pages"]),
-                "description": grouped_issue["description"],
-            }
-        )
+    issue_details = [
+        {
+            "id": grouped_issue["id"],
+            "type": grouped_issue["type"],
+            "severity": grouped_issue["severity"],
+            "affected_pages": len(grouped_issue["affected_pages"]),
+            "description": grouped_issue["description"],
+        }
+        for grouped_issue in grouped.values()
+    ]
 
     issue_details.sort(
         key=lambda item: (

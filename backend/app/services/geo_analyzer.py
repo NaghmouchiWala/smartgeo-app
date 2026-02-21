@@ -114,7 +114,7 @@ def _score_citation_readiness(
         if not _is_internal_link(href, base_host=base_host, allow_subdomains=allow_subdomains):
             external_links.append(href.lower())
 
-    trusted_count = sum(1 for link in external_links if any(domain in link for domain in trusted_domains))
+    trusted_count = sum(any(domain in link for domain in trusted_domains) for link in external_links)
     if trusted_count >= 3:
         score += 1.5
     elif trusted_count >= 1:
@@ -127,7 +127,7 @@ def _score_citation_readiness(
         score += 0.5
 
     reference_keywords = ("selon", "d'après", "according to", "study", "étude", "source:", "ref:", "reference")
-    if sum(1 for marker in reference_keywords if marker in lowered_text) >= 2:
+    if sum(marker in lowered_text for marker in reference_keywords) >= 2:
         score += 1.0
 
     if soup.find("meta", attrs={"name": "author"}):

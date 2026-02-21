@@ -190,7 +190,7 @@ def get_geo_overview(*, project_id: str, db: Optional[Database] = None) -> dict[
     ranges = [(0, 20), (20, 40), (40, 60), (60, 80), (80, 101)]
     score_distribution = []
     for low, high in ranges:
-        count = sum(1 for doc in docs if low <= int(doc.get("geo_total_score", 0)) < high)
+        count = sum(low <= int(doc.get("geo_total_score", 0)) < high for doc in docs)
         score_distribution.append({"range": f"{low}-{high - 1}", "count": count})
 
     intents_distribution = []
@@ -203,7 +203,7 @@ def get_geo_overview(*, project_id: str, db: Optional[Database] = None) -> dict[
         intent = str(row.get("_id") or "other")
         intents_distribution.append({"intent": intent, "count": int(row.get("count", 0))})
 
-    prompt_tested = sum(1 for doc in docs if int((doc.get("prompt_test") or {}).get("prompts_tested", 0)) > 0)
+    prompt_tested = sum(int((doc.get("prompt_test") or {}).get("prompts_tested", 0)) > 0 for doc in docs)
     prompt_test_coverage_ratio = round(prompt_tested / pages_analyzed, 4)
 
     updated_at = max((doc.get("updated_at") for doc in docs if doc.get("updated_at")), default=None)
@@ -257,22 +257,21 @@ def list_geo_pages(
     page_ids = [row.get("page_id") for row in rows if row.get("page_id")]
     intent_map = {doc["page_id"]: doc.get("intent", "other") for doc in nlp_col.find({"project_id": project_id, "page_id": {"$in": page_ids}}, {"page_id": 1, "intent": 1})}
 
-    items = []
-    for row in rows:
-        items.append(
-            {
-                "page_id": row.get("page_id"),
-                "url": row.get("url", ""),
-                "intent": intent_map.get(row.get("page_id"), "other"),
-                "geo_total_score": int(row.get("geo_total_score", 0)),
-                "answer_first_score": float(row.get("answer_first_score", 0.0)),
-                "citation_readiness_score": float(row.get("citation_readiness_score", 0.0)),
-                "entity_coverage_score": float(row.get("entity_coverage_score", 0.0)),
-                "freshness_score": float(row.get("freshness_score", 0.0)),
-                "structure_score": float(row.get("structure_score", 0.0)),
-                "updated_at": row.get("updated_at"),
-            }
-        )
+    items = [
+        {
+            "page_id": row.get("page_id"),
+            "url": row.get("url", ""),
+            "intent": intent_map.get(row.get("page_id"), "other"),
+            "geo_total_score": int(row.get("geo_total_score", 0)),
+            "answer_first_score": float(row.get("answer_first_score", 0.0)),
+            "citation_readiness_score": float(row.get("citation_readiness_score", 0.0)),
+            "entity_coverage_score": float(row.get("entity_coverage_score", 0.0)),
+            "freshness_score": float(row.get("freshness_score", 0.0)),
+            "structure_score": float(row.get("structure_score", 0.0)),
+            "updated_at": row.get("updated_at"),
+        }
+        for row in rows
+    ]
 
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 

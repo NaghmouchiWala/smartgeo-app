@@ -163,6 +163,52 @@ def get_action(action_id: str, db: Optional[Database] = None) -> dict | None:
     return doc
 
 
+def count_actions(
+    project_id: str,
+    status: Optional[str] = None,
+    db: Optional[Database] = None,
+) -> int:
+    """Count actions for a project, optionally filtered by status."""
+    q: dict[str, Any] = {"project_id": project_id}
+    if status:
+        q["status"] = status
+    return _col(db).count_documents(q)
+
+
+def count_actions_by_status(
+    project_id: str,
+    db: Optional[Database] = None,
+) -> dict[str, int]:
+    """Return {status: count} for all statuses in a project."""
+    pipeline = [
+        {"$match": {"project_id": project_id}},
+        {"$group": {"_id": "$status", "count": {"$sum": 1}}},
+    ]
+    result = {STATUS_PROPOSED: 0, STATUS_APPROVED: 0, STATUS_REJECTED: 0, STATUS_APPLIED: 0}
+    for doc in _col(db).aggregate(pipeline):
+        if doc["_id"] in result:
+            result[doc["_id"]] = doc["count"]
+    result["ALL"] = sum(result.values())
+    return result
+
+
+def count_actions_by_type(
+    project_id: str,
+    status: Optional[str] = None,
+    db: Optional[Database] = None,
+) -> list[dict[str, Any]]:
+    """Return [{type, count}] grouped by action type."""
+    q: dict[str, Any] = {"project_id": project_id}
+    if status:
+        q["status"] = status
+    pipeline = [
+        {"$match": q},
+        {"$group": {"_id": "$type", "count": {"$sum": 1}}},
+        {"$sort": {"count": -1}},
+    ]
+    return [{"type": doc["_id"], "count": doc["count"]} for doc in _col(db).aggregate(pipeline)]
+
+
 def list_actions(
     project_id: str,
     status: Optional[str] = None,
@@ -227,6 +273,84 @@ def reject_action(action_id: str, reason: Optional[str] = None, db: Optional[Dat
     return get_action(action_id, db=db)
 
 
+def batch_approve_actions(
+    action_ids: list[str],
+    project_id: str,
+    db: Optional[Database] = None,
+) -> dict:
+    """Approve multiple actions at once. Returns counts of updated and skipped."""
+
+    now = _utc_now()
+    total_requested = len(action_ids)
+    oids: list[Any] = []
+    seen: set[Any] = set()
+    for aid in action_ids:
+        try:
+            oid = validate_object_id(aid, "action_id")
+        except Exception:
+            continue
+        if oid in seen:
+            continue
+        seen.add(oid)
+        oids.append(oid)
+
+    if not oids:
+        return {"updated": 0, "skipped": total_requested, "total": total_requested}
+
+    # Only update actions that belong to the project and are in PROPOSED status
+    result = _col(db).update_many(
+        {
+            "_id": {"$in": oids},
+            "project_id": project_id,
+            "status": STATUS_PROPOSED,
+        },
+        {"$set": {"status": STATUS_APPROVED, "approved_at": now, "updated_at": now}},
+    )
+    updated = result.modified_count
+    return {"updated": updated, "skipped": total_requested - updated, "total": total_requested}
+
+
+def batch_reject_actions(
+    action_ids: list[str],
+    project_id: str,
+    reason: Optional[str] = None,
+    db: Optional[Database] = None,
+) -> dict:
+    """Reject multiple actions at once. Returns counts of updated and skipped."""
+
+    now = _utc_now()
+    total_requested = len(action_ids)
+    oids: list[Any] = []
+    seen: set[Any] = set()
+    for aid in action_ids:
+        try:
+            oid = validate_object_id(aid, "action_id")
+        except Exception:
+            continue
+        if oid in seen:
+            continue
+        seen.add(oid)
+        oids.append(oid)
+
+    if not oids:
+        return {"updated": 0, "skipped": total_requested, "total": total_requested}
+
+    set_fields: dict[str, Any] = {"status": STATUS_REJECTED, "rejected_at": now, "updated_at": now}
+    if reason:
+        set_fields["rejection_reason"] = reason
+
+    result = _col(db).update_many(
+        {
+            "_id": {"$in": oids},
+            "project_id": project_id,
+            "status": STATUS_PROPOSED,
+        },
+        {"$set": set_fields},
+    )
+    updated = result.modified_count
+    return {"updated": updated, "skipped": total_requested - updated, "total": total_requested}
+
+
 def list_actions_with_priority(
     project_id: str,
     status: Optional[str] = None,
@@ -250,11 +374,7 @@ def list_actions_with_priority(
     from app.services.priority_scorer import calculate_priority_score
     
     # 1) Get actions (default to PROPOSED if no status filter)
-    q: dict[str, Any] = {"project_id": project_id}  # Always filter by project
-    if status:
-        q["status"] = status
-    else:
-        q["status"] = STATUS_PROPOSED  # prioritization makes sense for pending actions
+    q: dict[str, Any] = {"project_id": project_id, "status": status or STATUS_PROPOSED}
     
     # Fetch more than (limit + offset) to allow for sorting before pagination
     fetch_limit = (limit + offset) * 2
@@ -365,6 +485,4 @@ def _infer_ease_from_action(action: dict) -> str:
     # EASY: simple text or meta changes
     easy_types = {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION", "SET_CANONICAL", "SET_HTML_LANG"}
     
-    if action_type in easy_types:
-        return "EASY"
-    return "MEDIUM"
+    return "EASY" if action_type in easy_types else "MEDIUM"

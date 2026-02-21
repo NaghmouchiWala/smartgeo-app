@@ -6,6 +6,7 @@ All endpoints are JWT-protected and require project_id for multi-tenant isolatio
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query, Depends
+from pydantic import BaseModel, Field
 from datetime import datetime
 
 from app.services.actions import (
@@ -14,6 +15,11 @@ from app.services.actions import (
     get_action,
     approve_action,
     reject_action,
+    batch_approve_actions,
+    batch_reject_actions,
+    count_actions,
+    count_actions_by_status,
+    count_actions_by_type,
     STATUS_PROPOSED,
     STATUS_APPROVED,
     STATUS_REJECTED,
@@ -42,11 +48,26 @@ def _updated_at_for_sort(value: object) -> datetime:
     return datetime.min
 
 
+@router.get("/counts")
+def get_action_counts(
+    project_id: str = Query(..., min_length=1),
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    """Fast status counts + type breakdown for a project (no full fetch)."""
+    ensure_user_has_access(current_user["id"], project_id)
+    return {
+        "project_id": project_id,
+        "by_status": count_actions_by_status(project_id),
+        "by_type": count_actions_by_type(project_id, status=STATUS_PROPOSED),
+    }
+
+
 @router.get("/prioritized")
 def list_prioritized_actions(
     project_id: str = Query(..., min_length=1, description="Project ID (required for multi-tenant)"),
     status: str | None = Query(default=None, description="Filter by status (default: PROPOSED, use ALL for all statuses)"),
-    limit: int = Query(default=20, ge=1, le=1000),
+    limit: int = Query(default=20, ge=1, le=5000),
     offset: int = Query(default=0, ge=0, description="Pagination offset"),
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
@@ -69,7 +90,7 @@ def list_prioritized_actions(
     if status and status not in _ALLOWED_STATUS_QUERY:
         raise HTTPException(status_code=422, detail="Invalid status")
     if status == "ALL":
-        per_status_limit = max(limit + offset, 100)
+        per_status_limit = max(limit + offset, 1000)
         all_items = []
         for allowed_status in _ALLOWED_STATUSES:
             all_items.extend(
@@ -88,10 +109,13 @@ def list_prioritized_actions(
             reverse=True,
         )
         items = all_items[offset : offset + limit]
+        total = count_actions(project_id)
     else:
         items = list_actions_with_priority(status=status, project_id=project_id, limit=limit, offset=offset)
+        total = count_actions(project_id, status=status or STATUS_PROPOSED)
     return {
         "items": isoify(items),
+        "total": total,
         "limit": limit,
         "offset": offset,
         "status": status or "PROPOSED",
@@ -123,6 +147,45 @@ def list_actions_endpoint(
         "status": status,
         "project_id": project_id,
     }
+
+
+# ── Batch operations ──────────────────────────────────────────────
+
+class BatchActionRequest(BaseModel):
+    project_id: str = Field(..., min_length=1)
+    action_ids: list[str] = Field(..., min_length=1, max_length=500)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+@router.post("/batch/approve")
+def batch_approve_endpoint(
+    body: BatchActionRequest,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    """Approve multiple actions at once. Only PROPOSED actions are affected."""
+    ensure_user_has_access(current_user["id"], body.project_id)
+    result = batch_approve_actions(
+        action_ids=body.action_ids,
+        project_id=body.project_id,
+    )
+    return result
+
+
+@router.post("/batch/reject")
+def batch_reject_endpoint(
+    body: BatchActionRequest,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    """Reject multiple actions at once. Only PROPOSED actions are affected."""
+    ensure_user_has_access(current_user["id"], body.project_id)
+    result = batch_reject_actions(
+        action_ids=body.action_ids,
+        project_id=body.project_id,
+        reason=body.reason,
+    )
+    return result
 
 
 
@@ -199,4 +262,5 @@ def reject_action_endpoint(
     # Now reject
     doc = reject_action(action_id, reason=reason)
     return isoify(doc)
+
 

@@ -47,9 +47,7 @@ class ActionProposal:
 
 
 def _ratio(n: int, d: int) -> float:
-    if d <= 0:
-        return 0.0
-    return n / d
+    return 0.0 if d <= 0 else n / d
 
 
 def evaluate_rules(features: dict[str, Any]) -> tuple[list[Issue], list[ActionProposal]]:
@@ -102,35 +100,34 @@ def evaluate_rules(features: dict[str, Any]) -> tuple[list[Issue], list[ActionPr
             payload={},  # suggestion later (can be filled by NLP/LLM)
             rationale="Page has no title; titles are critical for SEO and CTR.",
         ))
-    else:
-        if title_len < 15:
-            issues.append(Issue(
-                code="TITLE_TOO_SHORT",
-                severity=SEVERITY_MEDIUM,
-                message="Title is too short.",
-                evidence={"title_length": title_len, "title": title},
-                fix_hint="Expand title to be more descriptive (roughly 30–60 chars).",
-            ))
-            actions.append(ActionProposal(
-                type=ACTION_UPDATE_TITLE,
-                target=target,
-                payload={},
-                rationale="Short titles may underperform; propose improving relevance.",
-            ))
-        elif title_len > 60:
-            issues.append(Issue(
-                code="TITLE_TOO_LONG",
-                severity=SEVERITY_MEDIUM,
-                message="Title is too long (may be truncated in SERP).",
-                evidence={"title_length": title_len, "title": title},
-                fix_hint="Shorten title to ~60 chars while keeping main keywords.",
-            ))
-            actions.append(ActionProposal(
-                type=ACTION_UPDATE_TITLE,
-                target=target,
-                payload={},
-                rationale="Long titles may truncate; propose shortening.",
-            ))
+    elif title_len < 15:
+        issues.append(Issue(
+            code="TITLE_TOO_SHORT",
+            severity=SEVERITY_MEDIUM,
+            message="Title is too short.",
+            evidence={"title_length": title_len, "title": title},
+            fix_hint="Expand title to be more descriptive (roughly 30–60 chars).",
+        ))
+        actions.append(ActionProposal(
+            type=ACTION_UPDATE_TITLE,
+            target=target,
+            payload={},
+            rationale="Short titles may underperform; propose improving relevance.",
+        ))
+    elif title_len > 60:
+        issues.append(Issue(
+            code="TITLE_TOO_LONG",
+            severity=SEVERITY_MEDIUM,
+            message="Title is too long (may be truncated in SERP).",
+            evidence={"title_length": title_len, "title": title},
+            fix_hint="Shorten title to ~60 chars while keeping main keywords.",
+        ))
+        actions.append(ActionProposal(
+            type=ACTION_UPDATE_TITLE,
+            target=target,
+            payload={},
+            rationale="Long titles may truncate; propose shortening.",
+        ))
 
     # Meta description
     if not meta_desc:
@@ -147,35 +144,34 @@ def evaluate_rules(features: dict[str, Any]) -> tuple[list[Issue], list[ActionPr
             payload={},
             rationale="Meta description impacts CTR; propose adding one.",
         ))
-    else:
-        if meta_desc_len < 50:
-            issues.append(Issue(
-                code="META_DESCRIPTION_TOO_SHORT",
-                severity=SEVERITY_LOW,
-                message="Meta description is too short.",
-                evidence={"meta_description_length": meta_desc_len, "meta_description": meta_desc},
-                fix_hint="Expand description to ~70–160 chars with a clear value proposition.",
-            ))
-            actions.append(ActionProposal(
-                type=ACTION_UPDATE_META_DESCRIPTION,
-                target=target,
-                payload={},
-                rationale="Short descriptions may reduce CTR; propose improvement.",
-            ))
-        elif meta_desc_len > 160:
-            issues.append(Issue(
-                code="META_DESCRIPTION_TOO_LONG",
-                severity=SEVERITY_LOW,
-                message="Meta description is too long (may be truncated).",
-                evidence={"meta_description_length": meta_desc_len, "meta_description": meta_desc},
-                fix_hint="Shorten description to ~70–160 chars.",
-            ))
-            actions.append(ActionProposal(
-                type=ACTION_UPDATE_META_DESCRIPTION,
-                target=target,
-                payload={},
-                rationale="Long descriptions may truncate; propose shortening.",
-            ))
+    elif meta_desc_len < 50:
+        issues.append(Issue(
+            code="META_DESCRIPTION_TOO_SHORT",
+            severity=SEVERITY_LOW,
+            message="Meta description is too short.",
+            evidence={"meta_description_length": meta_desc_len, "meta_description": meta_desc},
+            fix_hint="Expand description to ~70–160 chars with a clear value proposition.",
+        ))
+        actions.append(ActionProposal(
+            type=ACTION_UPDATE_META_DESCRIPTION,
+            target=target,
+            payload={},
+            rationale="Short descriptions may reduce CTR; propose improvement.",
+        ))
+    elif meta_desc_len > 160:
+        issues.append(Issue(
+            code="META_DESCRIPTION_TOO_LONG",
+            severity=SEVERITY_LOW,
+            message="Meta description is too long (may be truncated).",
+            evidence={"meta_description_length": meta_desc_len, "meta_description": meta_desc},
+            fix_hint="Shorten description to ~70–160 chars.",
+        ))
+        actions.append(ActionProposal(
+            type=ACTION_UPDATE_META_DESCRIPTION,
+            target=target,
+            payload={},
+            rationale="Long descriptions may truncate; propose shortening.",
+        ))
 
     # Canonical
     if not canonical:

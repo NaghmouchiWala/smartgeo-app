@@ -43,10 +43,7 @@ def is_host_in_scope(host: str, allowed_hosts: set[str], allow_subdomains: bool)
         return True
     if not allow_subdomains:
         return False
-    for allowed in allowed_hosts:
-        if candidate == allowed or candidate.endswith(f".{allowed}"):
-            return True
-    return False
+    return any(candidate == allowed or candidate.endswith(f".{allowed}") for allowed in allowed_hosts)
 
 
 def _is_tracking_param(key: str) -> bool:

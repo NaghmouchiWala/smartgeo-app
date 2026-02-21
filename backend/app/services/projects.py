@@ -149,18 +149,17 @@ def list_projects_for_user(user_id: str, db: Optional[Database] = None) -> list[
         sort=[("created_at", -1)],
     )
     
-    projects = []
-    for doc in cursor:
-        projects.append({
+    return [
+        {
             "id": str(doc["_id"]),
             "name": doc["name"],
             "base_url": doc["base_url"],
             "owner_user_id": doc["owner_user_id"],
             "created_at": doc["created_at"],
             "updated_at": doc["updated_at"],
-        })
-    
-    return projects
+        }
+        for doc in cursor
+    ]
 
 
 def get_project(project_id: str, db: Optional[Database] = None) -> dict | None:

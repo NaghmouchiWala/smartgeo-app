@@ -79,18 +79,12 @@ def _clean_truncated_sentence(text: str) -> str:
         return text
 
     # Try to cut at last punctuation
-    cut_at = -1
-    for i in range(len(text) - 1, -1, -1):
-        if _PUNCTUATION_RE.search(text[i]):
-            cut_at = i
-            break
+    cut_at = next((i for i in range(len(text) - 1, -1, -1) if _PUNCTUATION_RE.search(text[i])), -1)
 
     if cut_at != -1:
         text = text[: cut_at + 1]
-    else:
-        # Fallback: cut at last space
-        if " " in text:
-            text = text.rsplit(" ", 1)[0]
+    elif " " in text:
+        text = text.rsplit(" ", 1)[0]
 
     text = text.rstrip(" ,;:")
     if text and text[-1] not in ".!?":

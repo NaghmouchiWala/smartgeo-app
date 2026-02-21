@@ -73,10 +73,7 @@ def compute_score(issues: list[dict[str, Any]]) -> tuple[int, dict[str, Any]]:
         score -= p
 
     # clamp
-    if score < 0:
-        score = 0
-    if score > 100:
-        score = 100
+    score = max(0, min(score, 100))
 
     score_breakdown = {
         "base": 100,
@@ -103,8 +100,7 @@ def run_audit(features: dict[str, Any]) -> dict[str, Any]:
 
     # Enrich payloads deterministically (no AI)
     for a in actions:
-        a_type = a.get("type")
-        if a_type:
+        if a_type := a.get("type"):
             a["payload"] = build_action_payload(a_type, features) or a.get("payload") or {}
 
     score, score_breakdown = compute_score(issues)
