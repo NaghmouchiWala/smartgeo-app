@@ -11,6 +11,7 @@ from app.services.execution_engine import (
     STATUS_APPLIED,
     STATUS_APPLY_FAILED,
     STATUS_DRY_RUN_OK,
+    STATUS_SCHEDULED,
     STATUS_ROLLED_BACK,
     STATUS_ROLLBACK_CONFLICT,
     STATUS_SKIPPED_UNSUPPORTED,
@@ -494,3 +495,142 @@ async def test_double_apply_atomic_claim_skips_when_already_claimed():
 
     payload = await engine.execute([action_id])
     assert payload["results"][0]["status"] == "SKIPPED_ALREADY_CLAIMED"
+
+
+@pytest.mark.anyio
+async def test_schedule_action_success():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id)
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=_FakeCmsClient())
+    future_date = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=2)
+
+    payload = await engine.schedule([action_id], future_date)
+    assert payload["results"][0]["status"] == STATUS_SCHEDULED
+
+    db = get_db()
+    action = db["actions"].find_one({"_id": ObjectId(action_id)})
+    assert action["status"] == "APPROVED"
+
+    execution = db["action_executions"].find_one({"action_id": action_id, "status": STATUS_SCHEDULED})
+    assert execution is not None
+    assert "scheduled_at" in execution
+    assert execution["scheduled_at"].replace(tzinfo=None) == future_date.replace(tzinfo=None)
+
+
+@pytest.mark.anyio
+async def test_estimate_impact():
+    project_id = str(ObjectId())
+    page_id1 = str(ObjectId())
+    page_id2 = str(ObjectId())
+
+    action_id1 = _insert_action(project_id=project_id, page_id=page_id1)
+    action_id2 = _insert_action(project_id=project_id, page_id=page_id2)
+
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=_FakeCmsClient())
+
+    payload = await engine.estimate_impact([action_id1, action_id2])
+
+    assert payload["total_actions"] == 2
+    assert payload["pages_affected"] == 2
+    assert payload["confidence"] == "MEDIUM"
+    assert payload["estimated_traffic_change_pct"] == 1.0  # 2 actions * 0.5
+    assert payload["estimated_impressions_change"] == 300  # 2 pages * 150
+
+
+@pytest.mark.anyio
+async def test_schedule_past_datetime_raises():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id)
+
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=_FakeCmsClient())
+    past_date = datetime.now(timezone.utc) - timedelta(hours=1)
+
+    with pytest.raises(ValueError, match="must be in the future"):
+        await engine.schedule([action_id], past_date)
+
+
+@pytest.mark.anyio
+async def test_schedule_non_approved_action():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id, status="PROPOSED")
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=_FakeCmsClient())
+    future_date = datetime.now(timezone.utc) + timedelta(days=2)
+
+    payload = await engine.schedule([action_id], future_date)
+    assert payload["results"][0]["status"] == "SKIPPED_NOT_APPROVED"
+
+
+@pytest.mark.anyio
+async def test_schedule_idempotent_duplicate():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id)
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+
+    # Ensure unique index exists so DuplicateKeyError fires
+    db = get_db()
+    try:
+        db["action_executions"].create_index("execution_key", unique=True, name="ux_action_executions_execution_key")
+    except Exception:
+        pass  # index already exists
+
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=_FakeCmsClient())
+    future_date = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=2)
+
+    first = await engine.schedule([action_id], future_date)
+    assert first["results"][0]["status"] == STATUS_SCHEDULED
+
+    second = await engine.schedule([action_id], future_date)
+    assert second["results"][0]["status"] == "SKIPPED_IDEMPOTENT"
+
+
+def test_pick_due_scheduled_claims_due_only():
+    project_id = str(ObjectId())
+    now = datetime.now(timezone.utc)
+    db = get_db()
+
+    # Due (past)
+    due_id = ObjectId()
+    db["action_executions"].insert_one(
+        {
+            "_id": due_id,
+            "project_id": project_id,
+            "status": "SCHEDULED",
+            "scheduled_at": now - timedelta(minutes=5),
+            "execution_key": f"sched-due-{project_id}",
+            "created_at": now - timedelta(minutes=10),
+            "updated_at": now - timedelta(minutes=10),
+        }
+    )
+    # Future (not due)
+    future_id = ObjectId()
+    db["action_executions"].insert_one(
+        {
+            "_id": future_id,
+            "project_id": project_id,
+            "status": "SCHEDULED",
+            "scheduled_at": now + timedelta(hours=2),
+            "execution_key": f"sched-future-{project_id}",
+            "created_at": now - timedelta(minutes=10),
+            "updated_at": now - timedelta(minutes=10),
+        }
+    )
+
+    picked = ExecutionEngine.pick_due_scheduled(limit=10)
+    assert len(picked) == 1
+    assert picked[0]["id"] == str(due_id)
+
+    # The due execution should now be APPLYING
+    doc = db["action_executions"].find_one({"_id": due_id})
+    assert doc["status"] == "APPLYING"
+
+    # The future one stays SCHEDULED
+    doc_future = db["action_executions"].find_one({"_id": future_id})
+    assert doc_future["status"] == "SCHEDULED"

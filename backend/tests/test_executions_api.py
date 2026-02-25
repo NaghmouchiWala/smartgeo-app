@@ -201,3 +201,54 @@ def test_apply_triggers_zombie_cleanup(client, monkeypatch):
     )
     assert res.status_code == 200, res.text
     assert calls["count"] == 1
+
+
+def test_post_schedule_returns_results(client, monkeypatch):
+    _prepare_execution_route(monkeypatch)
+
+    async def _fake_schedule(self, action_ids, scheduled_at):
+        return {"results": [{"action_id": action_ids[0], "status": "SCHEDULED", "execution_id": "exec-3", "error": None}]}
+
+    monkeypatch.setattr("app.api.executions.ExecutionEngine.schedule", _fake_schedule)
+
+    auth = _signup(client, name="Exec Schedule", email="exec_schedule@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="Exec Schedule Project", base_url="https://example.com")
+    action_id = str(ObjectId())
+
+    res = client.post(
+        f"/projects/{project_id}/executions/schedule",
+        headers=_auth_headers(auth["access_token"]),
+        json={
+            "action_ids": [action_id],
+            "scheduled_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["results"][0]["status"] == "SCHEDULED"
+
+
+def test_get_impact_estimate_returns_payload(client, monkeypatch):
+    _prepare_execution_route(monkeypatch)
+
+    async def _fake_estimate_impact(self, action_ids):
+        return {
+            "total_actions": len(action_ids),
+            "pages_affected": 1,
+            "estimated_traffic_change_pct": 1.5,
+            "estimated_impressions_change": 180,
+            "confidence": "MEDIUM",
+            "breakdown": [],
+        }
+
+    monkeypatch.setattr("app.api.executions.ExecutionEngine.estimate_impact", _fake_estimate_impact)
+
+    auth = _signup(client, name="Exec Impact", email="exec_impact@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="Exec Impact Project", base_url="https://example.com")
+    action_id = str(ObjectId())
+
+    res = client.get(
+        f"/projects/{project_id}/executions/impact-estimate?action_ids={action_id}",
+        headers=_auth_headers(auth["access_token"]),
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["total_actions"] == 1

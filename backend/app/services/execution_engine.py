@@ -9,6 +9,7 @@ from typing import Any, Optional
 from pymongo import DESCENDING, ReturnDocument
 from pymongo.collection import Collection
 from pymongo.database import Database
+from pymongo.errors import DuplicateKeyError
 
 from app.services.actions import STATUS_APPROVED
 from app.services.cms_connections import get_cms_mapping_by_page
@@ -20,6 +21,7 @@ COLLECTION_EXECUTIONS = "action_executions"
 COLLECTION_ACTIONS = "actions"
 
 STATUS_DRY_RUN_OK = "DRY_RUN_OK"
+STATUS_SCHEDULED = "SCHEDULED"
 STATUS_APPLYING = "APPLYING"
 STATUS_APPLIED = "APPLIED"
 STATUS_APPLY_FAILED = "APPLY_FAILED"
@@ -652,6 +654,193 @@ class ExecutionEngine:
 
         return {"execution_id": execution_id, "status": STATUS_ROLLED_BACK, "error": None}
 
+    async def schedule(self, action_ids: list[str], scheduled_at: datetime) -> dict[str, Any]:
+        scheduled_for = _normalize_datetime(scheduled_at)
+        if scheduled_for is None:
+            raise ValueError("scheduled_at must be a valid datetime")
+        if scheduled_for <= _utc_now():
+            raise ValueError("scheduled_at must be in the future")
+
+        results: list[dict[str, Any]] = []
+        for action_id in action_ids:
+            try:
+                action = self._fetch_action_for_project(action_id)
+            except ValueError as exc:
+                results.append({"action_id": action_id, "status": RESULT_ERROR, "error": str(exc)})
+                continue
+
+            if not action:
+                results.append({"action_id": action_id, "status": RESULT_ERROR, "error": "Action not found"})
+                continue
+
+            if action.get("status") != STATUS_APPROVED:
+                results.append({"action_id": str(action["id"]), "status": RESULT_SKIPPED_NOT_APPROVED, "error": None})
+                continue
+
+            action_type = str(action.get("type") or "")
+            field = _action_to_field_for_apply(action_type)
+            proposed_value = _extract_proposed_value(action)
+            schedule_key_raw = (
+                f"{self.project_id}|schedule|{action['id']}|{field or 'unsupported'}|"
+                f"{_stable_json(proposed_value)}|{scheduled_for.isoformat()}"
+            ).encode("utf-8")
+            schedule_key = hashlib.sha256(schedule_key_raw).hexdigest()
+
+            if not field:
+                doc = self._build_execution_doc(
+                    action=action,
+                    mapping=None,
+                    field="",
+                    status=STATUS_SKIPPED_UNSUPPORTED,
+                    dry_run=False,
+                    execution_key=schedule_key,
+                    error_detail=f"Unsupported action type: {action_type}",
+                )
+                inserted = self._insert_execution(doc)
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "execution_id": inserted["id"],
+                        "error": inserted.get("error_detail"),
+                    }
+                )
+                continue
+
+            mapping = self._load_mapping(str(action.get("page_id") or ""))
+            if mapping is None:
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": RESULT_ERROR,
+                        "field": field,
+                        "error": "No CMS mapping found for action page",
+                    }
+                )
+                continue
+
+            doc = self._build_execution_doc(
+                action=action,
+                mapping=mapping,
+                field=field,
+                status=STATUS_SCHEDULED,
+                dry_run=False,
+                execution_key=schedule_key,
+            )
+            doc["scheduled_at"] = scheduled_for
+
+            try:
+                inserted = self._insert_execution(doc)
+            except DuplicateKeyError:
+                existing = self._col_executions().find_one(
+                    {"project_id": self.project_id, "execution_key": schedule_key}
+                )
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": RESULT_SKIPPED_IDEMPOTENT,
+                        "execution_id": str(existing.get("_id")) if existing else None,
+                        "error": None,
+                    }
+                )
+                continue
+
+            results.append(
+                {
+                    "action_id": str(action["id"]),
+                    "status": STATUS_SCHEDULED,
+                    "execution_id": inserted["id"],
+                    "error": None,
+                }
+            )
+
+        return {"results": results}
+
+    async def estimate_impact(self, action_ids: list[str]) -> dict[str, Any]:
+        from app.services.gsc import get_gsc_metrics_bulk
+
+        total_actions = len(action_ids)
+        actions: list[dict[str, Any]] = []
+        actions_per_page: dict[str, int] = {}
+        for action_id in action_ids:
+            try:
+                action = self._fetch_action_for_project(action_id)
+            except ValueError:
+                continue
+            if action is None:
+                continue
+            actions.append(action)
+            page_id = str(action.get("page_id") or "")
+            if page_id:
+                actions_per_page[page_id] = actions_per_page.get(page_id, 0) + 1
+
+        pages_affected = len(actions_per_page)
+        estimated_traffic_change_pct = min(15.0, len(actions) * 0.5)
+        estimated_impressions_change = pages_affected * 150
+
+        page_ids = list(actions_per_page.keys())
+        metrics_map = get_gsc_metrics_bulk(page_ids, project_id=self.project_id, db=self.db) if page_ids else {}
+
+        if metrics_map:
+            gsc_bonus = 0.0
+            gsc_impressions_delta = 0
+            for page_id in page_ids:
+                metrics = metrics_map.get(page_id) or {}
+                impressions = float(metrics.get("impressions") or 0.0)
+                position = metrics.get("position")
+                if position is not None:
+                    pos = float(position)
+                    if 10 < pos <= 20:
+                        gsc_bonus += 0.4
+                    elif 4 <= pos <= 10:
+                        gsc_bonus += 0.2
+                gsc_bonus += min(0.5, impressions / 20000.0)
+                gsc_impressions_delta += int(round(impressions * 0.03))
+            estimated_traffic_change_pct = round(min(25.0, estimated_traffic_change_pct + gsc_bonus), 1)
+            estimated_impressions_change += gsc_impressions_delta
+
+        breakdown: list[dict[str, Any]] = []
+        for page_id in page_ids:
+            metrics = metrics_map.get(page_id) or {}
+            current_impressions = int(float(metrics.get("impressions") or 0.0))
+            current_position = metrics.get("position")
+            if current_position is None:
+                estimated_position_change = 0.3
+            else:
+                pos = float(current_position)
+                if 10 < pos <= 20:
+                    estimated_position_change = 1.2
+                elif 4 <= pos <= 10:
+                    estimated_position_change = 0.8
+                else:
+                    estimated_position_change = 0.4
+
+            breakdown.append(
+                {
+                    "page_id": page_id,
+                    "actions_count": actions_per_page[page_id],
+                    "current_impressions": current_impressions,
+                    "current_position": current_position,
+                    "estimated_position_change": round(estimated_position_change, 2),
+                }
+            )
+
+        if pages_affected == 0:
+            confidence = "LOW"
+        elif (len(metrics_map) / pages_affected) >= 0.7:
+            confidence = "HIGH"
+        else:
+            confidence = "MEDIUM"
+
+        return {
+            "total_actions": total_actions,
+            "pages_affected": pages_affected,
+            "estimated_traffic_change_pct": estimated_traffic_change_pct,
+            "estimated_impressions_change": estimated_impressions_change,
+            "confidence": confidence,
+            "breakdown": breakdown,
+        }
+
     def get_timeline(
         self,
         *,
@@ -725,3 +914,32 @@ class ExecutionEngine:
             },
         )
         return int(result.modified_count)
+
+    @staticmethod
+    def pick_due_scheduled(*, db: Optional[Database] = None, limit: int = 20) -> list[dict[str, Any]]:
+        """Atomically claim up to *limit* SCHEDULED executions whose scheduled_at <= now."""
+        database = db if db is not None else get_db()
+        col = database[COLLECTION_EXECUTIONS]
+        now = _utc_now()
+        claimed: list[dict[str, Any]] = []
+        for _ in range(limit):
+            doc = col.find_one_and_update(
+                {
+                    "status": STATUS_SCHEDULED,
+                    "scheduled_at": {"$lte": now},
+                },
+                {
+                    "$set": {
+                        "status": STATUS_APPLYING,
+                        "started_at": now,
+                        "updated_at": now,
+                    }
+                },
+                sort=[("scheduled_at", 1)],
+                return_document=ReturnDocument.AFTER,
+            )
+            if doc is None:
+                break
+            doc["id"] = str(doc.pop("_id"))
+            claimed.append(doc)
+        return claimed

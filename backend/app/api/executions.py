@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
@@ -22,6 +24,11 @@ class ActionIdsRequest(BaseModel):
 
 class RollbackRequest(BaseModel):
     force: bool = False
+
+
+class ScheduleRequest(BaseModel):
+    action_ids: list[str] = Field(default_factory=list)
+    scheduled_at: datetime
 
 
 def _build_engine(*, project_id: str, current_user: dict) -> ExecutionEngine:
@@ -81,6 +88,38 @@ async def apply_actions(
     engine = _build_engine(project_id=project_id, current_user=current_user)
     ExecutionEngine.cleanup_zombie_executions()
     payload = await engine.execute(body.action_ids)
+    return isoify(payload)
+
+
+@router.post("/schedule")
+async def schedule_actions(
+    project_id: str,
+    body: ScheduleRequest,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    _validate_action_ids(body.action_ids)
+    engine = _build_engine(project_id=project_id, current_user=current_user)
+    try:
+        payload = await engine.schedule(body.action_ids, body.scheduled_at)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return isoify(payload)
+
+
+@router.get("/impact-estimate")
+async def get_impact_estimate(
+    project_id: str,
+    action_ids: str = Query(..., description="Comma-separated list of action IDs"),
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    ids = [value.strip() for value in action_ids.split(",") if value.strip()]
+    _validate_action_ids(ids)
+    engine = _build_engine(project_id=project_id, current_user=current_user)
+    payload = await engine.estimate_impact(ids)
     return isoify(payload)
 
 

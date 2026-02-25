@@ -360,6 +360,11 @@ def ensure_indexes() -> None:
             unique=True,
             name="ux_action_executions_execution_key",
         )
+        action_executions.create_index(
+            [("project_id", ASCENDING), ("scheduled_at", ASCENDING)],
+            sparse=True,
+            name="ix_action_executions_project_scheduled_at_asc",
+        )
         try:
             action_executions.create_index(
                 [("created_at", ASCENDING)],

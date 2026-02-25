@@ -31,6 +31,7 @@ from app.middleware.request_id import RequestIdMiddleware
 from app.services.crawl_worker import start_crawl_worker, stop_crawl_worker
 from app.services.env import is_prod_env
 from app.services.execution_engine import ExecutionEngine
+from app.services.schedule_runner import start_schedule_runner, stop_schedule_runner
 from app.services.indexes import ensure_indexes
 from app.services.mongo import close_client, get_primary_status, ping
 from app.services.utils import get_logger
@@ -64,8 +65,14 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001
         logger.warning("Crawl worker startup failed: %s", exc)
 
+    try:
+        await start_schedule_runner()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Schedule runner startup failed: %s", exc)
+
     yield
 
+    await stop_schedule_runner()
     await stop_crawl_worker()
     await close_redis()
     close_client()
