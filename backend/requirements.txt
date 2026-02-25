@@ -10,6 +10,13 @@ lxml==5.2.2
 
 # HTTP client + HTTP/2 anti-detection
 httpx[http2]==0.28.1
+
+# Hybrid crawl: TLS impersonation fallback (bypass Cloudflare/WAF)
+curl_cffi==0.14.0
+
+# Hybrid crawl: JS rendering fallback for SPA (React/Vue)
+# After install, run:  playwright install chromium
+playwright==1.58.0
 google-auth==2.38.0
 google-auth-oauthlib==1.2.1
 google-api-python-client==2.164.0

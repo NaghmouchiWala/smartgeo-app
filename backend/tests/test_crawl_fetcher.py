@@ -144,6 +144,7 @@ async def test_fetch_page_caps_alt_host_retry_to_avoid_ping_pong(monkeypatch):
     monkeypatch.setattr(crawl_fetcher, "STATUS_RETRY_MAX_ATTEMPTS", 5)
     monkeypatch.setattr(crawl_fetcher, "STATUS_RETRY_ALT_HOST_MAX_ATTEMPTS", 1)
     monkeypatch.setattr(crawl_fetcher, "STATUS_RETRY_BACKOFF_MAX_SECONDS", 0.0)
+    monkeypatch.setattr(crawl_fetcher, "ENABLE_HYBRID_FETCH", False)
     fetcher._client = StubClient()
     monkeypatch.setattr(fetcher, "_is_allowed_by_robots", _allow)
     monkeypatch.setattr(fetcher, "_apply_politeness", _no_delay)
@@ -191,6 +192,7 @@ async def test_fetch_page_short_circuits_when_circuit_is_open(monkeypatch):
 
     fetcher._circuit_breaker = OpenBreaker()
     fetcher._client = ShouldNotCallClient()
+    monkeypatch.setattr(crawl_fetcher, "ENABLE_HYBRID_FETCH", False)
 
     result = await fetcher.fetch_page(
         url="https://example.com/fr/",

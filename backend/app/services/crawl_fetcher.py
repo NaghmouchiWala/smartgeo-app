@@ -21,8 +21,17 @@ from app.services.ssrf import assert_safe_public_http_url
 from app.services.url_policy import is_host_in_scope
 from app.services.utils import get_logger
 
+# Hybrid fetch fallback modules (isolated for feature-flagging & testing)
+from app.services import _curl_fetcher
+from app.services import _playwright_fetcher
+
 
 logger = get_logger(__name__)
+
+# ── Kill-switch for hybrid fetch (curl_cffi + playwright fallbacks) ───
+# Set ENABLE_HYBRID_FETCH=false to instantly disable all fallbacks and
+# revert to pure httpx behaviour.  Change the env-var and restart.
+ENABLE_HYBRID_FETCH = os.getenv("ENABLE_HYBRID_FETCH", "true").lower() in ("1", "true", "yes")
 
 # Legacy env-var override — if set, locks the UA to a single static string.
 # When empty (default), the fetcher rotates realistic browser profiles.
@@ -54,6 +63,28 @@ STATUS_RETRY_BACKOFF_FACTOR = max(1.0, float(os.getenv("CRAWL_STATUS_RETRY_BACKO
 STATUS_RETRY_BACKOFF_MAX_SECONDS = max(0.0, float(os.getenv("CRAWL_STATUS_RETRY_BACKOFF_MAX_SECONDS", "8")))
 
 
+# ── Thin-HTML detection thresholds ──────────────────────────────
+THIN_HTML_MIN_BYTES = int(os.getenv("THIN_HTML_MIN_BYTES", "2048"))
+_THIN_HTML_MARKERS = {"<title", "<main", "<article", "<h1"}
+
+# ── Explicit error codes for hybrid fetch ───────────────────────
+BLOCKED_BY_WAF = "BLOCKED_BY_WAF"
+JS_RENDER_REQUIRED = "JS_RENDER_REQUIRED"
+
+
+def _is_thin_html(html: str) -> bool:
+    """Return *True* when *html* looks like a JS-only shell (SPA).
+
+    Heuristic: the body is shorter than ``THIN_HTML_MIN_BYTES`` **or** it
+    contains none of the structural tags that real server-rendered pages
+    always include (``<title>``, ``<main>``, ``<article>``, ``<h1>``).
+    """
+    if len(html.encode("utf-8", errors="ignore")) < THIN_HTML_MIN_BYTES:
+        return True
+    lower = html.lower()
+    return not any(marker in lower for marker in _THIN_HTML_MARKERS)
+
+
 @dataclass
 class FetchResult:
     state: str
@@ -64,6 +95,7 @@ class FetchResult:
     html: str | None = None
     error_code: str | None = None
     error_detail: str | None = None
+    fetch_backend: str | None = None  # "httpx" | "curl_cffi" | "playwright"
 
 
 def _queryless_url(url: str) -> str | None:
@@ -215,7 +247,150 @@ class CrawlFetcher:
                 return False, "ROBOTS_DISALLOW"
         return True, err
 
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # PUBLIC ENTRY POINT — Smart cascade orchestrator
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
     async def fetch_page(
+        self,
+        *,
+        url: str,
+        allowed_hosts: set[str],
+        allow_subdomains: bool,
+        respect_robots: bool,
+    ) -> FetchResult:
+        """Smart fetch cascade: httpx → curl_cffi → Playwright.
+
+        Level 1 — **httpx** (fast, async, covers ~80 % of the web).
+        Level 2 — **curl_cffi** with TLS impersonation (bypass WAF / Cloudflare).
+        Level 3 — **Playwright** headless Chromium (JS rendering for SPA shells).
+
+        Levels 2 & 3 are only attempted when ``ENABLE_HYBRID_FETCH`` is *True*.
+        Toggle the env-var and restart to kill-switch back to pure httpx.
+        """
+        # ── Level 1: httpx ──────────────────────────────────────
+        result = await self._fetch_page_httpx(
+            url=url,
+            allowed_hosts=allowed_hosts,
+            allow_subdomains=allow_subdomains,
+            respect_robots=respect_robots,
+        )
+        result.fetch_backend = "httpx"
+
+        if not ENABLE_HYBRID_FETCH:
+            return result
+
+        # ── Level 2: curl_cffi — TLS impersonation ─────────────
+        # Trigger on WAF-related failures: explicit 403/503 OR circuit
+        # breaker tripped (SITE_PROTECTED) — curl_cffi has a different
+        # TLS fingerprint so it may succeed where httpx was blocked.
+        _CURL_TRIGGER_CODES = ("HTTP_403", "HTTP_503", "SITE_PROTECTED")
+        if (
+            result.state == "FAILED"
+            and result.error_code in _CURL_TRIGGER_CODES
+            and _curl_fetcher.is_available()
+        ):
+            logger.info(
+                "L2 curl_cffi fallback for %s (httpx got %s)",
+                result.url_fetched,
+                result.error_code,
+            )
+            try:
+                curl_headers = get_navigation_headers(
+                    self._profile, result.url_fetched, referer=None,
+                )
+                status, html, resp_hdrs = await _curl_fetcher.fetch(
+                    result.url_fetched,
+                    headers=curl_headers,
+                    timeout=MAX_FETCH_TIMEOUT_SECONDS,
+                )
+                ct = (resp_hdrs.get("content-type") or "").lower()
+                # Accept HTML even without a proper content-type header:
+                # some WAFs / servers return HTML with text/plain, empty,
+                # or missing content-type.
+                looks_like_html = (
+                    "text/html" in ct
+                    or not ct
+                    or (html.strip()[:15].lower().startswith(("<!doctype", "<html")))
+                )
+                if 200 <= status < 400 and looks_like_html and html:
+                    parsed = urlparse(result.url_fetched)
+                    host = parsed.hostname or ""
+                    await self._circuit_breaker.reset(host)
+                    result = FetchResult(
+                        state="FETCHED",
+                        url_fetched=result.url_fetched,
+                        status_code=status,
+                        content_type=ct,
+                        content_length=len(html.encode("utf-8", errors="ignore")),
+                        html=html,
+                        fetch_backend="curl_cffi",
+                    )
+                    logger.info("L2 curl_cffi succeeded for %s", result.url_fetched)
+                else:
+                    logger.info(
+                        "L2 curl_cffi also blocked for %s (status=%s)",
+                        result.url_fetched,
+                        status,
+                    )
+                    result.error_code = BLOCKED_BY_WAF
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("L2 curl_cffi error for %s: %s", result.url_fetched, exc)
+                result.error_code = BLOCKED_BY_WAF
+
+        # ── Level 3: Playwright — JS render for thin HTML (SPA) ─
+        if (
+            result.state == "FETCHED"
+            and result.html is not None
+            and _is_thin_html(result.html)
+        ):
+            if _playwright_fetcher.is_available():
+                logger.info(
+                    "L3 Playwright JS-render for %s (thin HTML detected, %d bytes)",
+                    result.url_fetched,
+                    len(result.html),
+                )
+                try:
+                    pw_status, pw_html = await _playwright_fetcher.fetch(result.url_fetched)
+                    if pw_status >= 200 and pw_html and not _is_thin_html(pw_html):
+                        result = FetchResult(
+                            state="FETCHED",
+                            url_fetched=result.url_fetched,
+                            status_code=pw_status,
+                            content_type="text/html",
+                            content_length=len(pw_html.encode("utf-8", errors="ignore")),
+                            html=pw_html,
+                            fetch_backend="playwright",
+                        )
+                        logger.info("L3 Playwright succeeded for %s", result.url_fetched)
+                    elif pw_status == 0 and not pw_html:
+                        # Playwright unavailable or all slots busy — keep original thin HTML
+                        logger.info(
+                            "L3 Playwright skipped for %s (slots full or unavailable)",
+                            result.url_fetched,
+                        )
+                        result.error_code = JS_RENDER_REQUIRED
+                    else:
+                        logger.info("L3 Playwright still thin for %s", result.url_fetched)
+                        result.error_code = JS_RENDER_REQUIRED
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("L3 Playwright error for %s: %s", result.url_fetched, exc)
+                    result.error_code = JS_RENDER_REQUIRED
+            else:
+                # Playwright not installed / Chromium broken — signal incomplete HTML
+                logger.info(
+                    "L3 Playwright not available — thin HTML kept for %s",
+                    result.url_fetched,
+                )
+                result.error_code = JS_RENDER_REQUIRED
+
+        return result
+
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    # LEVEL 1 — Pure httpx fetcher (original logic, untouched)
+    # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+    async def _fetch_page_httpx(
         self,
         *,
         url: str,
