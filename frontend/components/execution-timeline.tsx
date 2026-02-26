@@ -1,0 +1,208 @@
+"use client"
+
+import { useEffect, useState } from "react"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
+import { Loader2, Undo2, CheckCircle2, XCircle, Clock, AlertCircle } from "lucide-react"
+import { getExecutionTimeline, cancelScheduledExecution, type ExecutionTimelineEvent } from "@/lib/executions-api"
+import { formatActionType } from "@/lib/constants"
+import { RollbackDialog } from "./rollback-dialog"
+import { useToast } from "@/hooks/use-toast"
+
+interface ExecutionTimelineProps {
+  projectId: string
+  pageId?: string
+  refreshTrigger?: number
+}
+
+export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0 }: ExecutionTimelineProps) {
+  const [events, setEvents] = useState<ExecutionTimelineEvent[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [rollbackExecutionId, setRollbackExecutionId] = useState<string | null>(null)
+  const [rollbackOpen, setRollbackOpen] = useState(false)
+  const [localRefresh, setLocalRefresh] = useState(0)
+  const [cancellingId, setCancellingId] = useState<string | null>(null)
+  const { toast } = useToast()
+
+  useEffect(() => {
+    const loadTimeline = async () => {
+      setLoading(true)
+      try {
+        const res = await getExecutionTimeline(projectId, pageId)
+        setEvents(res.items)
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Failed to load timeline"
+        if (msg.includes("404") || msg.includes("CMS connection not found")) {
+          setError("No CMS connection found. Please connect your CMS to view the execution timeline.")
+        } else {
+          setError(msg)
+        }
+      } finally {
+        setLoading(false)
+      }
+    }
+    loadTimeline()
+  }, [projectId, pageId, refreshTrigger, localRefresh])
+
+  const handleRollbackClick = (executionId: string) => {
+    setRollbackExecutionId(executionId)
+    setRollbackOpen(true)
+  }
+
+  const handleRollbackSuccess = () => {
+    setLocalRefresh(prev => prev + 1)
+  }
+
+  const handleCancelClick = async (executionId: string) => {
+    setCancellingId(executionId)
+    try {
+      await cancelScheduledExecution(projectId, executionId)
+      toast({
+        title: "Scheduled execution cancelled",
+        description: "The action has been reverted to APPROVED status.",
+      })
+      setLocalRefresh(prev => prev + 1)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to cancel execution"
+      toast({
+        title: "Cancellation failed",
+        description: msg,
+        variant: "destructive",
+      })
+    } finally {
+      setCancellingId(null)
+    }
+  }
+
+  if (loading && events.length === 0) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Execution Timeline</CardTitle>
+          <CardDescription>History of applied changes</CardDescription>
+        </CardHeader>
+        <CardContent className="flex justify-center py-8">
+          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+        </CardContent>
+      </Card>
+    )
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Execution Timeline</CardTitle>
+        <CardDescription>History of applied changes {pageId ? "for this page" : "across the project"}</CardDescription>
+      </CardHeader>
+      <CardContent>
+        {error ? (
+          <div className="text-sm text-destructive p-4 bg-destructive/10 rounded-md">{error}</div>
+        ) : events.length === 0 ? (
+          <div className="text-sm text-muted-foreground text-center py-8">
+            No execution history found.
+          </div>
+        ) : (
+          <ScrollArea className="h-100 pr-4">
+            <div className="space-y-6 relative before:absolute before:inset-0 before:ml-5 before:-translate-x-px md:before:mx-auto md:before:translate-x-0 before:h-full before:w-0.5 before:bg-linear-to-b before:from-transparent before:via-border before:to-transparent">
+              {events.map((event) => {
+                const isApplied = event.status === "APPLIED"
+                const isRolledBack = event.status === "ROLLED_BACK"
+                const isFailed = event.status.includes("FAILED") || event.status === "ROLLBACK_CONFLICT"
+                const isScheduled = event.status === "SCHEDULED"
+                const isCancelled = event.status === "CANCELLED"
+
+                return (
+                  <div key={event.id} className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group is-active">
+                    <div className={`flex items-center justify-center w-10 h-10 rounded-full border-4 border-background shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2 shadow-sm ${
+                      isApplied ? "bg-emerald-500 text-white" :
+                      isRolledBack ? "bg-amber-500 text-white" :
+                      isFailed ? "bg-destructive text-white" :
+                      isScheduled ? "bg-blue-500 text-white" :
+                      isCancelled ? "bg-muted-foreground text-white" :
+                      "bg-blue-500 text-white"
+                    }`}>
+                      {isApplied ? <CheckCircle2 className="h-5 w-5" /> :
+                       isRolledBack ? <Undo2 className="h-5 w-5" /> :
+                       isFailed ? <XCircle className="h-5 w-5" /> :
+                       isCancelled ? <XCircle className="h-5 w-5" /> :
+                       <Clock className="h-5 w-5" />}
+                    </div>
+                    
+                    <div className="w-[calc(100%-4rem)] md:w-[calc(50%-2.5rem)] p-4 rounded-lg border bg-card shadow-sm">
+                      <div className="flex items-center justify-between mb-1">
+                        <div className="text-xs text-muted-foreground font-medium">
+                          {new Date(event.updated_at).toLocaleString()}
+                        </div>
+                        <Badge variant={isApplied ? "default" : isRolledBack ? "outline" : isFailed ? "destructive" : "secondary"}>
+                          {event.status}
+                        </Badge>
+                      </div>
+                      
+                      <h4 className="font-semibold text-sm mb-1">{formatActionType(event.action_type)}</h4>
+                      {!pageId && (
+                        <div className="text-xs text-muted-foreground truncate mb-2" title={event.url}>
+                          {event.url}
+                        </div>
+                      )}
+                      
+                      {event.error_detail && (
+                        <div className="text-xs text-destructive bg-destructive/10 p-2 rounded mt-2 flex items-start gap-1">
+                          <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
+                          <span>{event.error_detail}</span>
+                        </div>
+                      )}
+
+                      {isApplied && (
+                        <div className="mt-3 flex justify-end">
+                          <Button 
+                            variant="outline" 
+                            size="sm" 
+                            className="h-7 text-xs gap-1"
+                            onClick={() => handleRollbackClick(event.id)}
+                          >
+                            <Undo2 className="h-3 w-3" />
+                            Rollback
+                          </Button>
+                        </div>
+                      )}
+
+                      {isScheduled && (
+                        <div className="mt-3 flex justify-end">
+                          <Button 
+                            variant="outline" 
+                            size="sm" 
+                            className="h-7 text-xs gap-1 text-destructive hover:text-destructive hover:bg-destructive/10"
+                            onClick={() => handleCancelClick(event.id)}
+                            disabled={cancellingId === event.id}
+                          >
+                            {cancellingId === event.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <XCircle className="h-3 w-3" />
+                            )}
+                            Cancel Schedule
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </ScrollArea>
+        )}
+      </CardContent>
+
+      <RollbackDialog 
+        projectId={projectId}
+        executionId={rollbackExecutionId}
+        open={rollbackOpen}
+        onOpenChange={setRollbackOpen}
+        onSuccess={handleRollbackSuccess}
+      />
+    </Card>
+  )
+}
