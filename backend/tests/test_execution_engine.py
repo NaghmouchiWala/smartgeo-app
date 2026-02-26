@@ -634,3 +634,41 @@ def test_pick_due_scheduled_claims_due_only():
     # The future one stays SCHEDULED
     doc_future = db["action_executions"].find_one({"_id": future_id})
     assert doc_future["status"] == "SCHEDULED"
+
+
+@pytest.mark.anyio
+async def test_cancel_scheduled_success_restores_action_status():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id)
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=_FakeCmsClient())
+    future_date = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=1)
+
+    scheduled = await engine.schedule([action_id], future_date)
+    execution_id = scheduled["results"][0]["execution_id"]
+
+    db = get_db()
+    action_before = db["actions"].find_one({"_id": ObjectId(action_id)})
+    assert action_before is not None
+    assert action_before["status"] == "APPROVED"
+
+    cancelled = engine.cancel_scheduled(execution_id)
+    assert cancelled["status"] == "CANCELLED"
+
+    execution_doc = db["action_executions"].find_one({"_id": ObjectId(execution_id)})
+    assert execution_doc is not None
+    assert execution_doc["status"] == "CANCELLED"
+
+    action_after = db["actions"].find_one({"_id": ObjectId(action_id)})
+    assert action_after is not None
+    assert action_after["status"] == "APPROVED"
+
+
+def test_cancel_scheduled_raises_when_not_found():
+    project_id = str(ObjectId())
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=_FakeCmsClient())
+
+    with pytest.raises(ValueError, match="Scheduled execution not found"):
+        engine.cancel_scheduled(str(ObjectId()))

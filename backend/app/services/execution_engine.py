@@ -328,6 +328,8 @@ class ExecutionEngine:
                         "execution_id": inserted["id"],
                         "field": field,
                         "error": None,
+                        "current_value": current_value,
+                        "proposed_value": proposed_value,
                     }
                 )
             except Exception as exc:  # noqa: BLE001
@@ -894,6 +896,41 @@ class ExecutionEngine:
             row["id"] = str(row.pop("_id"))
             items.append(row)
         return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+    def cancel_scheduled(self, execution_id: str) -> dict[str, Any]:
+        execution_oid = validate_object_id(execution_id, "execution_id")
+        doc = self._col_executions().find_one_and_update(
+            {
+                "_id": execution_oid,
+                "project_id": self.project_id,
+                "status": STATUS_SCHEDULED,
+            },
+            {
+                "$set": {
+                    "status": "CANCELLED",
+                    "updated_at": _utc_now(),
+                }
+            },
+            return_document=ReturnDocument.AFTER,
+        )
+        if not doc:
+            raise ValueError("Scheduled execution not found or not in SCHEDULED state")
+        
+        # Also update the action status back to APPROVED
+        action_id = doc.get("action_id")
+        if action_id:
+            try:
+                action_oid = validate_object_id(str(action_id), "action_id")
+            except ValueError:
+                action_oid = None
+            if action_oid is not None:
+                self._col_actions().update_one(
+                    {"_id": action_oid, "project_id": self.project_id},
+                    {"$set": {"status": "APPROVED", "updated_at": _utc_now()}},
+                )
+            
+        doc["id"] = str(doc.pop("_id"))
+        return doc
 
     @staticmethod
     def cleanup_zombie_executions(*, db: Optional[Database] = None, timeout_minutes: int = 5) -> int:

@@ -52,6 +52,19 @@ def _build_engine(*, project_id: str, current_user: dict) -> ExecutionEngine:
     )
 
 
+def _build_engine_readonly(*, project_id: str, current_user: dict) -> ExecutionEngine:
+    """Build an ExecutionEngine for read-only operations (timeline, list, impact-estimate).
+    Does not require an active CMS connection since these operations only query MongoDB."""
+    connection = get_cms_connection(project_id)
+    cms_type = str((connection or {}).get("cms_type") or "wordpress")
+    return ExecutionEngine(
+        project_id=project_id,
+        user_id=current_user["id"],
+        cms_client=None,
+        cms_type=cms_type,
+    )
+
+
 def _validate_action_ids(action_ids: list[str]) -> None:
     if not action_ids or len(action_ids) > 50:
         raise HTTPException(status_code=400, detail="action_ids must contain 1..50 IDs")
@@ -118,7 +131,7 @@ async def get_impact_estimate(
     ensure_user_has_access(current_user["id"], project_id)
     ids = [value.strip() for value in action_ids.split(",") if value.strip()]
     _validate_action_ids(ids)
-    engine = _build_engine(project_id=project_id, current_user=current_user)
+    engine = _build_engine_readonly(project_id=project_id, current_user=current_user)
     payload = await engine.estimate_impact(ids)
     return isoify(payload)
 
@@ -145,6 +158,27 @@ async def rollback_execution(
     return isoify(payload)
 
 
+@router.delete("/{execution_id}/schedule")
+async def cancel_scheduled_execution(
+    project_id: str,
+    execution_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    try:
+        validate_object_id(execution_id, "execution_id")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    engine = _build_engine_readonly(project_id=project_id, current_user=current_user)
+    try:
+        payload = engine.cancel_scheduled(execution_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return isoify(payload)
+
+
 @router.get("/timeline/{page_id}")
 def timeline_by_page(
     project_id: str,
@@ -161,7 +195,7 @@ def timeline_by_page(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    engine = _build_engine(project_id=project_id, current_user=current_user)
+    engine = _build_engine_readonly(project_id=project_id, current_user=current_user)
     payload = engine.get_timeline(page_id=page_id, limit=limit, offset=offset, status=status)
     return isoify(payload)
 
@@ -183,6 +217,6 @@ def list_project_executions(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    engine = _build_engine(project_id=project_id, current_user=current_user)
+    engine = _build_engine_readonly(project_id=project_id, current_user=current_user)
     payload = engine.list_executions(limit=limit, offset=offset, status=status, page_id=page_id)
     return isoify(payload)

@@ -252,3 +252,42 @@ def test_get_impact_estimate_returns_payload(client, monkeypatch):
     )
     assert res.status_code == 200, res.text
     assert res.json()["total_actions"] == 1
+
+
+def test_delete_cancel_scheduled_returns_payload(client, monkeypatch):
+    _prepare_execution_route(monkeypatch)
+
+    def _fake_cancel_scheduled(self, execution_id):
+        return {"id": execution_id, "status": "CANCELLED"}
+
+    monkeypatch.setattr("app.api.executions.ExecutionEngine.cancel_scheduled", _fake_cancel_scheduled)
+
+    auth = _signup(client, name="Exec Cancel", email="exec_cancel@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="Exec Cancel Project", base_url="https://example.com")
+    execution_id = str(ObjectId())
+
+    res = client.delete(
+        f"/projects/{project_id}/executions/{execution_id}/schedule",
+        headers=_auth_headers(auth["access_token"]),
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "CANCELLED"
+
+
+def test_delete_cancel_scheduled_not_found_returns_404(client, monkeypatch):
+    _prepare_execution_route(monkeypatch)
+
+    def _fake_cancel_scheduled(self, execution_id):
+        raise ValueError("Scheduled execution not found or not in SCHEDULED state")
+
+    monkeypatch.setattr("app.api.executions.ExecutionEngine.cancel_scheduled", _fake_cancel_scheduled)
+
+    auth = _signup(client, name="Exec Cancel Missing", email="exec_cancel_missing@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="Exec Cancel Missing Project", base_url="https://example.com")
+    execution_id = str(ObjectId())
+
+    res = client.delete(
+        f"/projects/{project_id}/executions/{execution_id}/schedule",
+        headers=_auth_headers(auth["access_token"]),
+    )
+    assert res.status_code == 404, res.text
