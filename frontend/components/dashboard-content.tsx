@@ -54,6 +54,13 @@ interface Action {
   updated_at: string
   created_at: string
   rationale?: string
+  source?: string
+  geo_score_context?: {
+    score_key: string
+    score_value: number
+    threshold: number
+    geo_total: number
+  }
   payload?: {
     current?: string
     proposed?: string

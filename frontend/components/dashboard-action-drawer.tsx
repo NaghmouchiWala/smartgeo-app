@@ -22,6 +22,13 @@ interface Action {
   updated_at: string
   created_at: string
   rationale?: string
+  source?: string
+  geo_score_context?: {
+    score_key: string
+    score_value: number
+    threshold: number
+    geo_total: number
+  }
   payload?: {
     current?: string
     proposed?: string
@@ -183,6 +190,25 @@ export function DashboardActionDrawer({
               </p>
             </div>
           )}
+
+          {/* GEO context */}
+          {action.source === "geo_analyzer" && action.geo_score_context ? (
+            <div>
+              <label className="text-sm font-medium text-muted-foreground uppercase">GEO Context</label>
+              <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50/40 p-3 dark:border-amber-900 dark:bg-amber-950/20">
+                <p className="text-xs text-muted-foreground">
+                  Driver: <span className="font-mono">{action.geo_score_context.score_key}</span>
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Current: <span className="font-data tabular-nums">{Math.round((action.geo_score_context.score_value ?? 0) * 100)}%</span>
+                  {" "}· Threshold: <span className="font-data tabular-nums">{Math.round((action.geo_score_context.threshold ?? 0) * 100)}%</span>
+                </p>
+                <p className="text-xs text-muted-foreground mt-1">
+                  GEO Total: <span className="font-data tabular-nums">{action.geo_score_context.geo_total ?? 0}/100</span>
+                </p>
+              </div>
+            </div>
+          ) : null}
 
           {/* Current vs Proposed */}
           {action.payload && (action.payload.current || action.payload.proposed) && (

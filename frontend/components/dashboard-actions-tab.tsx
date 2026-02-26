@@ -29,6 +29,13 @@ interface Action {
   updated_at: string
   created_at: string
   rationale?: string
+  source?: string
+  geo_score_context?: {
+    score_key: string
+    score_value: number
+    threshold: number
+    geo_total: number
+  }
   payload?: {
     current?: string
     proposed?: string
@@ -573,6 +580,11 @@ function ActionRow({
               {formatActionType(action.type)}
             </Badge>
           )}
+          {action.source === "geo_analyzer" ? (
+            <Badge variant="secondary" className="shrink-0 text-[10px] uppercase tracking-wide">
+              GEO
+            </Badge>
+          ) : null}
           <StatusBadge status={action.status} className="shrink-0" />
         </div>
         <p className="truncate font-mono text-sm text-muted-foreground">{action.url.replace(/^https?:\/\//, "")}</p>

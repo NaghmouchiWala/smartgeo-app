@@ -6,6 +6,16 @@ export const ACTION_TYPE_LABELS: Record<string, string> = {
   ADD_H1: "Add missing H1",
   ADD_ALT_TEXT: "Add image alt text",
   SET_HTML_LANG: "Set page language",
+  ADD_FAQ_SCHEMA: "Add FAQ schema",
+  ADD_TLDR_SUMMARY: "Add TL;DR summary",
+  ADD_CITATION_SOURCES: "Add citation sources",
+  ADD_STATISTICS: "Add supporting statistics",
+  IMPROVE_ENTITY_COVERAGE: "Improve entity coverage",
+  ADD_STRUCTURED_DATA: "Add structured data",
+  ADD_TABLE_OF_CONTENTS: "Add table of contents",
+  ADD_DEFINITION_LIST: "Add definition list",
+  UPDATE_CONTENT_FRESHNESS: "Refresh content",
+  ADD_AUTHOR_EXPERTISE: "Add author expertise",
 }
 
 export function formatActionType(type: string): string {

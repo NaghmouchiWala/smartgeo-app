@@ -12,6 +12,8 @@ import { GeoPageDetailDrawer } from "@/components/geo-page-detail"
 import { GeoOpportunitiesTable } from "@/components/geo-opportunities-table"
 import { GeoRadarChart } from "@/components/geo-radar-chart"
 import { GeoScoreCard } from "@/components/geo-score-card"
+import { fetchJSON } from "@/lib/api-client"
+import { formatActionType } from "@/lib/constants"
 import { getGeoOpportunities, getGeoOverview, getGeoPages } from "@/lib/geo-api"
 import type { GeoOpportunity, GeoOverview, GeoPageItem, PageIntent } from "@/lib/geo-types"
 import {
@@ -28,6 +30,16 @@ import {
 } from "lucide-react"
 
 type GeoView = "overview" | "pages" | "opportunities"
+
+interface ActionSummaryItem {
+  id: string
+  type: string
+  source?: string
+}
+
+interface PrioritizedActionsResponse {
+  items: ActionSummaryItem[]
+}
 
 const PAGE_SIZE = 20
 
@@ -62,6 +74,8 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
   const [pagesTotal, setPagesTotal] = useState(0)
   const [opportunities, setOpportunities] = useState<GeoOpportunity[]>([])
   const [opportunitiesTotal, setOpportunitiesTotal] = useState(0)
+  const [geoActionsPending, setGeoActionsPending] = useState(0)
+  const [geoActionTopTypes, setGeoActionTopTypes] = useState<Array<{ type: string; count: number }>>([])
 
   const [loadingOverview, setLoadingOverview] = useState(true)
   const [loadingPages, setLoadingPages] = useState(true)
@@ -136,6 +150,34 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
     }
 
     void loadOpportunities()
+  }, [projectId])
+
+  useEffect(() => {
+    const loadGeoActionsSummary = async () => {
+      const response = await fetchJSON<PrioritizedActionsResponse>(
+        `/projects/${projectId}/actions/prioritized`,
+        { status: "PROPOSED", limit: 500, offset: 0 },
+      )
+      if (response.error || !response.data) {
+        setGeoActionsPending(0)
+        setGeoActionTopTypes([])
+        return
+      }
+      const geoItems = (response.data.items || []).filter((item) => item.source === "geo_analyzer")
+      setGeoActionsPending(geoItems.length)
+
+      const byType: Record<string, number> = {}
+      for (const item of geoItems) {
+        byType[item.type] = (byType[item.type] || 0) + 1
+      }
+      const top = Object.entries(byType)
+        .map(([type, count]) => ({ type, count }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 4)
+      setGeoActionTopTypes(top)
+    }
+
+    void loadGeoActionsSummary()
   }, [projectId])
 
   const scoreCards = useMemo(() => {
@@ -247,6 +289,32 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
               </CardContent>
             </Card>
           ) : null}
+
+          <Card>
+            <CardHeader className="pb-2">
+              <CardTitle className="text-base">GEO Actions Bridge</CardTitle>
+              <CardDescription>
+                Actions generated from low AI visibility scores and ready in Recommendations.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2">
+              <p className="text-sm">
+                Pending GEO actions:{" "}
+                <span className="font-data tabular-nums font-semibold">{geoActionsPending}</span>
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {geoActionTopTypes.length === 0 ? (
+                  <Badge variant="outline" className="text-xs">No GEO actions pending</Badge>
+                ) : (
+                  geoActionTopTypes.map((item) => (
+                    <Badge key={item.type} variant="secondary" className="text-xs">
+                      {formatActionType(item.type)} · {item.count}
+                    </Badge>
+                  ))
+                )}
+              </div>
+            </CardContent>
+          </Card>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {loadingOverview

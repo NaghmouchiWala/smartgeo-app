@@ -18,7 +18,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { CheckCircle2, Eye, Loader2, XCircle } from "lucide-react"
+import { CheckCircle2, Eye, EyeOff, Info, Loader2, XCircle } from "lucide-react"
 import { useToast } from "@/hooks/use-toast"
 import { connectCms, disconnectCms, getCmsStatus, syncCms } from "@/lib/connections-api"
 import type { CmsStatus } from "@/lib/connections-types"
@@ -44,6 +44,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
   const [baseUrl, setBaseUrl] = useState("")
   const [username, setUsername] = useState("")
   const [appPassword, setAppPassword] = useState("")
+  const [showPassword, setShowPassword] = useState(false)
 
   const loadStatus = useCallback(async () => {
     setLoading(true)
@@ -144,22 +145,32 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
     switch (status) {
       case "CONNECTED":
         return (
-          <Badge variant="outline" className="gap-1.5 border-green-600/20 bg-green-600/10 text-green-600">
-            <CheckCircle2 className="h-3 w-3" />
+          <Badge variant="outline" className="gap-1.5 border-green-200 bg-green-50 text-green-700 dark:border-green-900/50 dark:bg-green-900/20 dark:text-green-400">
+            <div className="h-2 w-2 rounded-full bg-green-500" />
             Connected
           </Badge>
         )
       case "ERROR":
         return (
-          <Badge variant="outline" className="gap-1.5 border-red-600/20 bg-red-600/10 text-red-600">
+          <Badge variant="outline" className="gap-1.5 border-red-200 bg-red-50 text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
             <XCircle className="h-3 w-3" />
             Error
           </Badge>
         )
       case "DISCONNECTED":
-        return <Badge variant="outline">Disconnected</Badge>
+        return (
+          <Badge variant="outline" className="gap-1.5 border-red-200 bg-red-50 text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
+            <div className="h-2 w-2 rounded-full bg-red-500" />
+            Disconnected
+          </Badge>
+        )
       default:
-        return <Badge variant="outline">Not Connected</Badge>
+        return (
+          <Badge variant="outline" className="gap-1.5 border-red-200 bg-red-50 text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
+            <div className="h-2 w-2 rounded-full bg-red-500" />
+            Not Connected
+          </Badge>
+        )
     }
   }
 
@@ -185,9 +196,10 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
             <>
               {(status === "NOT_CONNECTED" || status === "DISCONNECTED") && (
                 <div className="space-y-4">
-                  <Alert>
+                  <Alert className="border-none bg-blue-50 text-blue-800 dark:bg-blue-950/30 dark:text-blue-300 flex items-start gap-3">
+                    <Info className="h-4 w-4 mt-0.5 shrink-0 text-blue-600 dark:text-blue-400" />
                     <AlertDescription>
-                      This is a read-only connection for sync and preview. No content is auto-published.
+                      We require write access to apply your SEO optimizations, but absolutely no content is modified or published without your explicit click.
                     </AlertDescription>
                   </Alert>
 
@@ -222,14 +234,25 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="cms-password">Application Password</Label>
-                      <Input
-                        id="cms-password"
-                        type="password"
-                        autoComplete="current-password"
-                        placeholder="xxxx xxxx xxxx xxxx xxxx xxxx"
-                        value={appPassword}
-                        onChange={(e) => setAppPassword(e.target.value)}
-                      />
+                      <div className="relative">
+                        <Input
+                          id="cms-password"
+                          type={showPassword ? "text" : "password"}
+                          autoComplete="current-password"
+                          placeholder="xxxx xxxx xxxx xxxx xxxx xxxx"
+                          value={appPassword}
+                          onChange={(e) => setAppPassword(e.target.value)}
+                          className="pr-10 font-mono text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus:outline-none"
+                          aria-label={showPassword ? "Hide password" : "Show password"}
+                        >
+                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                        </button>
+                      </div>
                       <p className="text-xs text-muted-foreground">Create it in WordPress: Users → Profile → Application Passwords.</p>
                     </div>
                     <Button type="submit" disabled={connecting} className="gap-2">
