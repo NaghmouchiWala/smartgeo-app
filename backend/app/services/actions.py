@@ -27,6 +27,10 @@ def _col(db: Optional[Database] = None) -> Collection:
     return database[COLLECTION]
 
 
+def _database(db: Optional[Database] = None) -> Database:
+    return db if db is not None else get_db()
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -125,7 +129,9 @@ def upsert_action_proposals(
             "payload": payload,
             "fingerprint": fingerprint,
             "rationale": a.get("rationale"),
+            "source": a.get("source"),
             "source_rule": a.get("source_rule"),
+            "geo_score_context": a.get("geo_score_context"),
             "status": STATUS_PROPOSED,
             "source_audit_history_id": source_audit_history_id,
             "updated_at": now,
@@ -371,7 +377,7 @@ def list_actions_with_priority(
         status: Filter by status (default: PROPOSED)
     """
     from app.services.gsc import get_gsc_metrics_bulk
-    from app.services.priority_scorer import calculate_priority_score
+    from app.services.priority_scorer import calculate_priority_score_v2
     
     # 1) Get actions (default to PROPOSED if no status filter)
     q: dict[str, Any] = {"project_id": project_id, "status": status or STATUS_PROPOSED}
@@ -395,37 +401,68 @@ def list_actions_with_priority(
     
     # 2) Bulk fetch GSC metrics for all page_ids (avoids N+1)
     gsc_metrics_map = get_gsc_metrics_bulk(page_ids, project_id=project_id, db=db) if page_ids else {}
+    database = _database(db)
+
+    # Parallel bulk fetch for GEO and NLP signals (independent queries).
+    # Uses ThreadPoolExecutor to overlap MongoDB I/O wait.
+    def _fetch_geo() -> dict[str, dict[str, Any]]:
+        result: dict[str, dict[str, Any]] = {}
+        for item in database["geo_signals_latest"].find(
+            {"project_id": project_id, "page_id": {"$in": page_ids}},
+            {
+                "page_id": 1,
+                "geo_total_score": 1,
+                "answer_first_score": 1,
+                "citation_readiness_score": 1,
+                "entity_coverage_score": 1,
+                "freshness_score": 1,
+                "structure_score": 1,
+            },
+        ):
+            pid = item.get("page_id")
+            if pid:
+                result[str(pid)] = item
+        return result
+
+    def _fetch_nlp() -> dict[str, dict[str, Any]]:
+        result: dict[str, dict[str, Any]] = {}
+        for item in database["nlp_signals_latest"].find(
+            {"project_id": project_id, "page_id": {"$in": page_ids}},
+            {"page_id": 1, "intent": 1},
+        ):
+            pid = item.get("page_id")
+            if pid:
+                result[str(pid)] = item
+        return result
+
+    if page_ids:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            geo_future = pool.submit(_fetch_geo)
+            nlp_future = pool.submit(_fetch_nlp)
+            geo_signals_map = geo_future.result()
+            nlp_signals_map = nlp_future.result()
+    else:
+        geo_signals_map: dict[str, dict[str, Any]] = {}
+        nlp_signals_map: dict[str, dict[str, Any]] = {}
     
     # 3) Compute priority score for each action
     for doc in actions:
         page_id = doc.get("page_id")
         gsc_metrics = gsc_metrics_map.get(page_id) if page_id else None
         
-        severity = _infer_severity_from_action(doc)
-        ease = _infer_ease_from_action(doc)
-        
-        if gsc_metrics:
-            score_result = calculate_priority_score(
-                clicks=gsc_metrics.get("clicks"),
-                impressions=gsc_metrics.get("impressions"),
-                ctr=gsc_metrics.get("ctr"),
-                position=gsc_metrics.get("position"),
-                severity=severity,
-                ease_of_fix=ease,
-            )
-        else:
-            # No GSC data: use severity-only scoring (fallback)
-            score_result = calculate_priority_score(
-                clicks=0,
-                impressions=0,
-                ctr=None,
-                position=None,
-                severity=severity,
-                ease_of_fix=ease,
-            )
-        
+        geo_signals = geo_signals_map.get(str(page_id)) if page_id else None
+        nlp_signals = nlp_signals_map.get(str(page_id)) if page_id else None
+        score_result = calculate_priority_score_v2(
+            action=doc,
+            gsc_metrics=gsc_metrics,
+            geo_signals=geo_signals,
+            nlp_signals=nlp_signals,
+        )
+
         doc["priority_score"] = score_result["score"]
         doc["priority_raw"] = score_result["raw_score"]
+        doc["priority_components"] = score_result.get("components")
         doc["gsc_metrics"] = {
             "clicks": gsc_metrics.get("clicks") if gsc_metrics else None,
             "impressions": gsc_metrics.get("impressions") if gsc_metrics else None,

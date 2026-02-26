@@ -1,0 +1,284 @@
+from __future__ import annotations
+
+from app.services.geo_action_generator import (
+    MAX_GEO_ACTIONS_PER_PAGE,
+    MIN_CONTENT_WORDS,
+    generate_geo_actions,
+)
+
+
+LONG_TEXT = " ".join(["word"] * (MIN_CONTENT_WORDS + 5))
+
+
+def _base_geo_signals() -> dict:
+    return {
+        "answer_first_score": 0.8,
+        "citation_readiness_score": 0.8,
+        "entity_coverage_score": 0.8,
+        "freshness_score": 0.8,
+        "structure_score": 0.8,
+        "geo_total_score": 82,
+    }
+
+
+def _base_features() -> dict:
+    return {
+        "jsonld_types": [],
+        "jsonld_items_count": 0,
+        "links_external": 0,
+        "h1_count": 1,
+        "h2_count": 2,
+        "h3_count": 2,
+    }
+
+
+def _base_nlp() -> dict:
+    return {
+        "intent": "guide",
+        "entities": [],
+        "entity_type_counts": {},
+    }
+
+
+# ── Existing rule tests ──────────────────────────────────────────
+
+
+def test_low_answer_first_generates_faq_schema_action():
+    geo = _base_geo_signals()
+    geo["answer_first_score"] = 0.2
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=_base_features(),
+        nlp_signals=_base_nlp(),
+        clean_text=LONG_TEXT,
+    )
+    action_types = {item["type"] for item in actions}
+    assert "ADD_FAQ_SCHEMA" in action_types
+    faq_action = next(item for item in actions if item["type"] == "ADD_FAQ_SCHEMA")
+    assert faq_action["source"] == "geo_analyzer"
+    assert faq_action["geo_score_context"]["score_key"] == "answer_first_score"
+
+
+def test_low_citation_generates_sources_action():
+    geo = _base_geo_signals()
+    geo["citation_readiness_score"] = 0.2
+    features = _base_features()
+    features["links_external"] = 1
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=_base_nlp(),
+        clean_text=LONG_TEXT,
+    )
+    action_types = {item["type"] for item in actions}
+    assert "ADD_CITATION_SOURCES" in action_types
+
+
+def test_low_structure_generates_structured_data_action():
+    geo = _base_geo_signals()
+    geo["structure_score"] = 0.25
+    features = _base_features()
+    features["jsonld_items_count"] = 0
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=_base_nlp(),
+        clean_text=LONG_TEXT,
+    )
+    action_types = {item["type"] for item in actions}
+    assert "ADD_STRUCTURED_DATA" in action_types
+
+
+def test_informational_low_entity_generates_definition_list():
+    geo = _base_geo_signals()
+    geo["entity_coverage_score"] = 0.2
+    nlp = _base_nlp()
+    nlp["intent"] = "blog"
+    nlp["entities"] = [{"text": "SEO", "label": "ORG"}]
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=_base_features(),
+        nlp_signals=nlp,
+        clean_text=LONG_TEXT,
+    )
+    action_types = {item["type"] for item in actions}
+    assert "ADD_DEFINITION_LIST" in action_types
+
+
+def test_high_scores_generate_no_geo_actions():
+    actions = generate_geo_actions(
+        geo_signals=_base_geo_signals(),
+        features=_base_features(),
+        nlp_signals=_base_nlp(),
+        clean_text=LONG_TEXT,
+    )
+    assert actions == []
+
+
+# ── New guard tests ───────────────────────────────────────────────
+
+
+def test_empty_content_returns_no_actions():
+    """Pages with < MIN_CONTENT_WORDS should produce zero actions."""
+    geo = _base_geo_signals()
+    # Make every score low to guarantee rules would fire on long text
+    geo.update({
+        "answer_first_score": 0.1,
+        "citation_readiness_score": 0.1,
+        "entity_coverage_score": 0.1,
+        "freshness_score": 0.1,
+        "structure_score": 0.1,
+        "geo_total_score": 10,
+    })
+    short_text = " ".join(["word"] * (MIN_CONTENT_WORDS - 1))
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=_base_features(),
+        nlp_signals=_base_nlp(),
+        clean_text=short_text,
+    )
+    assert actions == [], f"Expected 0 actions on short page, got {len(actions)}"
+
+
+def test_actions_capped_at_max():
+    """Even when many rules fire, the output is capped at MAX_GEO_ACTIONS_PER_PAGE."""
+    geo = {
+        "answer_first_score": 0.1,
+        "citation_readiness_score": 0.1,
+        "entity_coverage_score": 0.1,
+        "freshness_score": 0.1,
+        "structure_score": 0.1,
+        "geo_total_score": 10,
+    }
+    features = {
+        "jsonld_types": [],
+        "jsonld_items_count": 0,
+        "links_external": 0,
+        "h1_count": 1,
+        "h2_count": 3,
+        "h3_count": 4,  # total headings > 5 to trigger ADD_TABLE_OF_CONTENTS
+    }
+    nlp = {
+        "intent": "guide",
+        "entities": [{"text": "A", "label": "ORG"}],
+        "entity_type_counts": {},
+    }
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=nlp,
+        clean_text=LONG_TEXT,
+    )
+    assert len(actions) <= MAX_GEO_ACTIONS_PER_PAGE
+
+
+# ── New rule-specific tests (previously untested rules) ──────────
+
+
+def test_low_answer_first_generates_tldr_summary():
+    """ADD_TLDR_SUMMARY fires when answer_first < 0.40 and no TL;DR exists."""
+    geo = _base_geo_signals()
+    geo["answer_first_score"] = 0.35  # below 0.40 but above 0.30 (no FAQ overlap)
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=_base_features(),
+        nlp_signals=_base_nlp(),
+        clean_text=LONG_TEXT,  # no "tl;dr" or "summary" near top
+    )
+    action_types = {item["type"] for item in actions}
+    assert "ADD_TLDR_SUMMARY" in action_types
+
+
+def test_low_citation_generates_statistics():
+    """ADD_STATISTICS fires when citation_readiness < 0.40 and no stats found."""
+    geo = _base_geo_signals()
+    geo["citation_readiness_score"] = 0.35  # below 0.40
+    features = _base_features()
+    features["links_external"] = 5  # enough external links, won't trigger citation_sources
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=_base_nlp(),
+        clean_text=LONG_TEXT,  # no percentages or numbers
+    )
+    action_types = {item["type"] for item in actions}
+    assert "ADD_STATISTICS" in action_types
+
+
+def test_low_entity_coverage_generates_improve_entity():
+    """IMPROVE_ENTITY_COVERAGE fires when entity_coverage < 0.30 and entities < 3."""
+    geo = _base_geo_signals()
+    geo["entity_coverage_score"] = 0.2
+    nlp = _base_nlp()
+    nlp["entities"] = [{"text": "X", "label": "ORG"}]  # < 3
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=_base_features(),
+        nlp_signals=nlp,
+        clean_text=LONG_TEXT,
+    )
+    action_types = {item["type"] for item in actions}
+    assert "IMPROVE_ENTITY_COVERAGE" in action_types
+
+
+def test_low_structure_generates_table_of_contents():
+    """ADD_TABLE_OF_CONTENTS fires when structure < 0.40 and headings_total > 5."""
+    geo = _base_geo_signals()
+    geo["structure_score"] = 0.35  # below 0.40 but above 0.30
+    features = _base_features()
+    features["h1_count"] = 1
+    features["h2_count"] = 4
+    features["h3_count"] = 3  # total = 8 > 5
+    features["jsonld_items_count"] = 1  # avoid ADD_STRUCTURED_DATA
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=_base_nlp(),
+        clean_text=LONG_TEXT,
+    )
+    action_types = {item["type"] for item in actions}
+    assert "ADD_TABLE_OF_CONTENTS" in action_types
+
+
+def test_low_freshness_generates_update_freshness():
+    """UPDATE_CONTENT_FRESHNESS fires when freshness < 0.30."""
+    geo = _base_geo_signals()
+    geo["freshness_score"] = 0.2
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=_base_features(),
+        nlp_signals=_base_nlp(),
+        clean_text=LONG_TEXT,
+    )
+    action_types = {item["type"] for item in actions}
+    assert "UPDATE_CONTENT_FRESHNESS" in action_types
+
+
+def test_low_citation_generates_author_expertise():
+    """ADD_AUTHOR_EXPERTISE fires when citation_readiness < 0.40 and no PERSON entity."""
+    geo = _base_geo_signals()
+    geo["citation_readiness_score"] = 0.35
+    features = _base_features()
+    features["links_external"] = 5  # avoid ADD_CITATION_SOURCES
+    nlp = _base_nlp()
+    nlp["entity_type_counts"] = {}  # no PERSON
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=nlp,
+        clean_text=LONG_TEXT,
+    )
+    action_types = {item["type"] for item in actions}
+    assert "ADD_AUTHOR_EXPERTISE" in action_types

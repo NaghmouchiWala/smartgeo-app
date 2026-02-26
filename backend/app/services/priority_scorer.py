@@ -4,6 +4,8 @@ Priority Score Engine — Sprint 4
 Computes a ROI-oriented priority score (0-100) for SEO actions.
 Higher score = fix this first for maximum business impact.
 
+import warnings is used to mark the legacy v1 functions as deprecated.
+
 FORMULA:
     PRIORITY_SCORE = normalize_0_100(
         (log(clicks+1) + 0.5×log(impressions+1)) × opportunity_factor × severity × ease
@@ -42,6 +44,10 @@ SEVERITY_HIGH = "HIGH"
 _OPPORTUNITY_PEAK = 8.0   # Position with highest ROI opportunity
 _OPPORTUNITY_SIGMA = 6.0  # Gaussian spread (wider = more positions considered)
 _RAW_SCORE_CAP = 15.0     # Raw score that normalizes to 100
+
+
+def _clamp01(value: float) -> float:
+    return max(0.0, min(1.0, value))
 
 
 def _opportunity_factor(position: float | int | None) -> float:
@@ -98,6 +104,168 @@ def _ease_weight(ease_of_fix: str | None) -> float:
     return 0.8
 
 
+def _extract_action_severity(action: dict[str, Any] | None) -> str | None:
+    if not action:
+        return None
+    source_rule = action.get("source_rule")
+    if isinstance(source_rule, dict):
+        raw = source_rule.get("severity")
+        if isinstance(raw, str):
+            normalized = raw.strip().upper()
+            if normalized in {SEVERITY_LOW, SEVERITY_MEDIUM, SEVERITY_HIGH}:
+                return normalized
+
+    action_type = str(action.get("type") or "")
+    if action_type in {"UPDATE_TITLE", "ADD_H1", "SET_CANONICAL", "ADD_FAQ_SCHEMA", "ADD_STRUCTURED_DATA"}:
+        return SEVERITY_HIGH
+    if action_type in {"UPDATE_META_DESCRIPTION", "SET_HTML_LANG", "ADD_CITATION_SOURCES", "UPDATE_CONTENT_FRESHNESS"}:
+        return SEVERITY_MEDIUM
+    return SEVERITY_LOW
+
+
+def _gsc_opportunity_component(gsc_metrics: dict[str, Any] | None) -> float:
+    if not gsc_metrics:
+        return 0.35
+
+    position = gsc_metrics.get("position")
+    impressions = gsc_metrics.get("impressions")
+    clicks = gsc_metrics.get("clicks")
+
+    try:
+        pos = float(position) if position is not None else None
+    except Exception:
+        pos = None
+
+    if pos is None:
+        position_factor = 0.5
+    elif pos <= 3:
+        position_factor = 0.2
+    elif pos <= 10:
+        position_factor = 0.8
+    elif pos <= 20:
+        position_factor = 1.0
+    elif pos <= 40:
+        position_factor = 0.6
+    else:
+        position_factor = 0.3
+
+    try:
+        imp = max(0.0, float(impressions or 0.0))
+    except Exception:
+        imp = 0.0
+    try:
+        clk = max(0.0, float(clicks or 0.0))
+    except Exception:
+        clk = 0.0
+
+    impressions_factor = _clamp01(math.log(imp + 1.0) / 8.0)
+    clicks_factor = _clamp01(math.log(clk + 1.0) / 6.0)
+    return _clamp01((position_factor * 0.6) + (impressions_factor * 0.25) + (clicks_factor * 0.15))
+
+
+def _geo_improvement_component(
+    action: dict[str, Any] | None,
+    geo_signals: dict[str, Any] | None,
+) -> float:
+    if geo_signals:
+        if "geo_total_score" in geo_signals:
+            try:
+                geo_total = float(geo_signals.get("geo_total_score", 0.0))
+                return _clamp01((100.0 - geo_total) / 100.0)
+            except Exception:
+                pass
+
+    context = (action or {}).get("geo_score_context") if action else None
+    if isinstance(context, dict):
+        raw_score = context.get("score_value")
+        try:
+            score_value = float(raw_score)
+            if score_value > 1.0:
+                score_value = score_value / 100.0
+            return _clamp01(1.0 - score_value)
+        except Exception:
+            pass
+
+    return 0.4
+
+
+def _freshness_component(
+    action: dict[str, Any] | None,
+    geo_signals: dict[str, Any] | None,
+) -> float:
+    if geo_signals and geo_signals.get("freshness_score") is not None:
+        try:
+            freshness = float(geo_signals.get("freshness_score", 0.0))
+            return _clamp01(1.0 - freshness)
+        except Exception:
+            pass
+
+    action_type = str((action or {}).get("type") or "")
+    if action_type == "UPDATE_CONTENT_FRESHNESS":
+        return 1.0
+    return 0.3
+
+
+def _intent_component(nlp_signals: dict[str, Any] | None) -> float:
+    intent = str((nlp_signals or {}).get("intent") or "").lower()
+    if intent in {"faq", "guide", "blog"}:
+        return 1.0
+    if intent in {"support", "other"}:
+        return 0.8
+    if intent == "category":
+        return 0.7
+    if intent == "product":
+        return 0.6
+    return 0.7
+
+
+def calculate_priority_score_v2(
+    *,
+    action: dict[str, Any],
+    gsc_metrics: dict[str, Any] | None = None,
+    geo_signals: dict[str, Any] | None = None,
+    nlp_signals: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Smart Priority v2 combines severity + GSC + GEO + freshness + intent.
+
+    score_raw = (
+        severity_component * 0.30
+        + gsc_opportunity_component * 0.25
+        + geo_improvement_component * 0.25
+        + freshness_component * 0.10
+        + intent_component * 0.10
+    )
+    """
+    severity = _extract_action_severity(action)
+    severity_component = _severity_weight(severity)
+    gsc_component = _gsc_opportunity_component(gsc_metrics)
+    geo_component = _geo_improvement_component(action, geo_signals)
+    freshness_component = _freshness_component(action, geo_signals)
+    intent_component = _intent_component(nlp_signals)
+
+    raw = (
+        (severity_component * 0.30)
+        + (gsc_component * 0.25)
+        + (geo_component * 0.25)
+        + (freshness_component * 0.10)
+        + (intent_component * 0.10)
+    )
+    raw = _clamp01(raw)
+    score = round(raw * 100.0, 2)
+    return {
+        "score": score,
+        "raw_score": round(raw, 4),
+        "components": {
+            "severity_component": round(severity_component, 4),
+            "gsc_opportunity_component": round(gsc_component, 4),
+            "geo_improvement_component": round(geo_component, 4),
+            "freshness_component": round(freshness_component, 4),
+            "intent_component": round(intent_component, 4),
+        },
+    }
+
+
 def calculate_priority_score(
     *,
     clicks: float | int | None,
@@ -108,6 +276,10 @@ def calculate_priority_score(
     ease_of_fix: str | None,
 ) -> dict[str, Any]:
     """
+    .. deprecated:: Sprint 8.5
+       Use :func:`calculate_priority_score_v2` which adds GEO, freshness
+       and intent components.
+
     PRIORITY_SCORE (0-100) = normalized(
         (log(clicks+1) + 0.5*log(impressions+1)) × opportunity_factor × severity × ease
     )
@@ -127,6 +299,12 @@ def calculate_priority_score(
     Returns dict with 'score' (0-100) and 'raw_score' for debugging.
     Adjust _RAW_SCORE_CAP if scoring feels off for your traffic profile.
     """
+    import warnings
+    warnings.warn(
+        "calculate_priority_score is deprecated; use calculate_priority_score_v2",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     _ = ctr  # explicitly unused
 
     c = 0.0 if clicks is None else max(0.0, float(clicks))
@@ -177,8 +355,17 @@ def explain_priority(
     ease_of_fix: str | None,
 ) -> dict[str, Any]:
     """
+    .. deprecated:: Sprint 8.5
+       Use :func:`calculate_priority_score_v2` which includes full breakdown.
+
     Full breakdown for UI/debug, including final score.
     """
+    import warnings
+    warnings.warn(
+        "explain_priority is deprecated; use calculate_priority_score_v2",
+        DeprecationWarning,
+        stacklevel=2,
+    )
     result = calculate_priority_score(
         clicks=clicks,
         impressions=impressions,

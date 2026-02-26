@@ -37,6 +37,7 @@ from app.services.crawl_queue import (
     URL_STATE_EXTRACTED,
     URL_STATE_FAILED,
     URL_STATE_FETCHED,
+    URL_STATE_GEO_ACTIONED,
     URL_STATE_GEO_SCORED,
     URL_STATE_NLP_ANALYZED,
     URL_STATE_PENDING,
@@ -57,6 +58,7 @@ from app.services.embedding_service import compute_embedding, embedding_model_na
 from app.services.extractors.html_seo import extract_features
 from app.services.features import upsert_features
 from app.services.geo_analyzer import compute_geo_signals
+from app.services.geo_action_generator import generate_geo_actions
 from app.services.geo_store import (
     append_geo_signals_history,
     append_nlp_signals_history,
@@ -777,6 +779,43 @@ async def _url_worker_loop(
         if is_cancel_requested(job_id=job_id):
             return
 
+        geo_action_ids: list[str] = []
+        try:
+            geo_actions = generate_geo_actions(
+                geo_signals=geo_signals,
+                features=extracted,
+                nlp_signals=nlp_signals,
+                clean_text=clean_text,
+            )
+            if geo_actions:
+                geo_action_ids = upsert_action_proposals(
+                    page_id=page_id,
+                    url=doc["url_normalized"],
+                    actions=geo_actions,
+                    project_id=project_id,
+                    source_audit_history_id=None,
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "GEO action generation fail-open job_id=%s url_key=%s error=%r",
+                job_id,
+                url_key,
+                exc,
+            )
+            geo_action_ids = []
+
+        transition_url_state(
+            job_id=job_id,
+            url_key=url_key,
+            state=URL_STATE_GEO_ACTIONED,
+            worker_id=worker_id,
+            keep_lock=True,
+        )
+        renew_url_lock(job_id=job_id, url_key=url_key, worker_id=worker_id)
+
+        if is_cancel_requested(job_id=job_id):
+            return
+
         audit = run_audit({"page_id": page_id, "url": doc["url_normalized"], **extracted})
         audit_history_id = upsert_audit(audit=audit, project_id=project_id)
         transition_url_state(
@@ -788,13 +827,14 @@ async def _url_worker_loop(
         )
         increment_job_stats(job_id=job_id, increments={"audits_done": 1})
 
-        action_ids = upsert_action_proposals(
+        audit_action_ids = upsert_action_proposals(
             page_id=page_id,
             url=doc["url_normalized"],
             actions=audit.get("actions", []),
             project_id=project_id,
             source_audit_history_id=audit_history_id,
         )
+        action_ids = list({*geo_action_ids, *audit_action_ids})
         transition_url_state(
             job_id=job_id,
             url_key=url_key,
