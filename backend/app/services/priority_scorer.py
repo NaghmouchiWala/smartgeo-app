@@ -64,7 +64,7 @@ def _opportunity_factor(position: float | int | None) -> float:
         return 0.2  # fallback for partial GSC data
     try:
         p = float(position)
-    except Exception:
+    except (TypeError, ValueError):
         return 0.2
     if p <= 0:
         return 0.2
@@ -133,7 +133,7 @@ def _gsc_opportunity_component(gsc_metrics: dict[str, Any] | None) -> float:
 
     try:
         pos = float(position) if position is not None else None
-    except Exception:
+    except (TypeError, ValueError):
         pos = None
 
     if pos is None:
@@ -151,11 +151,11 @@ def _gsc_opportunity_component(gsc_metrics: dict[str, Any] | None) -> float:
 
     try:
         imp = max(0.0, float(impressions or 0.0))
-    except Exception:
+    except (TypeError, ValueError):
         imp = 0.0
     try:
         clk = max(0.0, float(clicks or 0.0))
-    except Exception:
+    except (TypeError, ValueError):
         clk = 0.0
 
     impressions_factor = _clamp01(math.log(imp + 1.0) / 8.0)
@@ -167,13 +167,12 @@ def _geo_improvement_component(
     action: dict[str, Any] | None,
     geo_signals: dict[str, Any] | None,
 ) -> float:
-    if geo_signals:
-        if "geo_total_score" in geo_signals:
-            try:
-                geo_total = float(geo_signals.get("geo_total_score", 0.0))
-                return _clamp01((100.0 - geo_total) / 100.0)
-            except Exception:
-                pass
+    if geo_signals and "geo_total_score" in geo_signals:
+        try:
+            geo_total = float(geo_signals.get("geo_total_score", 0.0))
+            return _clamp01((100.0 - geo_total) / 100.0)
+        except (TypeError, ValueError):
+            pass
 
     context = (action or {}).get("geo_score_context") if action else None
     if isinstance(context, dict):
@@ -183,7 +182,7 @@ def _geo_improvement_component(
             if score_value > 1.0:
                 score_value = score_value / 100.0
             return _clamp01(1.0 - score_value)
-        except Exception:
+        except (TypeError, ValueError):
             pass
 
     return 0.4
@@ -197,7 +196,7 @@ def _freshness_component(
         try:
             freshness = float(geo_signals.get("freshness_score", 0.0))
             return _clamp01(1.0 - freshness)
-        except Exception:
+        except (TypeError, ValueError):
             pass
 
     action_type = str((action or {}).get("type") or "")

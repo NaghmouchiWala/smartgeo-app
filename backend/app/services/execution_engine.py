@@ -855,19 +855,7 @@ class ExecutionEngine:
         query: dict[str, Any] = {"project_id": self.project_id, "page_id": page_id}
         if status:
             query["status"] = status
-        total = self._col_executions().count_documents(query)
-        rows = (
-            self._col_executions()
-            .find(query)
-            .sort("created_at", DESCENDING)
-            .skip(offset)
-            .limit(limit)
-        )
-        items = []
-        for row in rows:
-            row["id"] = str(row.pop("_id"))
-            items.append(row)
-        return {"items": items, "total": total, "limit": limit, "offset": offset}
+        return self._list_executions_with_query(query=query, limit=limit, offset=offset)
 
     def list_executions(
         self,
@@ -883,6 +871,15 @@ class ExecutionEngine:
         if page_id:
             validate_object_id(page_id, "page_id")
             query["page_id"] = page_id
+        return self._list_executions_with_query(query=query, limit=limit, offset=offset)
+
+    def _list_executions_with_query(
+        self,
+        *,
+        query: dict[str, Any],
+        limit: int,
+        offset: int,
+    ) -> dict[str, Any]:
         total = self._col_executions().count_documents(query)
         rows = (
             self._col_executions()

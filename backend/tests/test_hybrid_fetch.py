@@ -668,7 +668,7 @@ async def test_playwright_env_error_disables_permanently(monkeypatch):
             return self
 
         async def launch(self, **kw):
-            raise Exception("Executable doesn't exist at /path/to/chromium")
+            raise RuntimeError("Executable doesn't exist at /path/to/chromium")
 
         async def stop(self):
             pass
