@@ -113,7 +113,7 @@ export function ExecuteActionsDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[90vh] sm:max-w-[700px] flex flex-col">
+        <DialogContent className="max-h-[90vh] sm:max-w-175 flex flex-col">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Play className="h-5 w-5 text-primary" />
@@ -195,7 +195,7 @@ export function ExecuteActionsDialog({
                                   <span>Current</span>
                                   <span className="text-[10px] opacity-70">Removed</span>
                                 </div>
-                                <div className="p-3 text-sm text-destructive/90 whitespace-pre-wrap break-words flex-1">
+                                <div className="p-3 text-sm text-destructive/90 whitespace-pre-wrap wrap-break-word flex-1">
                                   {result.current_value || <span className="italic opacity-50">Empty</span>}
                                 </div>
                               </div>
@@ -204,7 +204,7 @@ export function ExecuteActionsDialog({
                                   <span>Proposed</span>
                                   <span className="text-[10px] opacity-70">Added</span>
                                 </div>
-                                <div className="p-3 text-sm text-emerald-600/90 whitespace-pre-wrap break-words flex-1">
+                                <div className="p-3 text-sm text-emerald-600/90 whitespace-pre-wrap wrap-break-word flex-1">
                                   {result.proposed_value || <span className="italic opacity-50">Empty</span>}
                                 </div>
                               </div>
