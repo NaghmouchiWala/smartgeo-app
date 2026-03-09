@@ -79,8 +79,130 @@ class _FakeWordPressClient:
         }
 
 
+class _FakeShopifyClient:
+    def __init__(self, *, base_url: str, access_token: str):
+        self.base_url = base_url
+        self.access_token = access_token
+
+    async def test_connection(self):
+        return {"connected": True, "user": "shop-user", "capabilities": ["read_products", "read_pages"]}
+
+    async def list_products(self, *, limit: int = 100, page_info: str | None = None):
+        if page_info:
+            return [], None
+        return [
+            {
+                "id": 501,
+                "handle": "featured-product",
+                "title": "Featured Product",
+                "updated_at": "2026-02-01T10:20:30Z",
+            }
+        ], None
+
+    async def list_pages(self, *, limit: int = 100, page_info: str | None = None):
+        if page_info:
+            return [], None
+        return [
+            {
+                "id": 701,
+                "handle": "about-brand",
+                "title": "About Brand",
+                "updated_at": "2026-02-01T10:20:30Z",
+            }
+        ], None
+
+    async def get_resource(self, resource_type: str, resource_id: str):
+        return {
+            "id": int(resource_id),
+            "title": "Old Shopify Title",
+            "content": "Old Shopify Content",
+            "excerpt": "Old Shopify Meta",
+            "meta": {"_yoast_wpseo_metadesc": "Old Shopify Meta"},
+        }
+
+    def extract_mapping_fields(self, resource: dict, resource_type: str):
+        handle = str(resource.get("handle") or "")
+        url = ""
+        if resource_type == "product":
+            url = f"{self.base_url}/products/{handle}"
+        elif resource_type == "page":
+            url = f"{self.base_url}/pages/{handle}"
+        return {
+            "cms_type": "shopify",
+            "cms_resource_type": resource_type,
+            "cms_resource_id": str(resource["id"]),
+            "cms_resource_slug": handle,
+            "cms_title": str(resource.get("title") or ""),
+            "cms_updated_at": datetime.now(timezone.utc),
+            "url": url,
+        }
+
+
+class _FakePrestaShopClient:
+    def __init__(self, *, base_url: str, api_key: str, language_id: str = "", shop_id: str = "", ps_version: str = ""):
+        self.base_url = base_url
+        self.api_key = api_key
+        self.language_id = language_id
+        self.shop_id = shop_id
+        self.ps_version = ps_version or "8.0.0"
+
+    async def test_connection(self):
+        return {
+            "connected": True,
+            "user": self.base_url,
+            "ps_version": self.ps_version,
+            "capabilities": ["read_products", "read_cms_pages", "write_products", "write_cms_pages"],
+        }
+
+    async def list_products(self, *, page: int = 1, per_page: int = 100):
+        if page > 1:
+            return []
+        return [
+            {
+                "id": "801",
+                "slug": "prestashop-product",
+                "title": "Presta Product",
+                "updated_at": "2026-02-01T10:20:30Z",
+                "url": f"{self.base_url}/801-prestashop-product.html",
+            }
+        ]
+
+    async def list_pages(self, *, page: int = 1, per_page: int = 100):
+        if page > 1:
+            return []
+        return [
+            {
+                "id": "901",
+                "slug": "about-presta",
+                "title": "About Presta",
+                "updated_at": "2026-02-01T10:20:30Z",
+                "url": f"{self.base_url}/content/901-about-presta",
+            }
+        ]
+
+    async def get_resource(self, resource_type: str, resource_id: str):
+        return {
+            "id": resource_id,
+            "title": "Old Presta Title",
+            "content": "<p>Old Presta Content</p>",
+            "excerpt": "Old Presta Meta",
+            "meta": {"_yoast_wpseo_metadesc": "Old Presta Meta"},
+        }
+
+    def extract_mapping_fields(self, resource: dict, resource_type: str):
+        return {
+            "cms_type": "prestashop",
+            "cms_resource_type": resource_type,
+            "cms_resource_id": str(resource["id"]),
+            "cms_resource_slug": str(resource.get("slug") or ""),
+            "cms_title": str(resource.get("title") or ""),
+            "cms_updated_at": datetime.now(timezone.utc),
+            "url": str(resource.get("url") or ""),
+        }
+
+
 def test_cms_connect_sync_preview_disconnect_flow(client, monkeypatch):
-    monkeypatch.setattr("app.api.cms.WordPressClient", _FakeWordPressClient)
+    monkeypatch.setattr("app.services.cms_factory.WordPressClient", _FakeWordPressClient)
 
     auth = _signup(client, name="CMS User", email="cms_user@example.com", password="password123")
     project_id = _create_project(client, token=auth["access_token"], name="CMS Project", base_url="https://example.com")
@@ -171,7 +293,7 @@ def test_cms_status_is_multi_tenant_isolated(client):
 
 
 def test_cms_connect_supports_wordpress_dot_com(client, monkeypatch):
-    monkeypatch.setattr("app.api.cms.WordPressComClient", _FakeWordPressClient)
+    monkeypatch.setattr("app.services.cms_factory.WordPressComClient", _FakeWordPressClient)
 
     auth = _signup(client, name="CMS WPcom", email="cms_wpcom@example.com", password="password123")
     project_id = _create_project(
@@ -193,3 +315,159 @@ def test_cms_connect_supports_wordpress_dot_com(client, monkeypatch):
     )
     assert connect_res.status_code == 200, connect_res.text
     assert connect_res.json()["status"] == "CONNECTED"
+
+
+def test_cms_connect_sync_preview_shopify_flow(client, monkeypatch):
+    monkeypatch.setattr("app.services.cms_factory.ShopifyClient", _FakeShopifyClient)
+
+    auth = _signup(client, name="CMS Shopify", email="cms_shopify@example.com", password="password123")
+    project_id = _create_project(
+        client,
+        token=auth["access_token"],
+        name="CMS Shopify Project",
+        base_url="https://store.example.com",
+    )
+
+    page_id = str(ObjectId())
+    now = datetime.now(timezone.utc)
+    db = get_db()
+    db["pages"].insert_one(
+        {
+            "_id": ObjectId(page_id),
+            "project_id": project_id,
+            "url": "https://store.example.com/products/featured-product",
+            "title": "Featured Product",
+            "html": "<html><body>Featured Product</body></html>",
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+    db["actions"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "page_id": page_id,
+            "url": "https://store.example.com/products/featured-product",
+            "type": "UPDATE_TITLE",
+            "status": "APPROVED",
+            "payload": {"current": "Old Shopify Title", "proposed": "Better Shopify Title"},
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+
+    connect_res = client.post(
+        f"/projects/{project_id}/cms/connect",
+        headers=_auth_headers(auth["access_token"]),
+        json={
+            "cms_type": "shopify",
+            "base_url": "https://store.example.com",
+            "access_token": "shpat_test_token",
+        },
+    )
+    assert connect_res.status_code == 200, connect_res.text
+    assert connect_res.json()["status"] == "CONNECTED"
+    assert connect_res.json()["cms_type"] == "shopify"
+
+    sync_res = client.post(f"/projects/{project_id}/cms/sync", headers=_auth_headers(auth["access_token"]))
+    assert sync_res.status_code == 200, sync_res.text
+    assert sync_res.json()["total_wp"] == 2
+    assert sync_res.json()["matched"] == 1
+    assert sync_res.json()["updated"] == 1
+    assert sync_res.json()["unmatched"] == 1
+
+    mappings_res = client.get(f"/projects/{project_id}/cms/mappings", headers=_auth_headers(auth["access_token"]))
+    assert mappings_res.status_code == 200, mappings_res.text
+    payload = mappings_res.json()
+    assert payload["total"] == 1
+    assert payload["items"][0]["page_id"] == page_id
+    assert payload["items"][0]["cms_type"] == "shopify"
+    assert payload["items"][0]["cms_resource_type"] == "product"
+
+    preview_res = client.get(
+        f"/projects/{project_id}/cms/preview/{page_id}",
+        headers=_auth_headers(auth["access_token"]),
+    )
+    assert preview_res.status_code == 200, preview_res.text
+    preview = preview_res.json()
+    assert preview["total_changes"] >= 1
+    assert preview["changes"][0]["field"] == "title"
+
+
+def test_cms_connect_sync_preview_prestashop_flow(client, monkeypatch):
+    monkeypatch.setattr("app.services.cms_factory.PrestaShopClient", _FakePrestaShopClient)
+
+    auth = _signup(client, name="CMS Presta", email="cms_presta@example.com", password="password123")
+    project_id = _create_project(
+        client,
+        token=auth["access_token"],
+        name="CMS Presta Project",
+        base_url="https://shop.example.com",
+    )
+
+    page_id = str(ObjectId())
+    now = datetime.now(timezone.utc)
+    db = get_db()
+    db["pages"].insert_one(
+        {
+            "_id": ObjectId(page_id),
+            "project_id": project_id,
+            "url": "https://shop.example.com/801-prestashop-product.html",
+            "title": "Presta Product",
+            "html": "<html><body>Presta Product</body></html>",
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+    db["actions"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "page_id": page_id,
+            "url": "https://shop.example.com/801-prestashop-product.html",
+            "type": "UPDATE_META_DESCRIPTION",
+            "status": "APPROVED",
+            "payload": {"current": "Old Presta Meta", "proposed": "Better Presta Meta"},
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+
+    connect_res = client.post(
+        f"/projects/{project_id}/cms/connect",
+        headers=_auth_headers(auth["access_token"]),
+        json={
+            "cms_type": "prestashop",
+            "base_url": "https://shop.example.com",
+            "api_key": "prestashop-key",
+            "language_id": 1,
+            "shop_id": 1,
+        },
+    )
+    assert connect_res.status_code == 200, connect_res.text
+    assert connect_res.json()["status"] == "CONNECTED"
+    assert connect_res.json()["cms_type"] == "prestashop"
+
+    sync_res = client.post(f"/projects/{project_id}/cms/sync", headers=_auth_headers(auth["access_token"]))
+    assert sync_res.status_code == 200, sync_res.text
+    assert sync_res.json()["total_wp"] == 2
+    assert sync_res.json()["matched"] == 1
+    assert sync_res.json()["updated"] == 1
+    assert sync_res.json()["unmatched"] == 1
+
+    mappings_res = client.get(f"/projects/{project_id}/cms/mappings", headers=_auth_headers(auth["access_token"]))
+    assert mappings_res.status_code == 200, mappings_res.text
+    payload = mappings_res.json()
+    assert payload["total"] == 1
+    assert payload["items"][0]["page_id"] == page_id
+    assert payload["items"][0]["cms_type"] == "prestashop"
+    assert payload["items"][0]["cms_resource_type"] == "product"
+
+    preview_res = client.get(
+        f"/projects/{project_id}/cms/preview/{page_id}",
+        headers=_auth_headers(auth["access_token"]),
+    )
+    assert preview_res.status_code == 200, preview_res.text
+    preview = preview_res.json()
+    assert preview["total_changes"] >= 1
+    assert preview["changes"][0]["field"] == "meta_description"

@@ -14,7 +14,7 @@ import os
 from typing import Any
 
 from app.services.cms_connections import get_cms_connection, get_cms_credentials
-from app.services.cms_wordpress import WordPressClient, WordPressComClient, is_wordpress_com_host
+from app.services.cms_factory import build_cms_client
 from app.services.execution_engine import (
     COLLECTION_EXECUTIONS,
     ExecutionEngine,
@@ -40,12 +40,6 @@ _runner_stop_event: asyncio.Event | None = None
 
 def _runner_enabled() -> bool:
     return os.getenv("SCHEDULE_RUNNER_ENABLED", "1").lower() not in {"0", "false", "no", "off"}
-
-
-def _build_cms_client(*, base_url: str, username: str, app_password: str) -> Any:
-    if is_wordpress_com_host(base_url):
-        return WordPressComClient(base_url=base_url, username=username, app_password=app_password)
-    return WordPressClient(base_url=base_url, username=username, app_password=app_password)
 
 
 async def start_schedule_runner() -> None:
@@ -131,10 +125,16 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
 
     base_url = str(connection.get("base_url") or "")
     cms_type = str(connection.get("cms_type") or "wordpress")
-    client = _build_cms_client(
+    client = build_cms_client(
+        cms_type=cms_type,
         base_url=base_url,
         username=str(credentials.get("username") or ""),
         app_password=str(credentials.get("app_password") or ""),
+        access_token=str(credentials.get("access_token") or ""),
+        api_key=str(credentials.get("api_key") or ""),
+        language_id=str(credentials.get("language_id") or ""),
+        shop_id=str(credentials.get("shop_id") or ""),
+        ps_version=str(credentials.get("ps_version") or ""),
     )
 
     user_id = str(execution.get("user_id") or "")

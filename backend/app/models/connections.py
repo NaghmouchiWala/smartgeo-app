@@ -17,6 +17,8 @@ class GoogleConnectionStatus(str, Enum):
 
 class CmsType(str, Enum):
     WORDPRESS = "wordpress"
+    SHOPIFY = "shopify"
+    PRESTASHOP = "prestashop"
 
 
 class CmsConnectionStatus(str, Enum):
@@ -54,8 +56,12 @@ class GoogleSyncResponse(BaseModel):
 class CmsConnectRequest(BaseModel):
     cms_type: CmsType = CmsType.WORDPRESS
     base_url: str = Field(min_length=1, max_length=500)
-    username: str = Field(min_length=1, max_length=255)
-    app_password: str = Field(min_length=1, max_length=500)
+    username: str | None = Field(default=None, min_length=1, max_length=255)
+    app_password: str | None = Field(default=None, min_length=1, max_length=500)
+    access_token: str | None = Field(default=None, min_length=1, max_length=500)
+    api_key: str | None = Field(default=None, min_length=1, max_length=500)
+    language_id: int | None = Field(default=None, ge=1)
+    shop_id: int | None = Field(default=None, ge=1)
 
 
 class CmsStatusResponse(BaseModel):

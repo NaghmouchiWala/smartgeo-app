@@ -26,6 +26,7 @@ from app.services.cms_connections import (
     upsert_cms_connection,
     upsert_cms_mapping,
 )
+from app.services.cms_factory import build_cms_client
 from app.services.cms_preview import generate_preview
 from app.services.cms_wordpress import WordPressClient, WordPressComClient, is_wordpress_com_host
 from app.services.mongo import get_db
@@ -54,16 +55,81 @@ def _project_pages_map(project_id: str) -> dict[str, str]:
     return out
 
 
-def _build_cms_client(*, base_url: str, username: str, app_password: str):
-    if is_wordpress_com_host(base_url):
-        return WordPressComClient(base_url=base_url, username=username, app_password=app_password)
-    return WordPressClient(base_url=base_url, username=username, app_password=app_password)
-
-
-def _extract_mapping_fields(resource: dict[str, Any], resource_type: str, *, base_url: str) -> dict[str, Any]:
+def _extract_mapping_fields(
+    resource: dict[str, Any],
+    resource_type: str,
+    *,
+    cms_type: str,
+    base_url: str,
+    client: Any | None = None,
+) -> dict[str, Any]:
+    if cms_type in {"shopify", "prestashop"}:
+        if client is None:
+            raise ValueError(f"{cms_type.title()} mapping extraction requires a client instance")
+        return client.extract_mapping_fields(resource, resource_type)
     if is_wordpress_com_host(base_url):
         return WordPressComClient.extract_mapping_fields(resource, resource_type)
     return WordPressClient.extract_mapping_fields(resource, resource_type)
+
+
+async def _sync_resources(client: Any, *, cms_type: str) -> list[tuple[str, dict[str, Any]]]:
+    if cms_type == "shopify":
+        resources: list[tuple[str, dict[str, Any]]] = []
+
+        next_page: str | None = None
+        while True:
+            products, next_page = await client.list_products(page_info=next_page)
+            resources.extend(("product", row) for row in products)
+            if not next_page:
+                break
+
+        next_page = None
+        while True:
+            pages, next_page = await client.list_pages(page_info=next_page)
+            resources.extend(("page", row) for row in pages)
+            if not next_page:
+                break
+
+        return resources
+
+    if cms_type == "prestashop":
+        resources: list[tuple[str, dict[str, Any]]] = []
+        page = 1
+        while True:
+            products = await client.list_products(page=page)
+            resources.extend(("product", row) for row in products)
+            if len(products) < 100:
+                break
+            page += 1
+
+        page = 1
+        while True:
+            cms_pages = await client.list_pages(page=page)
+            resources.extend(("cms_page", row) for row in cms_pages)
+            if len(cms_pages) < 100:
+                break
+            page += 1
+
+        return resources
+
+    resources = []
+    posts_page = 1
+    while True:
+        posts, total_pages = await client.list_posts(page=posts_page)
+        resources.extend(("post", row) for row in posts)
+        if posts_page >= total_pages:
+            break
+        posts_page += 1
+
+    pages_page = 1
+    while True:
+        wp_pages, total_pages = await client.list_pages(page=pages_page)
+        resources.extend(("page", row) for row in wp_pages)
+        if pages_page >= total_pages:
+            break
+        pages_page += 1
+
+    return resources
 
 
 def _to_status_response(project_id: str) -> CmsStatusResponse:
@@ -88,34 +154,90 @@ async def cms_connect(
     _: int = Depends(rate_limit_current_user),
 ):
     ensure_user_has_access(current_user["id"], project_id)
-    if body.cms_type.value != "wordpress":
-        raise HTTPException(status_code=422, detail="Only wordpress is supported in Sprint 7")
+    if body.cms_type.value == "wordpress":
+        if not body.username or not body.app_password:
+            raise HTTPException(status_code=422, detail="WordPress requires username and application password")
+        auth_method = "wpcom_public_api" if is_wordpress_com_host(body.base_url) else "application_password"
+        credentials = {"username": body.username, "app_password": body.app_password}
+    elif body.cms_type.value == "shopify":
+        if not body.access_token:
+            raise HTTPException(status_code=422, detail="Shopify requires an access token")
+        auth_method = "admin_api_access_token"
+        credentials = {"access_token": body.access_token}
+    elif body.cms_type.value == "prestashop":
+        if not body.api_key:
+            raise HTTPException(status_code=422, detail="PrestaShop requires a webservice API key")
+        if not normalize_base_url(body.base_url).startswith("https://"):
+            raise HTTPException(status_code=422, detail="PrestaShop requires HTTPS")
+        auth_method = "webservice_api_key"
+        credentials = {"api_key": body.api_key}
+        if body.language_id is not None:
+            credentials["language_id"] = str(body.language_id)
+        if body.shop_id is not None:
+            credentials["shop_id"] = str(body.shop_id)
+    else:
+        raise HTTPException(status_code=422, detail=f"Unsupported CMS type: {body.cms_type.value}")
 
     base_url = _sanitize_cms_base_url(body.base_url)
-    client = _build_cms_client(base_url=base_url, username=body.username, app_password=body.app_password)
+    client = build_cms_client(
+        cms_type=body.cms_type.value,
+        base_url=base_url,
+        username=body.username or "",
+        app_password=body.app_password or "",
+        access_token=body.access_token or "",
+        api_key=body.api_key or "",
+        language_id=str(body.language_id or ""),
+        shop_id=str(body.shop_id or ""),
+    )
     try:
         health = await client.test_connection()
     except httpx.HTTPStatusError as exc:
         status_code = exc.response.status_code
-        if status_code in (401, 403):
-            message = "WordPress auth failed. Verify username and application password."
-        elif status_code == 404:
-            message = "WordPress API endpoint not found for this site. Verify the site URL and API availability."
+        if body.cms_type.value == "shopify":
+            if status_code in (401, 403):
+                message = "Shopify auth failed. Verify the Admin API access token."
+            elif status_code == 404:
+                message = "Shopify API endpoint not found. Verify the store URL."
+            else:
+                message = f"Shopify returned HTTP {status_code}."
+        elif body.cms_type.value == "prestashop":
+            if status_code in (401, 403):
+                message = "PrestaShop auth failed. Verify the webservice key permissions."
+            elif status_code == 404:
+                message = "PrestaShop API endpoint not found. Verify the store URL and webservice path."
+            else:
+                message = f"PrestaShop returned HTTP {status_code}."
         else:
-            message = f"WordPress returned HTTP {status_code}."
+            if status_code in (401, 403):
+                message = "WordPress auth failed. Verify username and application password."
+            elif status_code == 404:
+                message = "WordPress API endpoint not found for this site. Verify the site URL and API availability."
+            else:
+                message = f"WordPress returned HTTP {status_code}."
         raise HTTPException(status_code=502, detail=message) from exc
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"WordPress network error: {type(exc).__name__}") from exc
+        raise HTTPException(
+            status_code=502,
+            detail=f"{body.cms_type.value.title()} network error: {type(exc).__name__}",
+        ) from exc
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=502, detail=f"WordPress connection failed: {type(exc).__name__}") from exc
+        detail = str(exc) if body.cms_type.value == "prestashop" else type(exc).__name__
+        raise HTTPException(
+            status_code=502,
+            detail=f"{body.cms_type.value.title()} connection failed: {detail}",
+        ) from exc
 
     upsert_cms_connection(
         project_id=project_id,
         user_id=current_user["id"],
-        cms_type="wordpress",
+        cms_type=body.cms_type.value,
         base_url=base_url,
-        auth_method="wpcom_public_api" if is_wordpress_com_host(base_url) else "application_password",
-        credentials={"username": body.username, "app_password": body.app_password},
+        auth_method=auth_method,
+        credentials=(
+            {**credentials, "ps_version": str(health.get("ps_version") or "")}
+            if body.cms_type.value == "prestashop"
+            else credentials
+        ),
         capabilities=health.get("capabilities") or [],
     )
     return _to_status_response(project_id)
@@ -147,10 +269,16 @@ async def cms_sync(
         raise HTTPException(status_code=422, detail="CMS credentials are missing")
 
     base_url = str(connection.get("base_url") or "")
-    client = _build_cms_client(
+    client = build_cms_client(
+        cms_type=str(connection.get("cms_type") or "wordpress"),
         base_url=base_url,
         username=str(credentials.get("username") or ""),
         app_password=str(credentials.get("app_password") or ""),
+        access_token=str(credentials.get("access_token") or ""),
+        api_key=str(credentials.get("api_key") or ""),
+        language_id=str(credentials.get("language_id") or ""),
+        shop_id=str(credentials.get("shop_id") or ""),
+        ps_version=str(credentials.get("ps_version") or ""),
     )
 
     pages_map = _project_pages_map(project_id)
@@ -160,26 +288,17 @@ async def cms_sync(
     unmatched = 0
 
     try:
-        resources: list[tuple[str, dict[str, Any]]] = []
-        posts_page = 1
-        while True:
-            posts, total_pages = await client.list_posts(page=posts_page)
-            resources.extend(("post", row) for row in posts)
-            if posts_page >= total_pages:
-                break
-            posts_page += 1
-
-        pages_page = 1
-        while True:
-            wp_pages, total_pages = await client.list_pages(page=pages_page)
-            resources.extend(("page", row) for row in wp_pages)
-            if pages_page >= total_pages:
-                break
-            pages_page += 1
-
+        cms_type = str(connection.get("cms_type") or "wordpress")
+        resources = await _sync_resources(client, cms_type=cms_type)
         total_wp = len(resources)
         for resource_type, resource in resources:
-            mapping_fields = _extract_mapping_fields(resource, resource_type, base_url=base_url)
+            mapping_fields = _extract_mapping_fields(
+                resource,
+                resource_type,
+                cms_type=cms_type,
+                base_url=base_url,
+                client=client,
+            )
             resource_url = str(mapping_fields.get("url") or "")
             if not resource_url:
                 unmatched += 1
@@ -230,10 +349,16 @@ async def cms_preview(
         raise HTTPException(status_code=404, detail="CMS connection not found")
 
     base_url = str(connection.get("base_url") or "")
-    client = _build_cms_client(
+    client = build_cms_client(
+        cms_type=str(connection.get("cms_type") or "wordpress"),
         base_url=base_url,
         username=str(credentials.get("username") or ""),
         app_password=str(credentials.get("app_password") or ""),
+        access_token=str(credentials.get("access_token") or ""),
+        api_key=str(credentials.get("api_key") or ""),
+        language_id=str(credentials.get("language_id") or ""),
+        shop_id=str(credentials.get("shop_id") or ""),
+        ps_version=str(credentials.get("ps_version") or ""),
     )
 
     resource = await client.get_resource(

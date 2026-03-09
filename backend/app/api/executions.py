@@ -5,10 +5,10 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.api.cms import _build_cms_client
 from app.api.deps import rate_limit_current_user
 from app.services.auth import get_current_user
 from app.services.cms_connections import get_cms_connection, get_cms_credentials
+from app.services.cms_factory import build_cms_client
 from app.services.execution_engine import ExecutionEngine
 from app.services.projects import ensure_user_has_access
 from app.services.serializers import isoify
@@ -39,10 +39,16 @@ def _build_engine(*, project_id: str, current_user: dict) -> ExecutionEngine:
 
     base_url = str(connection.get("base_url") or "")
     cms_type = str(connection.get("cms_type") or "wordpress")
-    client = _build_cms_client(
+    client = build_cms_client(
+        cms_type=cms_type,
         base_url=base_url,
         username=str(credentials.get("username") or ""),
         app_password=str(credentials.get("app_password") or ""),
+        access_token=str(credentials.get("access_token") or ""),
+        api_key=str(credentials.get("api_key") or ""),
+        language_id=str(credentials.get("language_id") or ""),
+        shop_id=str(credentials.get("shop_id") or ""),
+        ps_version=str(credentials.get("ps_version") or ""),
     )
     return ExecutionEngine(
         project_id=project_id,
