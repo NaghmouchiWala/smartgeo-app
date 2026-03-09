@@ -1,13 +1,6 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
-import { Alert, AlertDescription } from "@/components/ui/alert"
-import { Skeleton } from "@/components/ui/skeleton"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,11 +11,19 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { CheckCircle2, Eye, EyeOff, Info, Loader2, XCircle } from "lucide-react"
+import { Alert, AlertDescription } from "@/components/ui/alert"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
 import { connectCms, disconnectCms, getCmsStatus, syncCms } from "@/lib/connections-api"
-import type { CmsStatus } from "@/lib/connections-types"
+import type { CmsStatus, CmsType } from "@/lib/connections-types"
 import { CmsMappingsTable } from "@/components/cms-mappings-table"
+import { Eye, EyeOff, Info, Loader2, XCircle } from "lucide-react"
 
 interface CmsConnectionCardProps {
   projectId: string
@@ -32,6 +33,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
   const { toast } = useToast()
   const [loading, setLoading] = useState(true)
   const [status, setStatus] = useState<CmsStatus>("NOT_CONNECTED")
+  const [cmsType, setCmsType] = useState<CmsType>("wordpress")
   const [capabilities, setCapabilities] = useState<string[]>([])
   const [lastSyncAt, setLastSyncAt] = useState<string | undefined>()
   const [syncError, setSyncError] = useState<string | undefined>()
@@ -40,11 +42,16 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
   const [disconnecting, setDisconnecting] = useState(false)
   const [showDisconnectDialog, setShowDisconnectDialog] = useState(false)
   const [showMappings, setShowMappings] = useState(false)
-
   const [baseUrl, setBaseUrl] = useState("")
   const [username, setUsername] = useState("")
   const [appPassword, setAppPassword] = useState("")
-  const [showPassword, setShowPassword] = useState(false)
+  const [accessToken, setAccessToken] = useState("")
+  const [apiKey, setApiKey] = useState("")
+  const [languageId, setLanguageId] = useState("")
+  const [shopId, setShopId] = useState("")
+  const [showSecret, setShowSecret] = useState(false)
+
+  const cmsLabel = cmsType === "shopify" ? "Shopify" : cmsType === "prestashop" ? "PrestaShop" : "WordPress"
 
   const loadStatus = useCallback(async () => {
     setLoading(true)
@@ -53,6 +60,9 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
       setStatus("NOT_CONNECTED")
     } else if (response.data) {
       setStatus(response.data.status)
+      if (response.data.cms_type) {
+        setCmsType(response.data.cms_type)
+      }
       setCapabilities(response.data.capabilities || [])
       setLastSyncAt(response.data.last_sync_at)
       setSyncError(response.data.sync_error)
@@ -65,10 +75,18 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
   }, [loadStatus])
 
   const handleConnect = async () => {
-    if (!baseUrl || !username || !appPassword) {
+    const requiresWordPressCredentials = cmsType === "wordpress"
+    const requiresShopifyToken = cmsType === "shopify"
+    const requiresPrestashopKey = cmsType === "prestashop"
+    if (
+      !baseUrl
+      || (requiresWordPressCredentials && (!username || !appPassword))
+      || (requiresShopifyToken && !accessToken)
+      || (requiresPrestashopKey && !apiKey)
+    ) {
       toast({
         title: "Missing fields",
-        description: "Please fill all fields to connect.",
+        description: "Please fill all required fields to connect.",
         variant: "destructive",
       })
       return
@@ -76,10 +94,14 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
 
     setConnecting(true)
     const response = await connectCms(projectId, {
-      cms_type: "wordpress",
+      cms_type: cmsType,
       base_url: baseUrl,
-      username,
-      app_password: appPassword,
+      username: requiresWordPressCredentials ? username : undefined,
+      app_password: requiresWordPressCredentials ? appPassword : undefined,
+      access_token: requiresShopifyToken ? accessToken : undefined,
+      api_key: requiresPrestashopKey ? apiKey : undefined,
+      language_id: requiresPrestashopKey && languageId ? Number(languageId) : undefined,
+      shop_id: requiresPrestashopKey && shopId ? Number(shopId) : undefined,
     })
     if (response.error || !response.data) {
       toast({
@@ -90,12 +112,17 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
     } else {
       toast({
         title: "CMS connected",
-        description: "Successfully connected to WordPress.",
+        description: `Successfully connected to ${cmsLabel}.`,
       })
       await loadStatus()
       setBaseUrl("")
       setUsername("")
       setAppPassword("")
+      setAccessToken("")
+      setApiKey("")
+      setLanguageId("")
+      setShopId("")
+      setShowSecret(false)
     }
     setConnecting(false)
   }
@@ -113,7 +140,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
       const { total_wp, matched, updated, unmatched } = response.data
       toast({
         title: "Sync completed",
-        description: `Found ${total_wp} WP pages, matched ${matched}, updated ${updated}, unmatched ${unmatched}.`,
+        description: `Found ${total_wp} resources, matched ${matched}, updated ${updated}, unmatched ${unmatched}.`,
       })
       await loadStatus()
     }
@@ -132,7 +159,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
     } else {
       toast({
         title: "Disconnected",
-        description: "WordPress CMS disconnected. Mappings are kept as stale.",
+        description: "CMS disconnected. Mappings are kept as stale.",
       })
       await loadStatus()
       setShowMappings(false)
@@ -180,8 +207,8 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
-              <CardTitle className="text-lg">CMS (WordPress)</CardTitle>
-              <CardDescription>Connect to WordPress to sync mappings and preview changes.</CardDescription>
+              <CardTitle className="text-lg">CMS Integration</CardTitle>
+              <CardDescription>Connect your CMS to sync mappings, preview changes, and apply approved actions.</CardDescription>
             </div>
             {!loading && getStatusBadge()}
           </div>
@@ -196,10 +223,10 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
             <>
               {(status === "NOT_CONNECTED" || status === "DISCONNECTED") && (
                 <div className="space-y-4">
-                  <Alert className="border-none bg-blue-50 text-blue-800 dark:bg-blue-950/30 dark:text-blue-300 flex items-start gap-3">
-                    <Info className="h-4 w-4 mt-0.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                  <Alert className="flex items-start gap-3 border-none bg-blue-50 text-blue-800 dark:bg-blue-950/30 dark:text-blue-300">
+                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
                     <AlertDescription>
-                      We require write access to apply your SEO optimizations, but absolutely no content is modified or published without your explicit click.
+                      We require write access to apply SEO changes, but nothing is modified or published without your explicit action.
                     </AlertDescription>
                   </Alert>
 
@@ -211,53 +238,162 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                     }}
                   >
                     <div className="space-y-2">
-                      <Label htmlFor="cms-base-url">WordPress Site URL</Label>
+                      <Label htmlFor="cms-type">CMS</Label>
+                      <Select value={cmsType} onValueChange={(value) => setCmsType(value as CmsType)}>
+                        <SelectTrigger id="cms-type">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="wordpress">WordPress</SelectItem>
+                          <SelectItem value="shopify">Shopify</SelectItem>
+                          <SelectItem value="prestashop">PrestaShop</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="cms-base-url">
+                        {cmsType === "shopify" ? "Shopify Store URL" : cmsType === "prestashop" ? "PrestaShop Store URL" : "Site URL"}
+                      </Label>
                       <Input
                         id="cms-base-url"
                         type="url"
                         autoComplete="url"
-                        placeholder="https://example.com"
+                        placeholder={
+                          cmsType === "shopify"
+                            ? "https://store.myshopify.com"
+                            : cmsType === "prestashop"
+                              ? "https://shop.example.com"
+                              : "https://example.com"
+                        }
                         value={baseUrl}
                         onChange={(e) => setBaseUrl(e.target.value)}
                       />
                     </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="cms-username">Username</Label>
-                      <Input
-                        id="cms-username"
-                        type="text"
-                        autoComplete="username"
-                        placeholder="admin"
-                        value={username}
-                        onChange={(e) => setUsername(e.target.value)}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label htmlFor="cms-password">Application Password</Label>
-                      <div className="relative">
-                        <Input
-                          id="cms-password"
-                          type={showPassword ? "text" : "password"}
-                          autoComplete="current-password"
-                          placeholder="xxxx xxxx xxxx xxxx xxxx xxxx"
-                          value={appPassword}
-                          onChange={(e) => setAppPassword(e.target.value)}
-                          className="pr-10 font-mono text-sm"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword(!showPassword)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus:outline-none"
-                          aria-label={showPassword ? "Hide password" : "Show password"}
-                        >
-                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </button>
+
+                    {cmsType === "wordpress" && (
+                      <>
+                        <div className="space-y-2">
+                          <Label htmlFor="cms-username">Username</Label>
+                          <Input
+                            id="cms-username"
+                            type="text"
+                            autoComplete="username"
+                            placeholder="admin"
+                            value={username}
+                            onChange={(e) => setUsername(e.target.value)}
+                          />
+                        </div>
+                        <div className="space-y-2">
+                          <Label htmlFor="cms-password">Application Password</Label>
+                          <div className="relative">
+                            <Input
+                              id="cms-password"
+                              type={showSecret ? "text" : "password"}
+                              autoComplete="current-password"
+                              placeholder="xxxx xxxx xxxx xxxx xxxx xxxx"
+                              value={appPassword}
+                              onChange={(e) => setAppPassword(e.target.value)}
+                              className="pr-10 font-mono text-sm"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowSecret(!showSecret)}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus:outline-none"
+                              aria-label={showSecret ? "Hide password" : "Show password"}
+                            >
+                              {showSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            </button>
+                          </div>
+                          <p className="text-xs text-muted-foreground">Create it in WordPress: Users -&gt; Profile -&gt; Application Passwords.</p>
+                        </div>
+                      </>
+                    )}
+
+                    {cmsType === "shopify" && (
+                      <div className="space-y-2">
+                        <Label htmlFor="cms-token">Admin API Access Token</Label>
+                        <div className="relative">
+                          <Input
+                            id="cms-token"
+                            type={showSecret ? "text" : "password"}
+                            autoComplete="off"
+                            placeholder="shpat_..."
+                            value={accessToken}
+                            onChange={(e) => setAccessToken(e.target.value)}
+                            className="pr-10 font-mono text-sm"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowSecret(!showSecret)}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus:outline-none"
+                            aria-label={showSecret ? "Hide token" : "Show token"}
+                          >
+                            {showSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                        </div>
+                        <p className="text-xs text-muted-foreground">Create a custom app in Shopify admin and use its Admin API access token.</p>
                       </div>
-                      <p className="text-xs text-muted-foreground">Create it in WordPress: Users → Profile → Application Passwords.</p>
-                    </div>
+                    )}
+
+                    {cmsType === "prestashop" && (
+                      <>
+                        <div className="space-y-2">
+                          <Label htmlFor="cms-api-key">Webservice API Key</Label>
+                          <div className="relative">
+                            <Input
+                              id="cms-api-key"
+                              type={showSecret ? "text" : "password"}
+                              autoComplete="off"
+                              placeholder="prestashop-webservice-key"
+                              value={apiKey}
+                              onChange={(e) => setApiKey(e.target.value)}
+                              className="pr-10 font-mono text-sm"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowSecret(!showSecret)}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground focus:outline-none"
+                              aria-label={showSecret ? "Hide API key" : "Show API key"}
+                            >
+                              {showSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            </button>
+                          </div>
+                          <p className="text-xs text-muted-foreground">
+                            Enable PrestaShop webservice over HTTPS and grant GET/PUT permissions on products and CMS pages.
+                          </p>
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="space-y-2">
+                            <Label htmlFor="cms-language-id">Language ID (optional)</Label>
+                            <Input
+                              id="cms-language-id"
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              placeholder="1"
+                              value={languageId}
+                              onChange={(e) => setLanguageId(e.target.value)}
+                            />
+                          </div>
+                          <div className="space-y-2">
+                            <Label htmlFor="cms-shop-id">Shop ID (optional)</Label>
+                            <Input
+                              id="cms-shop-id"
+                              type="number"
+                              inputMode="numeric"
+                              min={1}
+                              placeholder="1"
+                              value={shopId}
+                              onChange={(e) => setShopId(e.target.value)}
+                            />
+                          </div>
+                        </div>
+                      </>
+                    )}
+
                     <Button type="submit" disabled={connecting} className="gap-2">
                       {connecting && <Loader2 className="h-4 w-4 animate-spin" />}
-                      Connect WordPress
+                      Connect {cmsLabel}
                     </Button>
                   </form>
                 </div>
@@ -315,7 +451,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
       <AlertDialog open={showDisconnectDialog} onOpenChange={setShowDisconnectDialog}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Disconnect WordPress CMS?</AlertDialogTitle>
+            <AlertDialogTitle>Disconnect CMS?</AlertDialogTitle>
             <AlertDialogDescription>
               This will disconnect CMS credentials. Existing mappings remain and are marked stale.
             </AlertDialogDescription>

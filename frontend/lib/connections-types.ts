@@ -47,7 +47,7 @@ export interface GscDisconnectResponse {
 
 // ── CMS WordPress Types ──────────────────────────────────────────
 
-export type CmsType = "wordpress"
+export type CmsType = "wordpress" | "shopify" | "prestashop"
 export type CmsStatus = "CONNECTED" | "ERROR" | "DISCONNECTED" | "NOT_CONNECTED"
 export type CmsResourceType = "post" | "page" | "product" | string
 export type CmsSyncStatus = "SYNCED" | "STALE" | "ERROR" | string
@@ -64,8 +64,12 @@ export interface CmsStatusResponse {
 export interface CmsConnectPayload {
   cms_type: CmsType
   base_url: string
-  username: string
-  app_password: string
+  username?: string
+  app_password?: string
+  access_token?: string
+  api_key?: string
+  language_id?: number
+  shop_id?: number
 }
 
 export interface CmsConnectResponse extends CmsStatusResponse {}
