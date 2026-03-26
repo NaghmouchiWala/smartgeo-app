@@ -66,6 +66,9 @@ class _FakeWordPressClient:
             "excerpt": {"rendered": "Old Meta"},
         }
 
+    async def aclose(self):
+        return None
+
     @staticmethod
     def extract_mapping_fields(resource: dict, resource_type: str):
         return {
@@ -77,6 +80,48 @@ class _FakeWordPressClient:
             "cms_updated_at": datetime.now(timezone.utc),
             "url": str(resource.get("link") or ""),
         }
+
+
+class _FakeWooWordPressClient(_FakeWordPressClient):
+    async def test_connection(self):
+        return {"connected": True, "user": "wp-user", "capabilities": ["posts", "pages", "products"]}
+
+    async def list_products(self, *, page: int = 1, per_page: int = 100):
+        if page > 1:
+            return [], 1
+        return [
+            {
+                "id": 303,
+                "slug": "galaxy-s25",
+                "name": "Galaxy S25",
+                "date_modified_gmt": "2026-02-01T10:20:30Z",
+                "permalink": "https://example.com/product/galaxy-s25",
+            }
+        ], 1
+
+    async def get_resource(self, resource_type: str, resource_id: str):
+        if resource_type == "product":
+            return {
+                "id": int(resource_id),
+                "title": {"rendered": "Old Product Title"},
+                "content": {"rendered": "<p>Old product content</p>"},
+                "excerpt": {"rendered": "Old short description"},
+            }
+        return await super().get_resource(resource_type, resource_id)
+
+    @staticmethod
+    def extract_mapping_fields(resource: dict, resource_type: str):
+        if resource_type == "product":
+            return {
+                "cms_type": "wordpress",
+                "cms_resource_type": "product",
+                "cms_resource_id": str(resource["id"]),
+                "cms_resource_slug": str(resource.get("slug") or ""),
+                "cms_title": str(resource.get("name") or ""),
+                "cms_updated_at": datetime.now(timezone.utc),
+                "url": str(resource.get("permalink") or ""),
+            }
+        return _FakeWordPressClient.extract_mapping_fields(resource, resource_type)
 
 
 class _FakeShopifyClient:
@@ -119,6 +164,9 @@ class _FakeShopifyClient:
             "excerpt": "Old Shopify Meta",
             "meta": {"_yoast_wpseo_metadesc": "Old Shopify Meta"},
         }
+
+    async def aclose(self):
+        return None
 
     def extract_mapping_fields(self, resource: dict, resource_type: str):
         handle = str(resource.get("handle") or "")
@@ -188,6 +236,9 @@ class _FakePrestaShopClient:
             "excerpt": "Old Presta Meta",
             "meta": {"_yoast_wpseo_metadesc": "Old Presta Meta"},
         }
+
+    async def aclose(self):
+        return None
 
     def extract_mapping_fields(self, resource: dict, resource_type: str):
         return {
@@ -283,6 +334,23 @@ def test_cms_connect_sync_preview_disconnect_flow(client, monkeypatch):
     assert mapping_doc["sync_status"] == "STALE"
 
 
+def test_cms_connect_rejects_loopback_base_url_even_in_dev(client):
+    auth = _signup(client, name="CMS SSRF", email="cms_ssrf@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="CMS SSRF Project", base_url="https://example.com")
+
+    connect_res = client.post(
+        f"/projects/{project_id}/cms/connect",
+        headers=_auth_headers(auth["access_token"]),
+        json={
+            "cms_type": "wordpress",
+            "base_url": "http://127.0.0.1:8080",
+            "username": "admin",
+            "app_password": "app-pass",
+        },
+    )
+    assert connect_res.status_code == 422, connect_res.text
+
+
 def test_cms_status_is_multi_tenant_isolated(client):
     auth_a = _signup(client, name="CMS A", email="cms_a@example.com", password="password123")
     auth_b = _signup(client, name="CMS B", email="cms_b@example.com", password="password123")
@@ -315,6 +383,95 @@ def test_cms_connect_supports_wordpress_dot_com(client, monkeypatch):
     )
     assert connect_res.status_code == 200, connect_res.text
     assert connect_res.json()["status"] == "CONNECTED"
+
+
+def test_cms_connect_sync_preview_wordpress_woocommerce_products_flow(client, monkeypatch):
+    monkeypatch.setattr("app.services.cms_factory.WordPressClient", _FakeWooWordPressClient)
+
+    auth = _signup(client, name="CMS Woo", email="cms_woo@example.com", password="password123")
+    project_id = _create_project(
+        client,
+        token=auth["access_token"],
+        name="CMS Woo Project",
+        base_url="https://example.com",
+    )
+
+    page_id = str(ObjectId())
+    post_page_id = str(ObjectId())
+    now = datetime.now(timezone.utc)
+    db = get_db()
+    db["pages"].insert_one(
+        {
+            "_id": ObjectId(page_id),
+            "project_id": project_id,
+            "url": "https://example.com/product/galaxy-s25",
+            "title": "Galaxy S25",
+            "html": "<html><body>Galaxy S25</body></html>",
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+    db["pages"].insert_one(
+        {
+            "_id": ObjectId(post_page_id),
+            "project_id": project_id,
+            "url": "https://example.com/blog/post-1",
+            "title": "Post 1",
+            "html": "<html><body>Post 1</body></html>",
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+    db["actions"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "page_id": page_id,
+            "url": "https://example.com/product/galaxy-s25",
+            "type": "UPDATE_TITLE",
+            "status": "APPROVED",
+            "payload": {"current": "Old Product Title", "proposed": "Better Product Title"},
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+
+    connect_res = client.post(
+        f"/projects/{project_id}/cms/connect",
+        headers=_auth_headers(auth["access_token"]),
+        json={
+            "cms_type": "wordpress",
+            "base_url": "https://example.com",
+            "username": "admin",
+            "app_password": "app-pass",
+        },
+    )
+    assert connect_res.status_code == 200, connect_res.text
+    assert connect_res.json()["status"] == "CONNECTED"
+    assert "products" in connect_res.json()["capabilities"]
+
+    sync_res = client.post(f"/projects/{project_id}/cms/sync", headers=_auth_headers(auth["access_token"]))
+    assert sync_res.status_code == 200, sync_res.text
+    assert sync_res.json()["total_wp"] == 3
+    assert sync_res.json()["matched"] == 2
+    assert sync_res.json()["updated"] == 2
+    assert sync_res.json()["unmatched"] == 1
+
+    mappings_res = client.get(f"/projects/{project_id}/cms/mappings", headers=_auth_headers(auth["access_token"]))
+    assert mappings_res.status_code == 200, mappings_res.text
+    payload = mappings_res.json()
+    assert payload["total"] == 2
+    product_mapping = next(item for item in payload["items"] if item["page_id"] == page_id)
+    assert product_mapping["cms_resource_type"] == "product"
+
+    preview_res = client.get(
+        f"/projects/{project_id}/cms/preview/{page_id}",
+        headers=_auth_headers(auth["access_token"]),
+    )
+    assert preview_res.status_code == 200, preview_res.text
+    preview = preview_res.json()
+    assert preview["total_changes"] >= 1
+    assert preview["changes"][0]["field"] == "title"
 
 
 def test_cms_connect_sync_preview_shopify_flow(client, monkeypatch):

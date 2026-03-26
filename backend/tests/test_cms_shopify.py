@@ -91,3 +91,15 @@ async def test_get_retries_on_429_then_succeeds(monkeypatch):
     assert payload["connected"] is True
     assert payload["user"] == "Demo Store"
     assert sleep_calls == [0.0]
+
+
+@pytest.mark.anyio
+async def test_client_reuses_async_client_and_closes_cleanly():
+    client = ShopifyClient(base_url="https://store.example.com", access_token="token")
+
+    first = client._get_client()
+    second = client._get_client()
+
+    assert first is second
+    await client.aclose()
+    assert client._client is None

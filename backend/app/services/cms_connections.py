@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
 from typing import Any, Optional
 
 from pymongo import DESCENDING, ReturnDocument
@@ -11,7 +10,9 @@ from pymongo.database import Database
 from app.models.connections import CmsConnectionStatus
 from app.services.mongo import get_db
 from app.services.token_encryption import decrypt_token, encrypt_token
-from app.services.utils import validate_object_id
+from app.services.utils import utc_now, validate_object_id, with_id
+_utc_now = utc_now
+_with_id = with_id
 
 
 def _db(db: Optional[Database] = None) -> Database:
@@ -24,18 +25,6 @@ def _connections(db: Optional[Database] = None) -> Collection:
 
 def _mappings(db: Optional[Database] = None) -> Collection:
     return _db(db)["cms_page_mappings"]
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _with_id(doc: dict | None) -> dict | None:
-    if doc is None:
-        return None
-    out = dict(doc)
-    out["id"] = str(out.pop("_id"))
-    return out
 
 
 def upsert_cms_connection(
@@ -190,8 +179,9 @@ def list_cms_mappings(
     rows = list(_mappings(db).find(query).sort("updated_at", DESCENDING).skip(offset).limit(limit))
     items: list[dict[str, Any]] = []
     for row in rows:
-        row["id"] = str(row.pop("_id"))
-        items.append(row)
+        normalized = with_id(row)
+        if normalized is not None:
+            items.append(normalized)
     return {"items": items, "total": total, "limit": limit, "offset": offset}
 
 

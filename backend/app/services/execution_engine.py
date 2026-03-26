@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from pymongo import DESCENDING, ReturnDocument
@@ -14,7 +13,7 @@ from pymongo.errors import DuplicateKeyError
 from app.services.actions import STATUS_APPROVED
 from app.services.cms_connections import get_cms_mapping_by_page
 from app.services.mongo import get_db
-from app.services.utils import validate_object_id
+from app.services.utils import parse_datetime_optional, stable_json, utc_now, validate_object_id, with_id
 
 
 COLLECTION_EXECUTIONS = "action_executions"
@@ -35,36 +34,8 @@ RESULT_SKIPPED_IDEMPOTENT = "SKIPPED_IDEMPOTENT"
 RESULT_ERROR = "ERROR"
 
 UNSUPPORTED_ACTION_TYPES = {"ADD_ALT_TEXT", "SET_CANONICAL", "UPDATE_ROBOTS"}
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _stable_json(value: Any) -> str:
-    return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
-
-
-def _with_id(doc: dict[str, Any] | None) -> dict[str, Any] | None:
-    if doc is None:
-        return None
-    out = dict(doc)
-    out["id"] = str(out.pop("_id"))
-    return out
-
-
-def _normalize_datetime(value: Any) -> datetime | None:
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
-    if isinstance(value, str):
-        try:
-            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
-            return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
-        except ValueError:
-            return None
-    return None
+_utc_now = utc_now
+_with_id = with_id
 
 
 def _extract_current_field_value(resource: dict[str, Any], field: str) -> str:
@@ -97,9 +68,9 @@ def _extract_current_field_value(resource: dict[str, Any], field: str) -> str:
 
 def _extract_resource_updated_at(resource: dict[str, Any]) -> datetime | None:
     return (
-        _normalize_datetime(resource.get("modified_gmt"))
-        or _normalize_datetime(resource.get("modified"))
-        or _normalize_datetime(resource.get("date"))
+        parse_datetime_optional(resource.get("modified_gmt"))
+        or parse_datetime_optional(resource.get("modified"))
+        or parse_datetime_optional(resource.get("date"))
     )
 
 
@@ -139,6 +110,11 @@ class ExecutionEngine:
         self.cms_type = cms_type
         self.db = db if db is not None else get_db()
 
+    async def aclose(self) -> None:
+        close = getattr(self.cms_client, "aclose", None)
+        if callable(close):
+            await close()
+
     def _col_executions(self) -> Collection:
         return self.db[COLLECTION_EXECUTIONS]
 
@@ -146,7 +122,7 @@ class ExecutionEngine:
         return self.db[COLLECTION_ACTIONS]
 
     def _compute_execution_key(self, *, action_id: str, field: str, proposed_value: str) -> str:
-        raw = f"{self.project_id}|{action_id}|{field}|{_stable_json(proposed_value)}".encode("utf-8")
+        raw = f"{self.project_id}|{action_id}|{field}|{stable_json(proposed_value)}".encode("utf-8")
         return hashlib.sha256(raw).hexdigest()
 
     def _build_execution_doc(
@@ -591,7 +567,7 @@ class ExecutionEngine:
         resource_id = str(execution.get("cms_resource_id") or "")
         before_value = str((execution.get("before_snapshot") or {}).get("value") or "")
         after_value = str((execution.get("after_snapshot") or {}).get("value") or "")
-        after_remote = _normalize_datetime((execution.get("after_snapshot") or {}).get("remote_updated_at"))
+        after_remote = parse_datetime_optional((execution.get("after_snapshot") or {}).get("remote_updated_at"))
 
         current = await self.cms_client.get_resource(resource_type, resource_id)
         current_value = _extract_current_field_value(current, field)
@@ -657,7 +633,7 @@ class ExecutionEngine:
         return {"execution_id": execution_id, "status": STATUS_ROLLED_BACK, "error": None}
 
     async def schedule(self, action_ids: list[str], scheduled_at: datetime) -> dict[str, Any]:
-        scheduled_for = _normalize_datetime(scheduled_at)
+        scheduled_for = parse_datetime_optional(scheduled_at)
         if scheduled_for is None:
             raise ValueError("scheduled_at must be a valid datetime")
         if scheduled_for <= _utc_now():
@@ -684,7 +660,7 @@ class ExecutionEngine:
             proposed_value = _extract_proposed_value(action)
             schedule_key_raw = (
                 f"{self.project_id}|schedule|{action['id']}|{field or 'unsupported'}|"
-                f"{_stable_json(proposed_value)}|{scheduled_for.isoformat()}"
+                f"{stable_json(proposed_value)}|{scheduled_for.isoformat()}"
             ).encode("utf-8")
             schedule_key = hashlib.sha256(schedule_key_raw).hexdigest()
 

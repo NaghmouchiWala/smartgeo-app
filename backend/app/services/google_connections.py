@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Optional
 
 from pymongo import ReturnDocument
@@ -10,7 +10,9 @@ from pymongo.database import Database
 from app.models.connections import GoogleConnectionStatus
 from app.services.mongo import get_db
 from app.services.token_encryption import decrypt_token, encrypt_token
-from app.services.utils import validate_object_id
+from app.services.utils import utc_now, validate_object_id, with_id
+_utc_now = utc_now
+_with_id = with_id
 
 
 def _db(db: Optional[Database] = None) -> Database:
@@ -19,18 +21,6 @@ def _db(db: Optional[Database] = None) -> Database:
 
 def _col(db: Optional[Database] = None) -> Collection:
     return _db(db)["google_connections"]
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _with_id(doc: dict | None) -> dict | None:
-    if doc is None:
-        return None
-    out = dict(doc)
-    out["id"] = str(out.pop("_id"))
-    return out
 
 
 def get_google_connection(project_id: str, db: Optional[Database] = None) -> dict | None:

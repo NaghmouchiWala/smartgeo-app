@@ -93,3 +93,15 @@ def test_update_xml_wraps_html_in_cdata():
     updated_xml = client._apply_updates_to_xml(PRODUCT_XML, resource_type="product", payload=payload).decode("utf-8")
 
     assert "<![CDATA[<div><strong>Updated</strong></div>]]>" in updated_xml
+
+
+@pytest.mark.anyio
+async def test_client_reuses_async_client_and_closes_cleanly():
+    client = PrestaShopClient(base_url="https://shop.example.com", api_key="token", language_id=1)
+
+    first = client._get_client()
+    second = client._get_client()
+
+    assert first is second
+    await client.aclose()
+    assert client._client is None

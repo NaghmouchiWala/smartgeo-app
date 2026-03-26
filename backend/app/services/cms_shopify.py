@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime
 from typing import Any
 
 import httpx
+
+from app.services.utils import parse_datetime_optional
 
 
 TIMEOUT_SECONDS = 20.0
@@ -12,19 +13,6 @@ MAX_PER_PAGE = 100
 API_VERSION = "2025-01"
 MAX_RETRIES = 3
 RETRYABLE_STATUS_CODES = {429}
-
-
-def _parse_datetime(value: Any) -> datetime | None:
-    if not value:
-        return None
-    if isinstance(value, datetime):
-        return value
-    if isinstance(value, str):
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return None
-    return None
 
 
 class ShopifyClient:
@@ -38,6 +26,23 @@ class ShopifyClient:
             "Accept": "application/json",
             "Content-Type": "application/json",
         }
+        self._client: httpx.AsyncClient | None = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(timeout=TIMEOUT_SECONDS)
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+    async def __aenter__(self) -> ShopifyClient:
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.aclose()
 
     async def _request(
         self,
@@ -47,22 +52,22 @@ class ShopifyClient:
         params: dict[str, Any] | None = None,
         payload: dict[str, Any] | None = None,
     ) -> tuple[dict[str, Any], httpx.Response]:
-        async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
-            for attempt in range(MAX_RETRIES + 1):
-                response = await client.request(
-                    method,
-                    f"{self.api_url}{path}",
-                    params=params,
-                    json=payload,
-                    headers=self.headers,
-                )
-                if response.status_code in RETRYABLE_STATUS_CODES and attempt < MAX_RETRIES:
-                    await asyncio.sleep(self._retry_delay(response, attempt))
-                    continue
+        client = self._get_client()
+        for attempt in range(MAX_RETRIES + 1):
+            response = await client.request(
+                method,
+                f"{self.api_url}{path}",
+                params=params,
+                json=payload,
+                headers=self.headers,
+            )
+            if response.status_code in RETRYABLE_STATUS_CODES and attempt < MAX_RETRIES:
+                await asyncio.sleep(self._retry_delay(response, attempt))
+                continue
 
-                response.raise_for_status()
-                parsed = response.json()
-                return parsed if isinstance(parsed, dict) else {}, response
+            response.raise_for_status()
+            parsed = response.json()
+            return parsed if isinstance(parsed, dict) else {}, response
 
         raise RuntimeError("Shopify request retry loop exited unexpectedly")
 
@@ -155,7 +160,7 @@ class ShopifyClient:
             "cms_resource_id": str(resource.get("id") or ""),
             "cms_resource_slug": handle,
             "cms_title": str(resource.get("title") or ""),
-            "cms_updated_at": _parse_datetime(resource.get("updated_at")),
+            "cms_updated_at": parse_datetime_optional(resource.get("updated_at")),
             "url": resource_url,
         }
 

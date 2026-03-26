@@ -5,13 +5,12 @@ All endpoints are JWT-protected and require project_id for multi-tenant isolatio
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query, Depends
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from datetime import datetime
 
 from app.services.actions import (
     list_actions,
-    list_actions_with_priority,
+    build_prioritized_actions_payload,
     get_action,
     approve_action,
     reject_action,
@@ -36,16 +35,20 @@ router = APIRouter(prefix="/actions", tags=["actions"])
 _ALLOWED_STATUSES = {STATUS_PROPOSED, STATUS_APPROVED, STATUS_REJECTED, STATUS_APPLIED}
 _ALLOWED_STATUS_QUERY = _ALLOWED_STATUSES | {"ALL"}
 
+def _ensure_action_access(action_id: str, current_user: dict) -> dict:
+    try:
+        doc = get_action(action_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Invalid action id") from exc
 
-def _updated_at_for_sort(value: object) -> datetime:
-    if isinstance(value, datetime):
-        return value
-    if isinstance(value, str):
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return datetime.min
-    return datetime.min
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Action not found")
+
+    project_id = doc.get("project_id")
+    if not project_id:
+        raise HTTPException(status_code=403, detail="Action has no project association")
+    ensure_user_has_access(current_user["id"], project_id)
+    return doc
 
 
 @router.get("/counts")
@@ -89,39 +92,13 @@ def list_prioritized_actions(
     
     if status and status not in _ALLOWED_STATUS_QUERY:
         raise HTTPException(status_code=422, detail="Invalid status")
-    if status == "ALL":
-        per_status_limit = max(limit + offset, 1000)
-        all_items = []
-        for allowed_status in _ALLOWED_STATUSES:
-            all_items.extend(
-                list_actions_with_priority(
-                    status=allowed_status,
-                    project_id=project_id,
-                    limit=per_status_limit,
-                    offset=0,
-                )
-            )
-        all_items.sort(
-            key=lambda item: (
-                float(item.get("priority_score", 0)),
-                _updated_at_for_sort(item.get("updated_at")),
-            ),
-            reverse=True,
-        )
-        items = all_items[offset : offset + limit]
-        total = count_actions(project_id)
-    else:
-        items = list_actions_with_priority(status=status, project_id=project_id, limit=limit, offset=offset)
-        total = count_actions(project_id, status=status or STATUS_PROPOSED)
-    return {
-        "items": isoify(items),
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-        "status": status or "PROPOSED",
-        "project_id": project_id,
-        "sorted_by": "priority_score",
-    }
+    payload = build_prioritized_actions_payload(
+        project_id=project_id,
+        status=status,
+        limit=limit,
+        offset=offset,
+    )
+    return isoify(payload)
 
 
 @router.get("/")
@@ -196,20 +173,7 @@ def get_action_endpoint(
     _: int = Depends(rate_limit_current_user),
 ):
     """Get action by ID. Verifies user owns the project this action belongs to."""
-    try:
-        doc = get_action(action_id)
-    except ValueError:
-        raise HTTPException(status_code=422, detail="Invalid action id")
-
-    if doc is None:
-        raise HTTPException(status_code=404, detail="Action not found")
-    
-    # Verify user has access to this action's project
-    project_id = doc.get("project_id")
-    if not project_id:
-        raise HTTPException(status_code=403, detail="Action has no project association")
-    ensure_user_has_access(current_user["id"], project_id)
-    
+    doc = _ensure_action_access(action_id, current_user)
     return isoify(doc)
 
 
@@ -219,21 +183,7 @@ def approve_action_endpoint(
     current_user: dict = Depends(get_current_user),
 ):
     """Approve an action. Verifies user owns the project."""
-    # First verify ownership
-    try:
-        existing = get_action(action_id)
-    except ValueError:
-        raise HTTPException(status_code=422, detail="Invalid action id")
-    
-    if existing is None:
-        raise HTTPException(status_code=404, detail="Action not found")
-    
-    project_id = existing.get("project_id")
-    if not project_id:
-        raise HTTPException(status_code=403, detail="Action has no project association")
-    ensure_user_has_access(current_user["id"], project_id)
-    
-    # Now approve
+    _ensure_action_access(action_id, current_user)
     doc = approve_action(action_id)
     return isoify(doc)
 
@@ -245,21 +195,7 @@ def reject_action_endpoint(
     current_user: dict = Depends(get_current_user),
 ):
     """Reject an action. Verifies user owns the project."""
-    # First verify ownership
-    try:
-        existing = get_action(action_id)
-    except ValueError:
-        raise HTTPException(status_code=422, detail="Invalid action id")
-    
-    if existing is None:
-        raise HTTPException(status_code=404, detail="Action not found")
-    
-    project_id = existing.get("project_id")
-    if not project_id:
-        raise HTTPException(status_code=403, detail="Action has no project association")
-    ensure_user_has_access(current_user["id"], project_id)
-    
-    # Now reject
+    _ensure_action_access(action_id, current_user)
     doc = reject_action(action_id, reason=reason)
     return isoify(doc)
 

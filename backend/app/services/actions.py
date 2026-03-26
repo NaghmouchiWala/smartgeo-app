@@ -1,13 +1,12 @@
 from __future__ import annotations
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Optional, Any
 import hashlib
-import json
 from pymongo.collection import Collection
 from pymongo.database import Database
 from pymongo import DESCENDING
 from app.services.mongo import get_db
-from app.services.utils import validate_object_id
+from app.services.utils import stable_json, updated_at_sort_key, utc_now, validate_object_id, with_id
 
 
 COLLECTION = "actions"
@@ -20,6 +19,8 @@ STATUS_APPLIED = "APPLIED"
 FINAL_STATUSES = {STATUS_APPROVED, STATUS_APPLIED}
 ALLOWED_SEVERITIES = {"LOW", "MEDIUM", "HIGH"}
 ALLOWED_EASES = {"EASY", "MEDIUM", "HARD"}
+_utc_now = utc_now
+_stable_json = stable_json
 
 
 def _col(db: Optional[Database] = None) -> Collection:
@@ -29,18 +30,6 @@ def _col(db: Optional[Database] = None) -> Collection:
 
 def _database(db: Optional[Database] = None) -> Database:
     return db if db is not None else get_db()
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _stable_json(obj: Any) -> str:
-    """
-    JSON string with stable key ordering (for hashing).
-    Fallback to str() for non-serializable values.
-    """
-    return json.dumps(obj, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
 
 
 def _compute_fingerprint(action_type: str, target: dict[str, Any], payload: dict[str, Any]) -> str:
@@ -54,7 +43,7 @@ def _compute_fingerprint(action_type: str, target: dict[str, Any], payload: dict
         "target": target or {},
         "payload": payload or {},
     }
-    raw = _stable_json(base).encode("utf-8")
+    raw = stable_json(base).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
 
@@ -162,11 +151,7 @@ def upsert_action_proposals(
 
 def get_action(action_id: str, db: Optional[Database] = None) -> dict | None:
     oid = validate_object_id(action_id, "action_id")
-    doc = _col(db).find_one({"_id": oid})
-    if doc is None:
-        return None
-    doc["id"] = str(doc.pop("_id"))
-    return doc
+    return with_id(_col(db).find_one({"_id": oid}))
 
 
 def count_actions(
@@ -242,8 +227,9 @@ def list_actions(
 
     items: list[dict] = []
     for doc in cursor:
-        doc["id"] = str(doc.pop("_id"))
-        items.append(doc)
+        normalized = with_id(doc)
+        if normalized is not None:
+            items.append(normalized)
     return items
 
 def approve_action(action_id: str, db: Optional[Database] = None) -> dict | None:
@@ -392,8 +378,10 @@ def list_actions_with_priority(
     seen_page_ids: set[str] = set()  # O(1) lookup for dedup
     
     for doc in cursor:
-        doc["id"] = str(doc.pop("_id"))
-        actions.append(doc)
+        normalized = with_id(doc)
+        if normalized is None:
+            continue
+        actions.append(normalized)
         page_id = doc.get("page_id")
         if page_id and page_id not in seen_page_ids:
             seen_page_ids.add(page_id)
@@ -473,12 +461,67 @@ def list_actions_with_priority(
     actions.sort(
         key=lambda x: (
             x.get("priority_score", 0),
-            x.get("updated_at") or datetime.min.replace(tzinfo=timezone.utc),
+            updated_at_sort_key(x.get("updated_at")),
         ),
         reverse=True,
     )
 
     return actions[offset : offset + limit]
+
+
+def build_prioritized_actions_payload(
+    *,
+    project_id: str,
+    status: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+    include_status_counts: bool = False,
+    db: Optional[Database] = None,
+) -> dict[str, Any]:
+    if status == "ALL":
+        per_status_limit = max(limit + offset, 1000)
+        all_items: list[dict[str, Any]] = []
+        for allowed_status in (STATUS_PROPOSED, STATUS_APPROVED, STATUS_REJECTED, STATUS_APPLIED):
+            all_items.extend(
+                list_actions_with_priority(
+                    status=allowed_status,
+                    project_id=project_id,
+                    limit=per_status_limit,
+                    offset=0,
+                    db=db,
+                )
+            )
+        all_items.sort(
+            key=lambda item: (
+                float(item.get("priority_score", 0)),
+                updated_at_sort_key(item.get("updated_at")),
+            ),
+            reverse=True,
+        )
+        items = all_items[offset : offset + limit]
+        total = count_actions(project_id, db=db)
+    else:
+        items = list_actions_with_priority(
+            status=status,
+            project_id=project_id,
+            limit=limit,
+            offset=offset,
+            db=db,
+        )
+        total = count_actions(project_id, status=status or STATUS_PROPOSED, db=db)
+
+    payload: dict[str, Any] = {
+        "items": items,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "status": status or STATUS_PROPOSED,
+        "project_id": project_id,
+        "sorted_by": "priority_score",
+    }
+    if include_status_counts:
+        payload["status_counts"] = count_actions_by_status(project_id, db=db)
+    return payload
 
 
 def _infer_severity_from_action(action: dict) -> str:

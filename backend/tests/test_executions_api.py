@@ -24,7 +24,8 @@ def _create_project(client, *, token: str, name: str, base_url: str) -> str:
 
 
 class _FakeCmsClient:
-    pass
+    async def aclose(self):
+        return None
 
 
 def _prepare_execution_route(monkeypatch):
@@ -36,7 +37,10 @@ def _prepare_execution_route(monkeypatch):
         "app.api.executions.get_cms_credentials",
         lambda project_id: {"username": "admin", "app_password": "secret"},
     )
-    monkeypatch.setattr("app.api.executions.build_cms_client", lambda **kwargs: _FakeCmsClient())
+    monkeypatch.setattr(
+        "app.api.executions.build_cms_client_from_credentials",
+        lambda **kwargs: _FakeCmsClient(),
+    )
 
 
 def test_post_dry_run_returns_previews(client, monkeypatch):

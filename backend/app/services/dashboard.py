@@ -17,7 +17,7 @@ from app.services.actions import (
     list_actions_with_priority,
 )
 from app.services.mongo import get_db
-from app.services.utils import validate_object_id
+from app.services.utils import parse_datetime_or, updated_at_sort_key, utc_now, validate_object_id
 
 
 def _db(db: Optional[Database] = None) -> Database:
@@ -50,17 +50,6 @@ def _gsc_history_col(db: Optional[Database] = None) -> Collection:
 
 def _crawl_jobs_col(db: Optional[Database] = None) -> Collection:
     return _db(db)["crawl_jobs"]
-
-
-def _parse_datetime(value: Any) -> datetime:
-    if isinstance(value, datetime):
-        return value
-    if isinstance(value, str):
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return datetime.now(UTC)
-    return datetime.now(UTC)
 
 
 def _derive_title(url: str) -> str:
@@ -102,7 +91,7 @@ def _health_status(score: int) -> Literal["good", "warning", "critical"]:
 def _priority_sort_key(action: dict[str, Any]) -> tuple[float, datetime]:
     return (
         float(action.get("priority_score") or 0),
-        _parse_datetime(action.get("updated_at")),
+        updated_at_sort_key(action.get("updated_at")),
     )
 
 
@@ -227,7 +216,7 @@ def get_project_pages_snapshot(
     elif sort_key == "issues_count":
         enriched.sort(key=lambda item: int(item.get("issues_count", 0)), reverse=reverse)
     else:
-        enriched.sort(key=lambda item: _parse_datetime(item.get("last_crawled")), reverse=reverse)
+        enriched.sort(key=lambda item: parse_datetime_or(item.get("last_crawled"), utc_now()), reverse=reverse)
 
     total = len(enriched)
     paged = enriched[offset : offset + limit]
@@ -278,14 +267,14 @@ def get_project_overview_stats(
         seo_health_score = 0
 
     day_keys = []
-    now = datetime.now(UTC).date()
+    now = utc_now().date()
     for i in range(6, -1, -1):
         day = now - timedelta(days=i)
         day_keys.append(day.isoformat())
     trend_map = {day_key: {"clicks": 0, "impressions": 0} for day_key in day_keys}
 
     for item in prioritized:
-        updated_day = _parse_datetime(item.get("updated_at")).date().isoformat()
+        updated_day = parse_datetime_or(item.get("updated_at"), utc_now()).date().isoformat()
         if updated_day not in trend_map:
             continue
         trend_map[updated_day]["clicks"] += int(float(item.get("gsc_metrics", {}).get("clicks") or 0))
@@ -515,12 +504,6 @@ def _normalize_issue_severity(raw: str) -> str:
     value = (raw or "").strip().lower()
     if value in {"critical", "high", "medium", "low"}:
         return value
-    if value == "high":
-        return "high"
-    if value == "medium":
-        return "medium"
-    if value == "low":
-        return "low"
     return "low"
 
 

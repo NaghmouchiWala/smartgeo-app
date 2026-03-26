@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 from urllib.parse import urlparse, urlunparse
 
@@ -26,15 +27,22 @@ from app.services.cms_connections import (
     upsert_cms_connection,
     upsert_cms_mapping,
 )
-from app.services.cms_factory import build_cms_client
+from app.services.cms_factory import build_cms_client, build_cms_client_from_credentials
 from app.services.cms_preview import generate_preview
 from app.services.cms_wordpress import WordPressClient, WordPressComClient, is_wordpress_com_host
 from app.services.mongo import get_db
 from app.services.projects import ensure_user_has_access, normalize_base_url
+from app.services.ssrf import assert_safe_public_http_url
 from app.services.utils import normalize_url, validate_object_id
 
 
 router = APIRouter(prefix="/projects/{project_id}/cms", tags=["cms"])
+
+
+async def _close_cms_client(client: Any) -> None:
+    close = getattr(client, "aclose", None)
+    if callable(close):
+        await close()
 
 
 def _sanitize_cms_base_url(url: str) -> str:
@@ -72,7 +80,12 @@ def _extract_mapping_fields(
     return WordPressClient.extract_mapping_fields(resource, resource_type)
 
 
-async def _sync_resources(client: Any, *, cms_type: str) -> list[tuple[str, dict[str, Any]]]:
+async def _sync_resources(
+    client: Any,
+    *,
+    cms_type: str,
+    connection_capabilities: list[str] | None = None,
+) -> list[tuple[str, dict[str, Any]]]:
     if cms_type == "shopify":
         resources: list[tuple[str, dict[str, Any]]] = []
 
@@ -129,6 +142,15 @@ async def _sync_resources(client: Any, *, cms_type: str) -> list[tuple[str, dict
             break
         pages_page += 1
 
+    if cms_type == "wordpress" and "products" in (connection_capabilities or []):
+        products_page = 1
+        while True:
+            products, total_pages = await client.list_products(page=products_page)
+            resources.extend(("product", row) for row in products)
+            if products_page >= total_pages:
+                break
+            products_page += 1
+
     return resources
 
 
@@ -153,7 +175,7 @@ async def cms_connect(
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
 ):
-    ensure_user_has_access(current_user["id"], project_id)
+    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
     if body.cms_type.value == "wordpress":
         if not body.username or not body.app_password:
             raise HTTPException(status_code=422, detail="WordPress requires username and application password")
@@ -178,7 +200,14 @@ async def cms_connect(
     else:
         raise HTTPException(status_code=422, detail=f"Unsupported CMS type: {body.cms_type.value}")
 
-    base_url = _sanitize_cms_base_url(body.base_url)
+    try:
+        base_url = _sanitize_cms_base_url(body.base_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        assert_safe_public_http_url(base_url, allow_local_in_dev=False)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     client = build_cms_client(
         cms_type=body.cms_type.value,
         base_url=base_url,
@@ -226,8 +255,11 @@ async def cms_connect(
             status_code=502,
             detail=f"{body.cms_type.value.title()} connection failed: {detail}",
         ) from exc
+    finally:
+        await _close_cms_client(client)
 
-    upsert_cms_connection(
+    await asyncio.to_thread(
+        upsert_cms_connection,
         project_id=project_id,
         user_id=current_user["id"],
         cms_type=body.cms_type.value,
@@ -240,7 +272,7 @@ async def cms_connect(
         ),
         capabilities=health.get("capabilities") or [],
     )
-    return _to_status_response(project_id)
+    return await asyncio.to_thread(_to_status_response, project_id)
 
 
 @router.get("/status", response_model=CmsStatusResponse)
@@ -259,29 +291,18 @@ async def cms_sync(
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
 ):
-    ensure_user_has_access(current_user["id"], project_id)
-    connection = get_cms_connection(project_id)
+    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
+    connection = await asyncio.to_thread(get_cms_connection, project_id)
     if connection is None or connection.get("status") == "DISCONNECTED":
         raise HTTPException(status_code=404, detail="CMS connection not found")
 
-    credentials = get_cms_credentials(project_id)
+    credentials = await asyncio.to_thread(get_cms_credentials, project_id)
     if credentials is None:
         raise HTTPException(status_code=422, detail="CMS credentials are missing")
 
     base_url = str(connection.get("base_url") or "")
-    client = build_cms_client(
-        cms_type=str(connection.get("cms_type") or "wordpress"),
-        base_url=base_url,
-        username=str(credentials.get("username") or ""),
-        app_password=str(credentials.get("app_password") or ""),
-        access_token=str(credentials.get("access_token") or ""),
-        api_key=str(credentials.get("api_key") or ""),
-        language_id=str(credentials.get("language_id") or ""),
-        shop_id=str(credentials.get("shop_id") or ""),
-        ps_version=str(credentials.get("ps_version") or ""),
-    )
-
-    pages_map = _project_pages_map(project_id)
+    client = build_cms_client_from_credentials(connection=connection, credentials=credentials)
+    pages_map = await asyncio.to_thread(_project_pages_map, project_id)
     total_wp = 0
     matched = 0
     updated = 0
@@ -289,7 +310,11 @@ async def cms_sync(
 
     try:
         cms_type = str(connection.get("cms_type") or "wordpress")
-        resources = await _sync_resources(client, cms_type=cms_type)
+        resources = await _sync_resources(
+            client,
+            cms_type=cms_type,
+            connection_capabilities=list(connection.get("capabilities") or []),
+        )
         total_wp = len(resources)
         for resource_type, resource in resources:
             mapping_fields = _extract_mapping_fields(
@@ -308,14 +333,22 @@ async def cms_sync(
                 unmatched += 1
                 continue
             matched += 1
-            upsert_cms_mapping(project_id=project_id, page_id=page_id, mapping=mapping_fields, sync_status="SYNCED")
+            await asyncio.to_thread(
+                upsert_cms_mapping,
+                project_id=project_id,
+                page_id=page_id,
+                mapping=mapping_fields,
+                sync_status="SYNCED",
+            )
             updated += 1
 
-        set_cms_sync_result(project_id=project_id, success=True)
+        await asyncio.to_thread(set_cms_sync_result, project_id=project_id, success=True)
         return CmsSyncResponse(total_wp=total_wp, matched=matched, updated=updated, unmatched=unmatched)
     except Exception as exc:  # noqa: BLE001
-        set_cms_sync_result(project_id=project_id, success=False, sync_error=str(exc))
+        await asyncio.to_thread(set_cms_sync_result, project_id=project_id, success=False, sync_error=str(exc))
         raise HTTPException(status_code=502, detail=f"CMS sync failed: {type(exc).__name__}") from exc
+    finally:
+        await _close_cms_client(client)
 
 
 @router.get("/mappings", response_model=CmsMappingsResponse)
@@ -338,47 +371,39 @@ async def cms_preview(
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
 ):
-    ensure_user_has_access(current_user["id"], project_id)
-    mapping = get_cms_mapping_by_page(project_id=project_id, page_id=page_id)
+    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
+    mapping = await asyncio.to_thread(get_cms_mapping_by_page, project_id=project_id, page_id=page_id)
     if mapping is None:
         raise HTTPException(status_code=404, detail="No CMS mapping found for page")
 
-    connection = get_cms_connection(project_id)
-    credentials = get_cms_credentials(project_id)
+    connection = await asyncio.to_thread(get_cms_connection, project_id)
+    credentials = await asyncio.to_thread(get_cms_credentials, project_id)
     if connection is None or credentials is None:
         raise HTTPException(status_code=404, detail="CMS connection not found")
 
-    base_url = str(connection.get("base_url") or "")
-    client = build_cms_client(
-        cms_type=str(connection.get("cms_type") or "wordpress"),
-        base_url=base_url,
-        username=str(credentials.get("username") or ""),
-        app_password=str(credentials.get("app_password") or ""),
-        access_token=str(credentials.get("access_token") or ""),
-        api_key=str(credentials.get("api_key") or ""),
-        language_id=str(credentials.get("language_id") or ""),
-        shop_id=str(credentials.get("shop_id") or ""),
-        ps_version=str(credentials.get("ps_version") or ""),
-    )
-
-    resource = await client.get_resource(
-        resource_type=str(mapping.get("cms_resource_type") or "page"),
-        resource_id=str(mapping.get("cms_resource_id") or ""),
-    )
-    approved_actions = list_actions(
-        project_id=project_id,
-        status="APPROVED",
-        limit=1000,
-        offset=0,
-    )
-    approved_for_page = [action for action in approved_actions if action.get("page_id") == page_id]
-    preview = generate_preview(cms_current=resource, approved_actions=approved_for_page)
-    preview["metadata"] = {
-        "page_id": page_id,
-        "cms_resource_type": mapping.get("cms_resource_type"),
-        "cms_resource_id": mapping.get("cms_resource_id"),
-    }
-    return CmsPreviewResponse(**preview)
+    client = build_cms_client_from_credentials(connection=connection, credentials=credentials)
+    try:
+        resource = await client.get_resource(
+            resource_type=str(mapping.get("cms_resource_type") or "page"),
+            resource_id=str(mapping.get("cms_resource_id") or ""),
+        )
+        approved_actions = await asyncio.to_thread(
+            list_actions,
+            project_id=project_id,
+            status="APPROVED",
+            limit=1000,
+            offset=0,
+        )
+        approved_for_page = [action for action in approved_actions if action.get("page_id") == page_id]
+        preview = generate_preview(cms_current=resource, approved_actions=approved_for_page)
+        preview["metadata"] = {
+            "page_id": page_id,
+            "cms_resource_type": mapping.get("cms_resource_type"),
+            "cms_resource_id": mapping.get("cms_resource_id"),
+        }
+        return CmsPreviewResponse(**preview)
+    finally:
+        await _close_cms_client(client)
 
 
 @router.delete("/disconnect")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -8,7 +9,7 @@ from pydantic import BaseModel, Field
 from app.api.deps import rate_limit_current_user
 from app.services.auth import get_current_user
 from app.services.cms_connections import get_cms_connection, get_cms_credentials
-from app.services.cms_factory import build_cms_client
+from app.services.cms_factory import build_cms_client_from_credentials
 from app.services.execution_engine import ExecutionEngine
 from app.services.projects import ensure_user_has_access
 from app.services.serializers import isoify
@@ -31,25 +32,14 @@ class ScheduleRequest(BaseModel):
     scheduled_at: datetime
 
 
-def _build_engine(*, project_id: str, current_user: dict) -> ExecutionEngine:
-    connection = get_cms_connection(project_id)
-    credentials = get_cms_credentials(project_id)
+async def _build_engine(*, project_id: str, current_user: dict) -> ExecutionEngine:
+    connection = await asyncio.to_thread(get_cms_connection, project_id)
+    credentials = await asyncio.to_thread(get_cms_credentials, project_id)
     if connection is None or connection.get("status") == "DISCONNECTED" or credentials is None:
         raise HTTPException(status_code=404, detail="CMS connection not found")
 
-    base_url = str(connection.get("base_url") or "")
     cms_type = str(connection.get("cms_type") or "wordpress")
-    client = build_cms_client(
-        cms_type=cms_type,
-        base_url=base_url,
-        username=str(credentials.get("username") or ""),
-        app_password=str(credentials.get("app_password") or ""),
-        access_token=str(credentials.get("access_token") or ""),
-        api_key=str(credentials.get("api_key") or ""),
-        language_id=str(credentials.get("language_id") or ""),
-        shop_id=str(credentials.get("shop_id") or ""),
-        ps_version=str(credentials.get("ps_version") or ""),
-    )
+    client = build_cms_client_from_credentials(connection=connection, credentials=credentials)
     return ExecutionEngine(
         project_id=project_id,
         user_id=current_user["id"],
@@ -58,9 +48,12 @@ def _build_engine(*, project_id: str, current_user: dict) -> ExecutionEngine:
     )
 
 
+async def _close_engine(engine: ExecutionEngine | None) -> None:
+    if engine is not None:
+        await engine.aclose()
+
+
 def _build_engine_readonly(*, project_id: str, current_user: dict) -> ExecutionEngine:
-    """Build an ExecutionEngine for read-only operations (timeline, list, impact-estimate).
-    Does not require an active CMS connection since these operations only query MongoDB."""
     connection = get_cms_connection(project_id)
     cms_type = str((connection or {}).get("cms_type") or "wordpress")
     return ExecutionEngine(
@@ -88,11 +81,15 @@ async def dry_run_actions(
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
 ):
-    ensure_user_has_access(current_user["id"], project_id)
+    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
     _validate_action_ids(body.action_ids)
-    engine = _build_engine(project_id=project_id, current_user=current_user)
-    payload = await engine.dry_run(body.action_ids)
-    return isoify(payload)
+    engine: ExecutionEngine | None = None
+    try:
+        engine = await _build_engine(project_id=project_id, current_user=current_user)
+        payload = await engine.dry_run(body.action_ids)
+        return isoify(payload)
+    finally:
+        await _close_engine(engine)
 
 
 @router.post("/apply")
@@ -102,12 +99,16 @@ async def apply_actions(
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
 ):
-    ensure_user_has_access(current_user["id"], project_id)
+    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
     _validate_action_ids(body.action_ids)
-    engine = _build_engine(project_id=project_id, current_user=current_user)
-    ExecutionEngine.cleanup_zombie_executions()
-    payload = await engine.execute(body.action_ids)
-    return isoify(payload)
+    engine: ExecutionEngine | None = None
+    try:
+        engine = await _build_engine(project_id=project_id, current_user=current_user)
+        await asyncio.to_thread(ExecutionEngine.cleanup_zombie_executions)
+        payload = await engine.execute(body.action_ids)
+        return isoify(payload)
+    finally:
+        await _close_engine(engine)
 
 
 @router.post("/schedule")
@@ -117,14 +118,18 @@ async def schedule_actions(
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
 ):
-    ensure_user_has_access(current_user["id"], project_id)
+    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
     _validate_action_ids(body.action_ids)
-    engine = _build_engine(project_id=project_id, current_user=current_user)
+    engine: ExecutionEngine | None = None
     try:
-        payload = await engine.schedule(body.action_ids, body.scheduled_at)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return isoify(payload)
+        engine = await _build_engine(project_id=project_id, current_user=current_user)
+        try:
+            payload = await engine.schedule(body.action_ids, body.scheduled_at)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return isoify(payload)
+    finally:
+        await _close_engine(engine)
 
 
 @router.get("/impact-estimate")
@@ -134,7 +139,7 @@ async def get_impact_estimate(
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
 ):
-    ensure_user_has_access(current_user["id"], project_id)
+    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
     ids = [value.strip() for value in action_ids.split(",") if value.strip()]
     _validate_action_ids(ids)
     engine = _build_engine_readonly(project_id=project_id, current_user=current_user)
@@ -150,18 +155,22 @@ async def rollback_execution(
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
 ):
-    ensure_user_has_access(current_user["id"], project_id)
+    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
     try:
         validate_object_id(execution_id, "execution_id")
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    engine = _build_engine(project_id=project_id, current_user=current_user)
+    engine: ExecutionEngine | None = None
     try:
-        payload = await engine.rollback(execution_id, force=body.force)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return isoify(payload)
+        engine = await _build_engine(project_id=project_id, current_user=current_user)
+        try:
+            payload = await engine.rollback(execution_id, force=body.force)
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return isoify(payload)
+    finally:
+        await _close_engine(engine)
 
 
 @router.delete("/{execution_id}/schedule")
@@ -171,7 +180,7 @@ async def cancel_scheduled_execution(
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
 ):
-    ensure_user_has_access(current_user["id"], project_id)
+    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
     try:
         validate_object_id(execution_id, "execution_id")
     except ValueError as exc:

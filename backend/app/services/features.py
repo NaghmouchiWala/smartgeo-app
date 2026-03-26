@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from typing import Optional
 
 from pymongo.errors import ConfigurationError, OperationFailure, PyMongoError
@@ -13,7 +12,7 @@ from pymongo import DESCENDING
 from app.models.page_features import PageFeatures, utc_now
 from app.services.mongo import get_client, get_db
 from app.services.env import is_prod_env
-from app.services.utils import get_logger, validate_object_id
+from app.services.utils import get_logger, stable_json, validate_object_id
 
 
 LATEST_COLLECTION = "page_features"
@@ -54,12 +53,8 @@ def _fill_defaults(doc: dict) -> dict:
     return doc
 
 
-def _stable_json(obj: object) -> str:
-    return json.dumps(obj, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
-
-
 def _compute_features_fingerprint(*, url: str, extracted: dict) -> str:
-    raw = _stable_json({"url": url, "extracted": extracted}).encode("utf-8")
+    raw = stable_json({"url": url, "extracted": extracted}).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
 

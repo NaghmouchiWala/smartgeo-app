@@ -1,29 +1,17 @@
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 from xml.dom import minidom
 from xml.etree import ElementTree as ET
 
 import httpx
 
+from app.services.utils import parse_datetime_optional
+
 
 TIMEOUT_SECONDS = 20.0
 MAX_PER_PAGE = 100
 CMS_ENDPOINT_CANDIDATES = ("content_management_system", "cms_pages")
-
-
-def _parse_datetime(value: Any) -> datetime | None:
-    if not value:
-        return None
-    if isinstance(value, datetime):
-        return value
-    if isinstance(value, str):
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return None
-    return None
 
 
 def _parse_optional_int(value: str | int | None) -> int | None:
@@ -54,6 +42,23 @@ class PrestaShopClient:
         self.shop_id = _parse_optional_int(shop_id)
         self.ps_version = (ps_version or "").strip() or None
         self._cms_endpoint: str | None = None
+        self._client: httpx.AsyncClient | None = None
+
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(timeout=TIMEOUT_SECONDS)
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+    async def __aenter__(self) -> PrestaShopClient:
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.aclose()
 
     async def _request_xml(
         self,
@@ -71,15 +76,15 @@ class PrestaShopClient:
         if content is not None:
             headers["Content-Type"] = "application/xml; charset=utf-8"
 
-        async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
-            response = await client.request(
-                method,
-                f"{self.api_url}{path}",
-                params=query,
-                content=content,
-                headers=headers,
-                auth=self.auth,
-            )
+        client = self._get_client()
+        response = await client.request(
+            method,
+            f"{self.api_url}{path}",
+            params=query,
+            content=content,
+            headers=headers,
+            auth=self.auth,
+        )
         if response.status_code >= 400:
             detail = self._extract_error_detail(response.text)
             raise RuntimeError(f"PrestaShop API error {response.status_code}: {detail}")
@@ -106,7 +111,6 @@ class PrestaShopClient:
             if self.shop_id is None:
                 self.shop_id = self._detect_shop_id(shops_xml)
         except RuntimeError:
-            # Some stores do not expose shops; keep this optional.
             pass
 
         if not self.ps_version:
@@ -178,7 +182,7 @@ class PrestaShopClient:
             "cms_resource_id": resource_id,
             "cms_resource_slug": slug,
             "cms_title": str(resource.get("title") or ""),
-            "cms_updated_at": _parse_datetime(resource.get("updated_at")),
+            "cms_updated_at": parse_datetime_optional(resource.get("updated_at")),
             "url": resource_url,
         }
 

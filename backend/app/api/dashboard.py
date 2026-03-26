@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from datetime import datetime
-
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import rate_limit_current_user
@@ -10,9 +8,7 @@ from app.services.actions import (
     STATUS_APPROVED,
     STATUS_PROPOSED,
     STATUS_REJECTED,
-    count_actions,
-    count_actions_by_status,
-    list_actions_with_priority,
+    build_prioritized_actions_payload,
 )
 from app.services.auth import get_current_user
 from app.services.dashboard import (
@@ -31,17 +27,6 @@ _ALLOWED_STATUSES = {STATUS_PROPOSED, STATUS_APPROVED, STATUS_REJECTED, STATUS_A
 _ALLOWED_STATUS_QUERY = _ALLOWED_STATUSES | {"ALL"}
 
 
-def _updated_at_for_sort(value: object) -> datetime:
-    if isinstance(value, datetime):
-        return value
-    if isinstance(value, str):
-        try:
-            return datetime.fromisoformat(value.replace("Z", "+00:00"))
-        except ValueError:
-            return datetime.min
-    return datetime.min
-
-
 @router.get("/actions/prioritized")
 def project_prioritized_actions(
     project_id: str,
@@ -56,48 +41,14 @@ def project_prioritized_actions(
     if status and status not in _ALLOWED_STATUS_QUERY:
         raise HTTPException(status_code=422, detail="Invalid status")
 
-    if status == "ALL":
-        per_status_limit = max(limit + offset, 1000)
-        all_items = []
-        for allowed_status in _ALLOWED_STATUSES:
-            all_items.extend(
-                list_actions_with_priority(
-                    status=allowed_status,
-                    project_id=project_id,
-                    limit=per_status_limit,
-                    offset=0,
-                )
-            )
-        all_items.sort(
-            key=lambda item: (
-                float(item.get("priority_score", 0)),
-                _updated_at_for_sort(item.get("updated_at")),
-            ),
-            reverse=True,
-        )
-        items = all_items[offset : offset + limit]
-        total = count_actions(project_id)
-    else:
-        items = list_actions_with_priority(
-            status=status,
-            project_id=project_id,
-            limit=limit,
-            offset=offset,
-        )
-        total = count_actions(project_id, status=status or STATUS_PROPOSED)
-
-    status_counts = count_actions_by_status(project_id)
-
-    return {
-        "items": isoify(items),
-        "total": total,
-        "status_counts": status_counts,
-        "limit": limit,
-        "offset": offset,
-        "status": status or STATUS_PROPOSED,
-        "project_id": project_id,
-        "sorted_by": "priority_score",
-    }
+    payload = build_prioritized_actions_payload(
+        project_id=project_id,
+        status=status,
+        limit=limit,
+        offset=offset,
+        include_status_counts=True,
+    )
+    return isoify(payload)
 
 
 @router.get("/pages")

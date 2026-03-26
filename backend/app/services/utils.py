@@ -5,9 +5,11 @@ DRY approach to avoid repeated try/except patterns.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import json
 import logging
 import re
-from typing import Optional
+from typing import Any, Optional
 from urllib.parse import urlparse, urlunparse
 
 from bson import ObjectId
@@ -193,3 +195,43 @@ def is_valid_object_id(value: Optional[str]) -> bool:
         return True
     except (InvalidId, TypeError):
         return False
+
+
+def parse_datetime_optional(value: Any) -> datetime | None:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+        except ValueError:
+            return None
+    return None
+
+
+def parse_datetime_or(value: Any, fallback: datetime) -> datetime:
+    parsed = parse_datetime_optional(value)
+    return parsed if parsed is not None else fallback
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def with_id(doc: dict | None) -> dict | None:
+    if doc is None:
+        return None
+    out = dict(doc)
+    if "_id" in out:
+        out["id"] = str(out.pop("_id"))
+    return out
+
+
+def updated_at_sort_key(value: object) -> datetime:
+    return parse_datetime_or(value, datetime.min.replace(tzinfo=timezone.utc))
+
+
+def stable_json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))

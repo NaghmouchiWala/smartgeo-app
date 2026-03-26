@@ -22,13 +22,14 @@ def _is_private_ip(ip: str) -> bool:
     )
 
 
-def assert_safe_public_http_url(url: str) -> None:
+def assert_safe_public_http_url(url: str, *, allow_local_in_dev: bool = True) -> None:
     """
     Basic SSRF guard for production:
     - Only http/https
     - Host must resolve to public IPs (no localhost/private/link-local/etc.)
 
-    In development, this check is relaxed to allow local testing.
+    In development, this check is relaxed to allow local testing unless
+    `allow_local_in_dev` is explicitly disabled by the caller.
     """
     parsed = urlparse(url)
     scheme = (parsed.scheme or "").lower()
@@ -39,7 +40,7 @@ def assert_safe_public_http_url(url: str) -> None:
     if not host:
         raise ValueError("Invalid URL: missing hostname")
 
-    if not is_prod_env():
+    if not is_prod_env() and allow_local_in_dev:
         return
 
     if host.lower() == "localhost":
@@ -49,7 +50,9 @@ def assert_safe_public_http_url(url: str) -> None:
     try:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror:
-        raise ValueError("DNS resolution failed")
+        if is_prod_env():
+            raise ValueError("DNS resolution failed")
+        return
 
     ips = {info[4][0] for info in infos if info and info[4]}
     if not ips:

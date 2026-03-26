@@ -120,7 +120,7 @@ async def test_process_due_batch_fails_when_action_not_approved(monkeypatch):
         "app.services.schedule_runner.get_cms_credentials",
         lambda project_id, db=None: {"username": "admin", "app_password": "secret"},
     )
-    monkeypatch.setattr("app.services.schedule_runner.build_cms_client", lambda **kwargs: cms)
+    monkeypatch.setattr("app.services.schedule_runner.build_cms_client_from_credentials", lambda **kwargs: cms)
 
     async def _fast_sleep(_: float) -> None:
         return None
@@ -161,7 +161,7 @@ async def test_process_due_batch_applies_when_action_is_approved(monkeypatch):
         "app.services.schedule_runner.get_cms_credentials",
         lambda project_id, db=None: {"username": "admin", "app_password": "secret"},
     )
-    monkeypatch.setattr("app.services.schedule_runner.build_cms_client", lambda **kwargs: cms)
+    monkeypatch.setattr("app.services.schedule_runner.build_cms_client_from_credentials", lambda **kwargs: cms)
 
     async def _fast_sleep(_: float) -> None:
         return None

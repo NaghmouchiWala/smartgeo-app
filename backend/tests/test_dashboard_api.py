@@ -83,6 +83,8 @@ def test_actions_prioritized_supports_status_all(client):
     scoped_payload = scoped_all_res.json()
     assert scoped_payload["status"] == "ALL"
     assert isinstance(scoped_payload["items"], list)
+    assert [item["id"] for item in scoped_payload["items"]] == [item["id"] for item in payload["items"]]
+    assert "status_counts" in scoped_payload
 
 
 def test_project_dashboard_endpoints_return_expected_shapes(client):

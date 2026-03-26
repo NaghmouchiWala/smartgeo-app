@@ -25,6 +25,24 @@ def test_extract_mapping_fields_parses_wordpress_resource():
     assert isinstance(mapping["cms_updated_at"], datetime)
 
 
+def test_extract_mapping_fields_parses_woocommerce_product_resource():
+    resource = {
+        "id": 77,
+        "slug": "galaxy-s25",
+        "name": "Galaxy S25",
+        "date_modified_gmt": "2026-02-01T10:20:30Z",
+        "permalink": "https://example.com/product/galaxy-s25",
+    }
+
+    mapping = WordPressClient.extract_mapping_fields(resource, "product")
+    assert mapping["cms_type"] == "wordpress"
+    assert mapping["cms_resource_type"] == "product"
+    assert mapping["cms_resource_id"] == "77"
+    assert mapping["cms_title"] == "Galaxy S25"
+    assert mapping["url"] == "https://example.com/product/galaxy-s25"
+    assert isinstance(mapping["cms_updated_at"], datetime)
+
+
 @pytest.mark.anyio
 async def test_get_resource_delegates_to_page_or_post(monkeypatch):
     client = WordPressClient(base_url="https://example.com", username="user", app_password="pass")
@@ -46,3 +64,62 @@ async def test_get_resource_delegates_to_page_or_post(monkeypatch):
 
     with pytest.raises(ValueError):
         await client.get_resource("unknown", "1")
+
+
+@pytest.mark.anyio
+async def test_get_resource_delegates_to_product(monkeypatch):
+    client = WordPressClient(base_url="https://example.com", username="user", app_password="pass")
+
+    async def fake_get_product(product_id: int):
+        return {"kind": "product", "id": product_id}
+
+    monkeypatch.setattr(client, "get_product", fake_get_product)
+    product = await client.get_resource("product", "456")
+    assert product == {"kind": "product", "id": 456}
+
+
+@pytest.mark.anyio
+async def test_update_product_maps_generic_fields_to_woocommerce_payload(monkeypatch):
+    client = WordPressClient(base_url="https://example.com", username="user", app_password="pass")
+    captured: dict[str, object] = {}
+
+    async def fake_wc_put(path: str, payload: dict[str, object]):
+        captured["path"] = path
+        captured["payload"] = payload
+        return {
+            "id": 88,
+            "slug": "updated-product",
+            "name": payload.get("name"),
+            "description": payload.get("description"),
+            "short_description": payload.get("short_description"),
+            "permalink": "https://example.com/product/updated-product",
+            "date_modified_gmt": "2026-02-01T10:20:30Z",
+        }
+
+    monkeypatch.setattr(client, "_wc_put", fake_wc_put)
+    updated = await client.update_product(
+        88,
+        {"title": "Updated Product", "content": "<p>Body</p>", "excerpt": "Short body"},
+    )
+
+    assert captured["path"] == "/products/88"
+    assert captured["payload"] == {
+        "name": "Updated Product",
+        "description": "<p>Body</p>",
+        "short_description": "Short body",
+    }
+    assert updated["title"]["rendered"] == "Updated Product"
+    assert updated["content"]["rendered"] == "<p>Body</p>"
+    assert updated["excerpt"]["rendered"] == "Short body"
+
+
+@pytest.mark.anyio
+async def test_client_reuses_async_client_and_closes_cleanly():
+    client = WordPressClient(base_url="https://example.com", username="user", app_password="pass")
+
+    first = client._get_client()
+    second = client._get_client()
+
+    assert first is second
+    await client.aclose()
+    assert client._client is None
