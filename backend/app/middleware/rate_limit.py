@@ -13,6 +13,7 @@ Three essential limits:
 import os
 from typing import Optional
 from functools import lru_cache
+from urllib.parse import urlsplit, urlunsplit
 
 import redis.asyncio as redis
 from redis.exceptions import ConnectionError as RedisConnectionError, RedisError
@@ -32,11 +33,30 @@ logger = get_logger(__name__)
 @lru_cache()
 def get_redis_url() -> str:
     """Get Redis URL from environment."""
-    return os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    raw = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    parsed = urlsplit(raw)
+    hostname = parsed.hostname or ""
+    if hostname.lower() != "localhost":
+        return raw
+
+    # On Windows/Docker Desktop, `localhost` may resolve to `::1` first while
+    # the Redis container is only reachable on IPv4 host forwarding.
+    netloc = parsed.netloc.replace("localhost", "127.0.0.1")
+    return urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
 
 
 # Global Redis client (lazy initialized)
 _redis_client: Optional[redis.Redis] = None
+
+
+def _redis_socket_timeout() -> float:
+    raw = os.getenv("REDIS_SOCKET_TIMEOUT_SECONDS", "0.5").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning("Invalid REDIS_SOCKET_TIMEOUT_SECONDS=%r, using default 0.5s", raw)
+        return 0.5
+    return max(0.1, value)
 
 
 async def get_redis() -> redis.Redis:
@@ -47,6 +67,9 @@ async def get_redis() -> redis.Redis:
             get_redis_url(),
             encoding="utf-8",
             decode_responses=True,
+            socket_connect_timeout=_redis_socket_timeout(),
+            socket_timeout=_redis_socket_timeout(),
+            retry_on_timeout=False,
         )
         # Test connection
         try:

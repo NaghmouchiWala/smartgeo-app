@@ -16,6 +16,23 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _fake_nlp_payload() -> dict[str, object]:
+    return {
+        "entities": [],
+        "entity_type_counts": {},
+        "topics": ["seo"],
+        "intent": "informational",
+        "word_count": 42,
+        "sentence_count": 3,
+        "avg_sentence_length": 14.0,
+        "language": "en",
+        "clean_text": (
+            "seo guide with references and practical steps for technical optimization, "
+            "content structure, entity coverage, trust signals, and ai-friendly answers"
+        ),
+    }
+
+
 @pytest.mark.anyio
 async def test_crawl_worker_produces_nlp_and_geo_signals(monkeypatch, test_env):
     _ = test_env
@@ -109,6 +126,8 @@ async def test_crawl_worker_produces_nlp_and_geo_signals(monkeypatch, test_env):
         }
 
     monkeypatch.setattr("app.services.crawl_worker.run_prompt_tests", _fake_prompt_tests)
+    monkeypatch.setattr("app.services.crawl_worker.extract_nlp_signals", lambda *args, **kwargs: _fake_nlp_payload())
+    monkeypatch.setattr("app.services.crawl_worker.compute_embedding", lambda *args, **kwargs: [0.1, 0.2, 0.3])
     monkeypatch.setattr(
         "app.services.crawl_worker.run_audit",
         lambda payload: {
@@ -254,6 +273,8 @@ async def test_crawl_worker_prompt_test_limit_is_strict(monkeypatch, test_env):
 
     monkeypatch.setattr("app.services.crawl_worker.MAX_PROMPT_TEST_PAGES", 1)
     monkeypatch.setattr("app.services.crawl_worker.run_prompt_tests", _fake_prompt_tests)
+    monkeypatch.setattr("app.services.crawl_worker.extract_nlp_signals", lambda *args, **kwargs: _fake_nlp_payload())
+    monkeypatch.setattr("app.services.crawl_worker.compute_embedding", lambda *args, **kwargs: [0.1, 0.2, 0.3])
     monkeypatch.setattr(
         "app.services.crawl_worker.run_audit",
         lambda payload: {
@@ -412,6 +433,8 @@ async def test_crawl_worker_generates_geo_actions_bridge(monkeypatch, test_env):
         }
 
     monkeypatch.setattr("app.services.crawl_worker.run_prompt_tests", _fake_prompt_tests)
+    monkeypatch.setattr("app.services.crawl_worker.extract_nlp_signals", lambda *args, **kwargs: _fake_nlp_payload())
+    monkeypatch.setattr("app.services.crawl_worker.compute_embedding", lambda *args, **kwargs: [0.1, 0.2, 0.3])
     monkeypatch.setattr(
         "app.services.crawl_worker.compute_geo_signals",
         lambda *args, **kwargs: {
@@ -422,6 +445,34 @@ async def test_crawl_worker_generates_geo_actions_bridge(monkeypatch, test_env):
             "structure_score": 0.2,
             "geo_total_score": 22,
         },
+    )
+    monkeypatch.setattr(
+        "app.services.crawl_worker.generate_geo_actions",
+        lambda **kwargs: [
+            {
+                "type": "ADD_FAQ_SCHEMA",
+                "target": {"scope": "page"},
+                "payload": {
+                    "current": "No FAQPage JSON-LD detected.",
+                    "proposed": "Add FAQPage JSON-LD covering the top 3-5 recurring questions.",
+                },
+                "rationale": "Low GEO score should generate a deterministic geo action in the bridge test.",
+                "source": "geo_analyzer",
+                "source_rule": {
+                    "id": "geo_faq_schema",
+                    "severity": "HIGH",
+                    "ease_of_fix": "MEDIUM",
+                    "score_key": "answer_first_score",
+                    "threshold": 0.30,
+                },
+                "geo_score_context": {
+                    "score_key": "answer_first_score",
+                    "score_value": 0.1,
+                    "threshold": 0.30,
+                    "geo_total": 22,
+                },
+            }
+        ],
     )
     monkeypatch.setattr(
         "app.services.crawl_worker.run_audit",

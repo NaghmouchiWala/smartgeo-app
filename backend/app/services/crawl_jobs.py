@@ -399,3 +399,32 @@ def finalize_job(
         },
     )
     return result.modified_count == 1
+
+
+def cleanup_zombie_crawl_jobs(*, db: Optional[Database] = None) -> int:
+    """
+    Mark stale RUNNING crawl jobs as FAILED on startup.
+
+    A crawl job is considered zombie when it is still RUNNING but its lease has
+    already expired, which means no worker is actively heartbeating it anymore.
+    QUEUED jobs are intentionally left untouched because they may still be valid
+    work that should run after a restart.
+    """
+    now = _utc_now()
+    result = _col(db).update_many(
+        {
+            "status": STATUS_RUNNING,
+            "lease_expires_at": {"$lt": now},
+        },
+        {
+            "$set": {
+                "status": STATUS_FAILED,
+                "finished_at": now,
+                "updated_at": now,
+                "lease_expires_at": None,
+                "locked_by": None,
+                "failure_reason": "Crawl worker lease expired before job recovery",
+            }
+        },
+    )
+    return int(result.modified_count)

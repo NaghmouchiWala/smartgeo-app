@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from collections import Counter
 from typing import Any
 
@@ -12,11 +13,23 @@ from app.services.utils import get_logger
 
 logger = get_logger(__name__)
 
-MAX_NLP_TEXT_CHARS = 100_000
+
+def _max_nlp_text_chars() -> int:
+    raw = os.getenv("MAX_NLP_TEXT_CHARS", "30000").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning("Invalid MAX_NLP_TEXT_CHARS=%r, using default 30000", raw)
+        return 30_000
+    return max(5_000, min(value, 100_000))
+
+
+MAX_NLP_TEXT_CHARS = _max_nlp_text_chars()
 MAX_ENTITIES = 100
 MAX_TOPICS = 20
 
 _NLP_MODEL = None
+_NLP_MODEL_LOCK = threading.Lock()
 
 
 def _fallback_sentences(text: str) -> list[str]:
@@ -28,31 +41,34 @@ def _load_spacy_model():
     global _NLP_MODEL
     if _NLP_MODEL is not None:
         return _NLP_MODEL
-    try:
-        import spacy  # type: ignore
-    except Exception:
-        logger.info("spaCy unavailable, using fallback NLP analyzer")
+    with _NLP_MODEL_LOCK:
+        if _NLP_MODEL is not None:
+            return _NLP_MODEL
+        try:
+            import spacy  # type: ignore
+        except Exception:
+            logger.info("spaCy unavailable, using fallback NLP analyzer")
+            _NLP_MODEL = None
+            return None
+
+        model_candidates = [
+            os.getenv("SPACY_MODEL", "").strip(),
+            "fr_core_news_md",
+            "en_core_web_md",
+        ]
+        for candidate in model_candidates:
+            if not candidate:
+                continue
+            try:
+                _NLP_MODEL = spacy.load(candidate)
+                logger.info("NLP model loaded: %s", candidate)
+                return _NLP_MODEL
+            except Exception:
+                continue
+
+        logger.warning("No spaCy model available, using fallback NLP analyzer")
         _NLP_MODEL = None
         return None
-
-    model_candidates = [
-        os.getenv("SPACY_MODEL", "").strip(),
-        "fr_core_news_md",
-        "en_core_web_md",
-    ]
-    for candidate in model_candidates:
-        if not candidate:
-            continue
-        try:
-            _NLP_MODEL = spacy.load(candidate)
-            logger.info("NLP model loaded: %s", candidate)
-            return _NLP_MODEL
-        except Exception:
-            continue
-
-    logger.warning("No spaCy model available, using fallback NLP analyzer")
-    _NLP_MODEL = None
-    return None
 
 
 def _extract_main_text(html: str) -> str:

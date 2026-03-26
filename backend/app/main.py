@@ -1,6 +1,9 @@
+import asyncio
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Optional
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
@@ -28,6 +31,7 @@ from app.api.pages import router as pages_router
 from app.api.projects import router as projects_router
 from app.middleware.rate_limit import close_redis, get_redis
 from app.middleware.request_id import RequestIdMiddleware
+from app.services.crawl_jobs import cleanup_zombie_crawl_jobs
 from app.services.crawl_worker import start_crawl_worker, stop_crawl_worker
 from app.services.env import is_prod_env
 from app.services.execution_engine import ExecutionEngine
@@ -43,6 +47,63 @@ load_dotenv(dotenv_path=ENV_PATH)
 logger = get_logger(__name__)
 
 
+_crawl_worker_thread: Optional[threading.Thread] = None
+_crawl_worker_loop: Optional[asyncio.AbstractEventLoop] = None
+_crawl_worker_ready = threading.Event()
+
+
+def _crawl_worker_thread_main() -> None:
+    global _crawl_worker_loop
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    _crawl_worker_loop = loop
+    _crawl_worker_ready.set()
+    loop.run_until_complete(start_crawl_worker())
+    try:
+        loop.run_forever()
+    finally:
+        pending = [task for task in asyncio.all_tasks(loop) if not task.done()]
+        for task in pending:
+            task.cancel()
+        if pending:
+            loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+        loop.close()
+
+
+def _start_crawl_worker_isolated() -> None:
+    global _crawl_worker_thread
+    if _crawl_worker_thread is not None and _crawl_worker_thread.is_alive():
+        return
+    _crawl_worker_ready.clear()
+    _crawl_worker_thread = threading.Thread(
+        target=_crawl_worker_thread_main,
+        name="crawl-worker-thread",
+        daemon=True,
+    )
+    _crawl_worker_thread.start()
+    _crawl_worker_ready.wait(timeout=5)
+    logger.info("Crawl worker isolated thread started")
+
+
+async def _stop_crawl_worker_isolated() -> None:
+    global _crawl_worker_thread, _crawl_worker_loop
+    loop = _crawl_worker_loop
+    thread = _crawl_worker_thread
+    if loop is not None:
+        try:
+            future = asyncio.run_coroutine_threadsafe(stop_crawl_worker(), loop)
+            future.result(timeout=10)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Crawl worker isolated shutdown failed: %s", exc)
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+    if thread is not None:
+        thread.join(timeout=10)
+    _crawl_worker_thread = None
+    _crawl_worker_loop = None
+    _crawl_worker_ready.clear()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if ping():
@@ -51,6 +112,12 @@ async def lifespan(app: FastAPI):
             ExecutionEngine.cleanup_zombie_executions()
         except Exception as exc:  # noqa: BLE001
             logger.warning("Execution zombie cleanup failed on startup: %s", exc)
+        try:
+            cleaned = cleanup_zombie_crawl_jobs()
+            if cleaned:
+                logger.warning("Cleaned up %s zombie crawl job(s) on startup", cleaned)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Crawl zombie cleanup failed on startup: %s", exc)
     else:
         logger.warning("Mongo down, skipping ensure_indexes")
 
@@ -61,7 +128,7 @@ async def lifespan(app: FastAPI):
         logger.warning("Redis unavailable, rate limiting disabled: %s", exc)
 
     try:
-        await start_crawl_worker()
+        _start_crawl_worker_isolated()
     except Exception as exc:  # noqa: BLE001
         logger.warning("Crawl worker startup failed: %s", exc)
 
@@ -73,7 +140,7 @@ async def lifespan(app: FastAPI):
     yield
 
     await stop_schedule_runner()
-    await stop_crawl_worker()
+    await _stop_crawl_worker_isolated()
     await close_redis()
     close_client()
 

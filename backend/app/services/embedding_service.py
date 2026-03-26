@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import threading
 from typing import Any
 
 from app.services.utils import get_logger
@@ -15,6 +16,7 @@ MAX_EMBEDDING_CHARS = 10_000
 
 _MODEL = None
 _MODEL_NAME = None
+_MODEL_LOCK = threading.Lock()
 
 
 def _norm(vector: list[float]) -> list[float]:
@@ -35,40 +37,43 @@ def _load_model() -> Any | None:
     global _MODEL, _MODEL_NAME
     if _MODEL is not None:
         return _MODEL
+    with _MODEL_LOCK:
+        if _MODEL is not None:
+            return _MODEL
 
-    provider = os.getenv("EMBEDDING_PROVIDER", "auto").strip().lower()
-    model_name = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2").strip()
+        provider = os.getenv("EMBEDDING_PROVIDER", "auto").strip().lower()
+        model_name = os.getenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2").strip()
 
-    if provider in {"none", "fallback", "hash"}:
-        _MODEL = None
-        _MODEL_NAME = "fallback-hash"
-        logger.info("Embeddings provider disabled (EMBEDDING_PROVIDER=%s), using fallback embeddings", provider)
-        return None
+        if provider in {"none", "fallback", "hash"}:
+            _MODEL = None
+            _MODEL_NAME = "fallback-hash"
+            logger.info("Embeddings provider disabled (EMBEDDING_PROVIDER=%s), using fallback embeddings", provider)
+            return None
 
-    if not model_name:
-        _MODEL = None
-        _MODEL_NAME = "fallback-hash"
-        logger.info("EMBEDDING_MODEL is empty, using fallback embeddings")
-        return None
+        if not model_name:
+            _MODEL = None
+            _MODEL_NAME = "fallback-hash"
+            logger.info("EMBEDDING_MODEL is empty, using fallback embeddings")
+            return None
 
-    try:
-        from sentence_transformers import SentenceTransformer  # type: ignore
-    except Exception:
-        logger.info("sentence-transformers unavailable, using fallback embeddings")
-        _MODEL = None
-        _MODEL_NAME = "fallback-hash"
-        return None
+        try:
+            from sentence_transformers import SentenceTransformer  # type: ignore
+        except Exception:
+            logger.info("sentence-transformers unavailable, using fallback embeddings")
+            _MODEL = None
+            _MODEL_NAME = "fallback-hash"
+            return None
 
-    try:
-        _MODEL = SentenceTransformer(model_name)
-        _MODEL_NAME = model_name
-        logger.info("Embedding model loaded: %s", model_name)
-        return _MODEL
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Embedding model load failed (%s), using fallback embeddings", exc)
-        _MODEL = None
-        _MODEL_NAME = "fallback-hash"
-        return None
+        try:
+            _MODEL = SentenceTransformer(model_name)
+            _MODEL_NAME = model_name
+            logger.info("Embedding model loaded: %s", model_name)
+            return _MODEL
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Embedding model load failed (%s), using fallback embeddings", exc)
+            _MODEL = None
+            _MODEL_NAME = "fallback-hash"
+            return None
 
 
 def embedding_model_name() -> str:

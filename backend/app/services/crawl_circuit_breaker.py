@@ -4,6 +4,7 @@ import asyncio
 import os
 import time
 from typing import Optional
+from urllib.parse import urlsplit, urlunsplit
 
 import redis.asyncio as redis
 
@@ -11,6 +12,17 @@ from app.services.utils import get_logger
 
 
 logger = get_logger(__name__)
+
+
+def _get_redis_url() -> str:
+    raw = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    parsed = urlsplit(raw)
+    hostname = parsed.hostname or ""
+    if hostname.lower() != "localhost":
+        return raw
+
+    netloc = parsed.netloc.replace("localhost", "127.0.0.1")
+    return urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
 
 
 def _env_bool(name: str, default: str = "1") -> bool:
@@ -84,7 +96,7 @@ class DomainCircuitBreaker:
             if self._redis_unavailable:
                 return None
 
-            redis_url = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+            redis_url = _get_redis_url()
             socket_timeout = float(os.getenv("CRAWL_CIRCUIT_REDIS_TIMEOUT_SECONDS", "0.5"))
             try:
                 client = redis.from_url(
