@@ -427,7 +427,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                       <>
                         <Button onClick={handleSync} disabled={syncing} variant="outline" className="gap-2">
                           {syncing && <Loader2 className="h-4 w-4 animate-spin" />}
-                          Sync CMS Pages
+                          Sync CMS Content
                         </Button>
                         <Button onClick={() => setShowMappings(!showMappings)} variant="outline" className="gap-2">
                           <Eye className="h-4 w-4" />

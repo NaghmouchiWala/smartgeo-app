@@ -181,11 +181,16 @@ export function StartScanForm({
             disabled={isSubmitting || hasActiveJob}
           >
             {isSubmitting ? (
-              <Loader2 className="h-5 w-5 animate-spin mr-2" />
+              <>
+                <Loader2 className="h-5 w-5 animate-spin mr-2" />
+                Starting...
+              </>
             ) : (
-              <Play className="h-5 w-5 mr-2 fill-current" />
+              <>
+                <Play className="h-5 w-5 mr-2 fill-current" />
+                Start {scanMode === "QUICK" ? "Quick" : scanMode === "DEEP" ? "Deep" : "Custom"} Scan
+              </>
             )}
-            Start {scanMode === "QUICK" ? "Quick" : scanMode === "DEEP" ? "Deep" : "Custom"} Scan
           </Button>
           
           {hasActiveJob && (

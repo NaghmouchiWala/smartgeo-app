@@ -1,19 +1,20 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import { ChevronLeft, ChevronRight } from "lucide-react"
+import { ChevronLeft, ChevronRight, Search } from "lucide-react"
 import { listJobUrls } from "@/lib/crawl-api"
 import type { CrawlUrlItem, UrlState, UrlSource } from "@/lib/crawl-types"
 import { StatusBadge } from "@/components/ui/status-badge"
+import { AppEmptyState } from "@/components/empty-state"
 
 interface CrawlUrlsTabProps {
   projectId: string
   jobId: string
+  refreshKey?: string
 }
 
 const URL_STATES: UrlState[] = [
@@ -29,7 +30,7 @@ const URL_STATES: UrlState[] = [
 const URL_SOURCES: UrlSource[] = ["SITEMAP", "CRAWL"]
 const LIMIT_OPTIONS = [20, 50, 100]
 
-export function CrawlUrlsTab({ projectId, jobId }: CrawlUrlsTabProps) {
+export function CrawlUrlsTab({ projectId, jobId, refreshKey }: CrawlUrlsTabProps) {
   const [items, setItems] = useState<CrawlUrlItem[]>([])
   const [loading, setLoading] = useState(true)
   const [stateFilter, setStateFilter] = useState<string>("all")
@@ -58,6 +59,10 @@ export function CrawlUrlsTab({ projectId, jobId }: CrawlUrlsTabProps) {
   useEffect(() => {
     fetchUrls()
   }, [fetchUrls])
+
+  useEffect(() => {
+    void fetchUrls()
+  }, [fetchUrls, refreshKey])
 
   // Reset offset when filters change
   useEffect(() => {
@@ -118,19 +123,25 @@ export function CrawlUrlsTab({ projectId, jobId }: CrawlUrlsTabProps) {
           ))}
         </div>
       ) : items.length === 0 ? (
-        <p className="py-8 text-center text-sm text-muted-foreground">No URLs found for this filter.</p>
+        <div className="py-8">
+          <AppEmptyState
+            icon={Search}
+            title="No URLs found"
+            description="No URLs match your current filters."
+          />
+        </div>
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border text-muted-foreground text-xs font-medium uppercase">
                 <th className="text-left py-2 px-2">URL Key</th>
-                <th className="text-left py-2 px-2">State</th>
+                <th className="text-center py-2 px-2">State</th>
                 <th className="text-left py-2 px-2">Sources</th>
-                <th className="text-center py-2 px-2">Depth</th>
-                <th className="text-center py-2 px-2">Attempts</th>
-                <th className="text-center py-2 px-2">Priority</th>
-                <th className="text-center py-2 px-2">HTTP</th>
+                <th className="text-right py-2 px-2">Depth</th>
+                <th className="text-right py-2 px-2">Attempts</th>
+                <th className="text-right py-2 px-2">Priority</th>
+                <th className="text-right py-2 px-2">HTTP</th>
                 <th className="text-left py-2 px-2">Type</th>
                 <th className="text-left py-2 px-2">Updated</th>
               </tr>
@@ -152,16 +163,16 @@ export function CrawlUrlsTab({ projectId, jobId }: CrawlUrlsTabProps) {
                       </Tooltip>
                     </TooltipProvider>
                   </td>
-                  <td className="py-2 px-2">
-                    <StatusBadge status={item.state} />
+                  <td className="py-2 px-2 text-center">
+                    <StatusBadge status={item.state} className="mx-auto" />
                   </td>
                   <td className="py-2 px-2 text-xs text-muted-foreground">
                     {item.sources?.join(", ") ?? "\u2014"}
                   </td>
-                  <td className="py-2 px-2 text-center text-xs">{item.depth ?? "\u2014"}</td>
-                  <td className="py-2 px-2 text-center text-xs">{item.attempts ?? "\u2014"}</td>
-                  <td className="py-2 px-2 text-center text-xs">{item.priority ?? "\u2014"}</td>
-                  <td className="py-2 px-2 text-center text-xs">{item.http_status ?? "\u2014"}</td>
+                  <td className="py-2 px-2 text-right text-xs font-data tabular-nums">{item.depth ?? "\u2014"}</td>
+                  <td className="py-2 px-2 text-right text-xs font-data tabular-nums">{item.attempts ?? "\u2014"}</td>
+                  <td className="py-2 px-2 text-right text-xs font-data tabular-nums">{item.priority ?? "\u2014"}</td>
+                  <td className="py-2 px-2 text-right text-xs font-data tabular-nums">{item.http_status ?? "\u2014"}</td>
                   <td className="py-2 px-2 text-xs text-muted-foreground truncate max-w-25">
                     {item.content_type ?? "\u2014"}
                   </td>

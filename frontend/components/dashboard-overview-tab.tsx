@@ -245,7 +245,7 @@ export function DashboardOverviewTab({
 
   return (
     <div className="space-y-6 p-6">
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2 lg:grid-cols-4">
         {loading ? (
           <Card className="row-span-2 md:col-span-2 lg:col-span-2">
             <CardContent className="flex min-h-50 items-center justify-center">

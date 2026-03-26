@@ -8,13 +8,15 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { ChevronLeft, ChevronRight, AlertCircle } from "lucide-react"
 import { listJobErrors } from "@/lib/crawl-api"
 import type { CrawlErrorItem } from "@/lib/crawl-types"
+import { AppEmptyState } from "@/components/empty-state"
 
 interface CrawlErrorsTabProps {
   projectId: string
   jobId: string
+  refreshKey?: string
 }
 
-export function CrawlErrorsTab({ projectId, jobId }: CrawlErrorsTabProps) {
+export function CrawlErrorsTab({ projectId, jobId, refreshKey }: CrawlErrorsTabProps) {
   const [items, setItems] = useState<CrawlErrorItem[]>([])
   const [loading, setLoading] = useState(true)
   const [limit] = useState(20)
@@ -36,6 +38,10 @@ export function CrawlErrorsTab({ projectId, jobId }: CrawlErrorsTabProps) {
     fetchErrors()
   }, [fetchErrors])
 
+  useEffect(() => {
+    void fetchErrors()
+  }, [fetchErrors, refreshKey])
+
   if (loading) {
     return (
       <div className="space-y-2">
@@ -48,9 +54,12 @@ export function CrawlErrorsTab({ projectId, jobId }: CrawlErrorsTabProps) {
 
   if (items.length === 0) {
     return (
-      <div className="py-12 text-center">
-        <AlertCircle className="h-8 w-8 text-muted-foreground mx-auto mb-3" />
-        <p className="text-sm text-muted-foreground">No crawl errors for this job.</p>
+      <div className="py-8">
+        <AppEmptyState
+          icon={AlertCircle}
+          title="No crawl errors"
+          description="No errors found for this job."
+        />
       </div>
     )
   }
@@ -62,7 +71,7 @@ export function CrawlErrorsTab({ projectId, jobId }: CrawlErrorsTabProps) {
           <thead>
             <tr className="border-b border-border text-muted-foreground text-xs font-medium uppercase">
               <th className="text-left py-2 px-2">URL Key</th>
-              <th className="text-left py-2 px-2">State</th>
+              <th className="text-center py-2 px-2">State</th>
               <th className="text-left py-2 px-2">Error Code</th>
               <th className="text-left py-2 px-2">Error Detail</th>
               <th className="text-left py-2 px-2">Updated</th>
@@ -85,7 +94,7 @@ export function CrawlErrorsTab({ projectId, jobId }: CrawlErrorsTabProps) {
                     </Tooltip>
                   </TooltipProvider>
                 </td>
-                <td className="py-2 px-2">
+                <td className="py-2 px-2 text-center">
                   <Badge
                     variant="outline"
                     className={`text-xs ${

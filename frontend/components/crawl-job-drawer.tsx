@@ -7,6 +7,17 @@ import { Badge } from "@/components/ui/badge"
 import { Switch } from "@/components/ui/switch"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Alert, AlertDescription } from "@/components/ui/alert"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { X, RefreshCw, Ban, Loader2 } from "lucide-react"
 import { getCrawlJob, cancelCrawlJob } from "@/lib/crawl-api"
@@ -259,20 +270,35 @@ export function CrawlJobDrawer({
             </Button>
           </div>
           {isRunning && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleCancel}
-              disabled={cancelling || isCancelling}
-              className="text-destructive border-destructive/30 hover:bg-destructive/10"
-            >
-              {cancelling || isCancelling ? (
-                <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-              ) : (
-                <Ban className="h-3.5 w-3.5 mr-1.5" />
-              )}
-              {isCancelling ? "Cancelling..." : "Cancel Job"}
-            </Button>
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={cancelling || isCancelling}
+                  className="text-destructive border-destructive/30 hover:bg-destructive/10"
+                >
+                  {cancelling || isCancelling ? (
+                    <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                  ) : (
+                    <Ban className="h-3.5 w-3.5 mr-1.5" />
+                  )}
+                  {isCancelling ? "Cancelling..." : "Cancel Job"}
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>Cancel this crawl job?</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    This stops the current scan. URLs already processed remain saved, but the remaining queue will not run.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>Keep running</AlertDialogCancel>
+                  <AlertDialogAction onClick={handleCancel}>Confirm cancel</AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
           )}
         </div>
 
@@ -333,10 +359,18 @@ export function CrawlJobDrawer({
                   <TabsTrigger value="errors">Errors</TabsTrigger>
                 </TabsList>
                 <TabsContent value="urls" className="mt-4">
-                  <CrawlUrlsTab projectId={projectId} jobId={job.id} />
+                  <CrawlUrlsTab
+                    projectId={projectId}
+                    jobId={job.id}
+                    refreshKey={`${job.updated_at ?? ""}:${job.status}:${job.stats.fetched_ok ?? 0}:${job.stats.failed ?? 0}`}
+                  />
                 </TabsContent>
                 <TabsContent value="errors" className="mt-4">
-                  <CrawlErrorsTab projectId={projectId} jobId={job.id} />
+                  <CrawlErrorsTab
+                    projectId={projectId}
+                    jobId={job.id}
+                    refreshKey={`${job.updated_at ?? ""}:${job.status}:${job.stats.failed ?? 0}`}
+                  />
                 </TabsContent>
               </Tabs>
             </>

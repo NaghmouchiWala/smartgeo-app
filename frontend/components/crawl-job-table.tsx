@@ -108,9 +108,9 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
                         <td className="py-3 px-2 text-xs text-muted-foreground">{fmtDate(job.created_at)}</td>
                         <td className="py-3 px-2 text-xs text-muted-foreground">{fmtDate(job.started_at)}</td>
                         <td className="py-3 px-2 text-xs text-muted-foreground">{fmtDate(job.finished_at)}</td>
-                        <td className="py-3 px-2 text-right font-semibold">{fetched}</td>
-                        <td className="py-3 px-2 text-right font-semibold">{job.stats.failed ?? 0}</td>
-                        <td className="py-3 px-2 text-right font-semibold">{job.stats.actions_created ?? 0}</td>
+                        <td className="py-3 px-2 text-right font-semibold font-data tabular-nums">{fetched}</td>
+                        <td className="py-3 px-2 text-right font-semibold font-data tabular-nums">{job.stats.failed ?? 0}</td>
+                        <td className="py-3 px-2 text-right font-semibold font-data tabular-nums">{job.stats.actions_created ?? 0}</td>
                         <td className="py-3 px-2 text-right">
                           <Button
                             variant="ghost"
@@ -132,7 +132,7 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
                           <td colSpan={10} className="py-2 px-2">
                             <div className="flex items-center gap-3">
                               <Progress value={progressPercent} className="flex-1 h-2" />
-                              <span className="text-xs text-muted-foreground whitespace-nowrap">
+                              <span className="text-xs text-muted-foreground whitespace-nowrap font-data tabular-nums">
                                 {fetched.toLocaleString()} / {maxUrls.toLocaleString()} URLs
                               </span>
                             </div>
