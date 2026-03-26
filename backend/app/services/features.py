@@ -12,7 +12,7 @@ from pymongo import DESCENDING
 from app.models.page_features import PageFeatures, utc_now
 from app.services.mongo import get_client, get_db
 from app.services.env import is_prod_env
-from app.services.utils import get_logger, stable_json, validate_object_id
+from app.services.utils import get_logger, stable_json, validate_object_id, with_id
 
 
 LATEST_COLLECTION = "page_features"
@@ -182,9 +182,11 @@ def get_features_by_page_id(
             doc = col.find_one({"page_id": page_id, "project_id": None})
     if doc is None:
         return None
-    doc["id"] = str(doc.pop("_id"))
-    doc = _fill_defaults(doc)
-    return doc
+    normalized = with_id(doc)
+    if normalized is None:
+        return None
+    normalized = _fill_defaults(normalized)
+    return normalized
 
 
 def list_features(
@@ -204,9 +206,11 @@ def list_features(
     )
     items: list[dict] = []
     for doc in cursor:
-        doc["id"] = str(doc.pop("_id"))
-        doc = _fill_defaults(doc)
-        items.append(doc)
+        normalized = with_id(doc)
+        if normalized is None:
+            continue
+        normalized = _fill_defaults(normalized)
+        items.append(normalized)
     return items
 
 
@@ -224,8 +228,10 @@ def list_features_history(page_id: str, limit: int = 20, db: Optional[Database] 
     )
     items: list[dict] = []
     for doc in cursor:
-        doc["id"] = str(doc.pop("_id"))
-        doc = _fill_defaults(doc)
-        items.append(doc)
+        normalized = with_id(doc)
+        if normalized is None:
+            continue
+        normalized = _fill_defaults(normalized)
+        items.append(normalized)
     return items
 

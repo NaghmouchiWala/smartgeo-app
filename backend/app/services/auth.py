@@ -17,7 +17,7 @@ from pymongo.database import Database
 
 from app.services.mongo import get_db
 from app.services.env import is_prod_env
-from app.services.utils import get_logger
+from app.services.utils import get_logger, utc_now
 from app.services.log_context import set_user_id
 
 
@@ -45,11 +45,6 @@ def _col(db: Optional[Database] = None) -> Collection:
     database = db if db is not None else get_db()
     return database[USERS_COLLECTION]
 
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
-
-
 # ---------------------------------------------------------------------------
 # Password utils
 # ---------------------------------------------------------------------------
@@ -68,11 +63,11 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 # JWT utils
 # ---------------------------------------------------------------------------
 def create_access_token(user_id: str, expires_delta: Optional[timedelta] = None) -> str:
-    expire = _utc_now() + (expires_delta or timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS))
+    expire = utc_now() + (expires_delta or timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS))
     to_encode = {
         "sub": user_id,
         "exp": int(expire.timestamp()),  # int for max compatibility
-        "iat": int(_utc_now().timestamp()),
+        "iat": int(utc_now().timestamp()),
     }
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
@@ -129,7 +124,7 @@ def create_user(
     if get_user_by_email(email_clean, db=db):
         raise ValueError("Email already registered")
     
-    now = _utc_now()
+    now = utc_now()
     doc = {
         "name": name.strip(),
         "email": email_clean,
@@ -140,7 +135,7 @@ def create_user(
     
     result = _col(db).insert_one(doc)
     
-    logger.info(f"Created user: {email_clean}")
+    logger.info("Created user: %s", email_clean)
     
     return {
         "id": str(result.inserted_id),

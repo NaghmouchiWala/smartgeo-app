@@ -5,7 +5,6 @@ Sprint 4: MVP project scoping for SaaS.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from ipaddress import ip_address
 from typing import Optional
 from urllib.parse import urlparse
@@ -14,7 +13,7 @@ from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError
 
 from app.services.mongo import get_db
-from app.services.utils import get_logger, validate_object_id, normalize_url
+from app.services.utils import get_logger, normalize_url, utc_now, validate_object_id
 from app.services.log_context import set_project_id
 from app.services.ssrf import assert_safe_public_http_url
 
@@ -27,11 +26,6 @@ COLLECTION = "projects"
 def _col(db: Optional[Database] = None):
     database = db if db is not None else get_db()
     return database[COLLECTION]
-
-
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc)
-
 
 def normalize_base_url(url: str) -> str:
     """
@@ -111,7 +105,7 @@ def create_project(
     validate_object_id(owner_user_id, "owner_user_id")
     
     normalized_url = normalize_base_url(base_url)
-    now = _utc_now()
+    now = utc_now()
     
     doc = {
         "name": name.strip(),
@@ -126,7 +120,7 @@ def create_project(
     except DuplicateKeyError:
         raise ValueError(f"Project with URL '{normalized_url}' already exists")
     
-    logger.info(f"Created project: {doc['name']} ({normalized_url}) for user {owner_user_id}")
+    logger.info("Created project: %s (%s) for user %s", doc["name"], normalized_url, owner_user_id)
     
     return {
         "id": str(result.inserted_id),

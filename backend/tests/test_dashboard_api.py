@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 
 def _auth_headers(token: str) -> dict[str, str]:
@@ -100,6 +100,7 @@ def test_project_dashboard_endpoints_return_expected_shapes(client):
     )
     _extract_and_audit(client, token=token, page_id=page_id)
 
+    metrics_day = date.today() - timedelta(days=6)
     gsc_res = client.post(
         f"/gsc/pages/{page_id}/metrics",
         headers=_auth_headers(token),
@@ -108,7 +109,7 @@ def test_project_dashboard_endpoints_return_expected_shapes(client):
             "impressions": 2400,
             "ctr": 0.05,
             "position": 4.3,
-            "metrics_date": date.today().isoformat(),
+            "metrics_date": metrics_day.isoformat(),
         },
     )
     assert gsc_res.status_code == 200, gsc_res.text
@@ -133,6 +134,9 @@ def test_project_dashboard_endpoints_return_expected_shapes(client):
     assert "seo_health_score" in overview_payload
     assert "kpis" in overview_payload
     assert "quick_wins" in overview_payload
+    traffic_by_day = {item["date"]: item for item in overview_payload["traffic_trend"]}
+    assert traffic_by_day[metrics_day.isoformat()]["clicks"] == 120
+    assert traffic_by_day[metrics_day.isoformat()]["impressions"] == 2400
 
     insights_res = client.get(f"/projects/{project_id}/insights/performance", headers=_auth_headers(token))
     assert insights_res.status_code == 200, insights_res.text

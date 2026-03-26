@@ -271,14 +271,7 @@ def get_project_overview_stats(
     for i in range(6, -1, -1):
         day = now - timedelta(days=i)
         day_keys.append(day.isoformat())
-    trend_map = {day_key: {"clicks": 0, "impressions": 0} for day_key in day_keys}
-
-    for item in prioritized:
-        updated_day = parse_datetime_or(item.get("updated_at"), utc_now()).date().isoformat()
-        if updated_day not in trend_map:
-            continue
-        trend_map[updated_day]["clicks"] += int(float(item.get("gsc_metrics", {}).get("clicks") or 0))
-        trend_map[updated_day]["impressions"] += int(float(item.get("gsc_metrics", {}).get("impressions") or 0))
+    trend_map = _aggregate_daily_gsc_history(project_id=project_id, day_keys=day_keys, db=db)
 
     traffic_trend = [
         {"date": day_key, "clicks": trend_map[day_key]["clicks"], "impressions": trend_map[day_key]["impressions"]}
@@ -396,6 +389,73 @@ def _aggregate_weekly_gsc_history(
         weekly_map[week_start]["impressions"] = int(round(float(row.get("impressions") or 0)))
 
     return weekly_map
+
+
+def _aggregate_daily_gsc_history(
+    *,
+    project_id: str,
+    day_keys: list[str],
+    db: Optional[Database] = None,
+) -> dict[str, dict[str, int]]:
+    daily_map = {day_key: {"clicks": 0, "impressions": 0} for day_key in day_keys}
+    if not day_keys:
+        return daily_map
+
+    window_start = date.fromisoformat(day_keys[0])
+    window_end_exclusive = date.fromisoformat(day_keys[-1]) + timedelta(days=1)
+    window_start_dt = datetime.combine(window_start, datetime.min.time(), tzinfo=UTC)
+    window_end_dt = datetime.combine(window_end_exclusive, datetime.min.time(), tzinfo=UTC)
+
+    pipeline = [
+        {
+            "$match": {
+                "project_id": project_id,
+                "date": {"$exists": True, "$ne": None},
+            }
+        },
+        {
+            "$project": {
+                "clicks": {"$toDouble": {"$ifNull": ["$clicks", 0]}},
+                "impressions": {"$toDouble": {"$ifNull": ["$impressions", 0]}},
+                "parsed_date": {
+                    "$switch": {
+                        "branches": [
+                            {"case": {"$eq": [{"$type": "$date"}, "date"]}, "then": "$date"},
+                            {
+                                "case": {"$eq": [{"$type": "$date"}, "string"]},
+                                "then": {"$dateFromString": {"dateString": "$date", "onError": None, "onNull": None}},
+                            },
+                        ],
+                        "default": None,
+                    }
+                },
+            }
+        },
+        {"$match": {"parsed_date": {"$ne": None, "$gte": window_start_dt, "$lt": window_end_dt}}},
+        {
+            "$group": {
+                "_id": {
+                    "$dateToString": {
+                        "date": "$parsed_date",
+                        "format": "%Y-%m-%d",
+                        "timezone": "UTC",
+                    }
+                },
+                "clicks": {"$sum": "$clicks"},
+                "impressions": {"$sum": "$impressions"},
+            }
+        },
+        {"$project": {"_id": 0, "day_key": "$_id", "clicks": 1, "impressions": 1}},
+    ]
+
+    for row in _gsc_history_col(db).aggregate(pipeline):
+        day_key = row.get("day_key")
+        if not isinstance(day_key, str) or day_key not in daily_map:
+            continue
+        daily_map[day_key]["clicks"] = int(round(float(row.get("clicks") or 0)))
+        daily_map[day_key]["impressions"] = int(round(float(row.get("impressions") or 0)))
+
+    return daily_map
 
 
 def get_project_insights_performance(
