@@ -1,185 +1,521 @@
-﻿# 1 Click SEO - AI-First SEO Automation
+# 1Click SEO
 
-Projet de Fin d''Études (PFE)  Plateforme d''automatisation SEO multi-tenant pour sites web.
+AI-assisted SEO and GEO automation platform for auditing websites, prioritizing improvements, generating actions, and applying approved changes through CMS integrations.
 
-##  Objectif
+This repository contains:
 
-Plateforme SaaS intelligente permettant :
-- **L''audit automatisé** de pages web avec détection d''issues SEO
-- **L''extraction de 30+ signaux SEO** (meta tags, headings, structured data, etc.)
-- **La priorisation ROI-oriented** des optimisations (scoring basé sur GSC + severity)
-- **La génération d''action proposals** prêtes à être validées et appliquées
-- **Multi-tenant** : isolation complète des projets par utilisateur
+- a `FastAPI` backend in `backend/`
+- a `Next.js` frontend in `frontend/`
+- local infrastructure via `docker-compose.yml` for `MongoDB` and `Redis`
 
-**Statut actuel:** Sprint 4 terminé — Application full-stack sécurisée et prête pour le déploiement.
+The codebase has moved far beyond the original Sprint 4/5 scope. This README reflects the current repo state as of March 2026.
 
----
+## What the product does
 
-##  Fonctionnalités implémentées (Sprint 0-4)
+1Click SEO helps a user:
 
-###  Authentication & Projects
-- Système d''authentification JWT (signup, login, protected routes)
-- Gestion multi-tenant des projets
-- Onboarding avec bootstrap automatique
+- create projects and onboard websites
+- run site scans and crawl jobs
+- extract technical SEO signals from pages
+- generate audits and prioritized recommendations
+- score pages for GEO / AI visibility
+- inspect crawl health, page quality, and recommendation progress
+- connect external systems like GSC and CMS providers
+- preview, schedule, execute, and roll back approved actions
 
-###  Audit Engine
-- Extraction de 30+ features SEO (title, meta, headings, images, JSON-LD, etc.)
-- Moteur d''audit basé sur règles (14+ règles implémentées)
-- Scoring de pages (0-100) avec pénalités par severity
-- Génération automatique d''action proposals (UPDATE_TITLE, ADD_H1, ADD_ALT_TEXT, etc.)
+## Current capabilities
 
-###  Priority Scoring
-- Scoring ROI-oriented basé sur GSC metrics (clicks, impressions, position)
-- Fallback intelligent pour pages sans données GSC (severity-only scoring)
-- Opportunity factor (positions 4-15 = quick wins zone)
+### Backend
 
-###  Dashboard Full-Stack
-- **Overview:** KPIs, priority distribution, actions by type, top prioritized actions
-- **Actions:** Liste des actions proposées/approved avec filtres
-- **Audit:** Résumé des issues par severity
-- **Insights:** (à venir - Sprint 5)
-- Charts interactifs avec Recharts
+- JWT auth (`signup`, `login`, `me`)
+- multi-tenant project isolation
+- onboarding quick scan flow
+- hybrid crawl pipeline:
+  - HTTP fetch with `httpx`
+  - TLS impersonation fallback with `curl_cffi`
+  - JS rendering fallback with `Playwright`
+- crawl queue, worker, job heartbeat, cancel flow, and job drawer APIs
+- SEO feature extraction and rule-based audits
+- priority scoring v2
+- GEO pipeline:
+  - NLP signals
+  - embeddings
+  - prompt testing
+  - GEO scoring
+  - GEO action generation
+- Google auth + Search Console integration
+- CMS integration:
+  - WordPress
+  - WooCommerce capabilities via WordPress detection
+  - Shopify
+  - PrestaShop
+- execution workflow:
+  - impact estimate
+  - execute now
+  - schedule
+  - rollback
+- Redis-backed rate limiting and crawl circuit breaker with local fallbacks
 
-###  GSC Metrics Storage
-- API d'ingestion manuelle de métriques GSC (POST /gsc/pages/{id}/metrics)
-- Storage avec pattern latest + history
-- Bulk fetching pour éviter N+1 queries
-- Métriques: clicks, impressions, CTR, position moyenne
-- **Note:** OAuth2 + auto-sync Google Search Console → Sprint 5
+### Frontend
 
-###  URL Normalization
-- Normalisation centralisée et conservative
-- Gestion des cas edge (IPv6, default ports, explicit http://)
-- Tracking des URLs (requested, fetched, normalized)
-- Enhanced DuplicateUrlError avec existing_id
+- landing, login, signup, onboarding
+- project-aware dashboard shell
+- dashboard tabs:
+  - Summary
+  - Recommendations
+  - Performance
+  - AI Visibility
+  - Site Issues
+  - Pages
+  - Site Scan
+  - Connections
+  - Publish
+- crawl job tables, drawers, URL/error tabs, scan forms
+- action review and execution dialogs
+- CMS connection, mappings, and preview UI
 
----
+## Architecture at a glance
 
-##  Stack Technique
+### Backend
 
-**Backend:**
-- Python 3.12, FastAPI, Motor (async MongoDB driver)
-- JWT authentication avec bcrypt
-- httpx pour fetching, BeautifulSoup pour parsing
+Main entrypoint:
 
-**Frontend:**
-- Next.js 16 (App Router), React, TypeScript
-- TailwindCSS + shadcn/ui components
-- Recharts pour data visualization
+- `backend/app/main.py`
 
-**Database:**
-- MongoDB 7 avec indexes multi-tenant
-- Collections: users, projects, pages, page_features, audits, action_proposals
+Important API modules:
 
-**Infrastructure:**
-- Docker (MongoDB container)
-- Volumes persistants pour data
+- `backend/app/api/auth.py`
+- `backend/app/api/projects.py`
+- `backend/app/api/onboarding.py`
+- `backend/app/api/crawl_jobs.py`
+- `backend/app/api/dashboard.py`
+- `backend/app/api/actions.py`
+- `backend/app/api/geo.py`
+- `backend/app/api/gsc.py`
+- `backend/app/api/google_auth.py`
+- `backend/app/api/cms.py`
+- `backend/app/api/executions.py`
 
----
+Important services:
 
-##  Installation & Setup
+- crawl
+  - `backend/app/services/crawl_fetcher.py`
+  - `backend/app/services/_curl_fetcher.py`
+  - `backend/app/services/_playwright_fetcher.py`
+  - `backend/app/services/crawl_worker.py`
+  - `backend/app/services/crawl_jobs.py`
+  - `backend/app/services/crawl_queue.py`
+  - `backend/app/services/crawl_circuit_breaker.py`
+- SEO and scoring
+  - `backend/app/services/extractors/html_seo.py`
+  - `backend/app/services/audit_engine.py`
+  - `backend/app/services/audit_rules.py`
+  - `backend/app/services/priority_scorer.py`
+- GEO and NLP
+  - `backend/app/services/nlp_analyzer.py`
+  - `backend/app/services/embedding_service.py`
+  - `backend/app/services/prompt_tester.py`
+  - `backend/app/services/geo_analyzer.py`
+  - `backend/app/services/geo_action_generator.py`
+  - `backend/app/services/geo_store.py`
+- CMS and deployments
+  - `backend/app/services/cms_factory.py`
+  - `backend/app/services/cms_wordpress.py`
+  - `backend/app/services/cms_shopify.py`
+  - `backend/app/services/cms_prestashop.py`
+  - `backend/app/services/cms_preview.py`
+  - `backend/app/services/execution_engine.py`
+  - `backend/app/services/schedule_runner.py`
 
-### Prerequisites
+### Frontend
+
+Main dashboard composition:
+
+- `frontend/components/dashboard-content.tsx`
+
+Key dashboard tabs:
+
+- `frontend/components/dashboard-overview-tab.tsx`
+- `frontend/components/dashboard-actions-tab.tsx`
+- `frontend/components/dashboard-audit-tab.tsx`
+- `frontend/components/dashboard-insights-tab.tsx`
+- `frontend/components/dashboard-pages-tab.tsx`
+- `frontend/components/dashboard-crawl-tab.tsx`
+- `frontend/components/geo-overview-tab.tsx`
+- `frontend/components/dashboard-connections-tab.tsx`
+- `frontend/components/dashboard-deploy-tab.tsx`
+
+### Data stores
+
+- MongoDB 7 for product data, history, queues, jobs, audits, actions, GEO signals, CMS connections, and executions
+- Redis for rate limiting and crawl circuit breaker state
+
+## Repository layout
+
+```text
+seo-optimizer/
+|- backend/
+|  |- app/
+|  |- tests/
+|  |- requirements.txt
+|  `- .env.example
+|- frontend/
+|  |- app/
+|  |- components/
+|  |- lib/
+|  `- package.json
+|- docs/
+|- docker/
+|- docker-compose.yml
+`- README.md
+```
+
+## Prerequisites
+
 - Python 3.12+
-- Node.js 18+ & pnpm
-- Docker Desktop (pour MongoDB)
+- Node.js 20+ recommended
+- `pnpm`
+- Docker Desktop
 - Git
 
-### 1. Clone & Install
+Optional but recommended for full local parity:
 
-``````bash
-git clone https://github.com/Galylio-ai/Automatisation-SEO-.git
+- Ollama
+- Playwright browser binaries
+- spaCy French model `fr_core_news_md`
+
+## Local setup
+
+### 1. Clone
+
+```bash
+git clone <your-repo-url>
 cd seo-optimizer
+```
 
-# Backend
+### 2. Start infrastructure
+
+```bash
+docker compose up -d
+```
+
+This starts:
+
+- `seo_mongo` on `127.0.0.1:27017`
+- `seo_redis` on `127.0.0.1:6379`
+
+### 3. Backend setup
+
+```bash
 cd backend
 python -m venv .venv
-.venv\Scripts\activate  # Windows
+.venv\Scripts\activate
 pip install -r requirements.txt
+playwright install chromium
+python -m spacy download fr_core_news_md
+```
 
-# Frontend
-cd ../frontend
+Copy the example env if needed:
+
+```bash
+copy .env.example .env
+```
+
+Then run the API:
+
+```bash
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+### 4. Frontend setup
+
+```bash
+cd frontend
 pnpm install
-``````
+pnpm dev
+```
 
-### 2. Start MongoDB
+Frontend runs at:
 
-``````bash
-docker-compose up -d
-``````
+- `http://localhost:3000`
 
-### 3. Run Backend
+Backend runs at:
 
-``````bash
+- `http://127.0.0.1:8000`
+
+Health check:
+
+- `GET http://127.0.0.1:8000/health`
+
+## Environment configuration
+
+The example config lives in:
+
+- `backend/.env.example`
+
+Important variables:
+
+### Core
+
+- `ENV`
+- `MONGO_URI`
+- `MONGO_DB`
+- `JWT_SECRET_KEY`
+- `FRONTEND_BASE_URL`
+
+### Redis
+
+- `REDIS_URL`
+
+Recommended on Windows:
+
+```env
+REDIS_URL=redis://127.0.0.1:6379/0
+```
+
+Using `127.0.0.1` avoids the `localhost` IPv6/IPv4 ambiguity that can cause Redis timeouts with Docker Desktop.
+
+### Crawl
+
+- `CRAWL_FETCH_TIMEOUT_SECONDS`
+- `CRAWL_ROBOTS_TIMEOUT_SECONDS`
+- `CRAWL_POLITENESS_DELAY_MS`
+- `CRAWL_HTTP_MAX_CONNECTIONS`
+- `CRAWL_HTTP_MAX_KEEPALIVE_CONNECTIONS`
+- `CRAWL_MAX_HTML_BYTES`
+- `CRAWL_MAX_SITEMAP_BYTES`
+- `CRAWL_CIRCUIT_BREAKER_ENABLED`
+- `CRAWL_CIRCUIT_BREAKER_THRESHOLD`
+- `CRAWL_CIRCUIT_BREAKER_TIMEOUT_SECONDS`
+- `CRAWL_CIRCUIT_REDIS_TIMEOUT_SECONDS`
+- `CRAWL_NLP_STAGE_TIMEOUT_SECONDS`
+
+### LLM / GEO
+
+- `LLM_PROVIDER`
+- `OLLAMA_BASE_URL`
+- `OLLAMA_MODEL`
+- `SPACY_MODEL`
+- `EMBEDDING_MODEL`
+- `MAX_PROMPT_TEST_PAGES`
+
+### Google OAuth
+
+- `GOOGLE_CLIENT_ID`
+- `GOOGLE_CLIENT_SECRET`
+- `GOOGLE_REDIRECT_URI`
+
+### CMS security
+
+- `TOKEN_ENCRYPTION_KEY`
+
+## Optional local Ollama setup
+
+If you want real local prompt testing instead of mock fallback:
+
+1. Install and run Ollama
+2. Pull a text model, for example:
+
+```bash
+ollama pull qwen3:8b
+```
+
+3. Configure:
+
+```env
+LLM_PROVIDER=ollama
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL=qwen3:8b
+```
+
+If you do not want local LLM inference yet, keep:
+
+```env
+LLM_PROVIDER=none
+```
+
+## Running the app day to day
+
+### First-time local flow
+
+1. Start Docker
+2. Start backend
+3. Start frontend
+4. Open `http://localhost:3000`
+5. Create a user on `/signup`
+6. Create a project in onboarding
+7. Run a quick scan
+
+### What happens on backend startup
+
+At startup the app:
+
+- ensures Mongo indexes
+- cleans up zombie executions
+- cleans up zombie crawl jobs with expired leases
+- initializes Redis if available
+- starts the crawl worker in an isolated thread
+- starts the schedule runner
+
+Note:
+
+- a valid `QUEUED` crawl job may still be claimed immediately after startup
+- that is expected behavior
+- only stale `RUNNING` jobs are auto-failed during startup cleanup
+
+## Crawl model
+
+The platform currently supports:
+
+- quick scans for fast UX and onboarding
+- deeper crawl flows with fallback fetch layers
+
+Current implementation details:
+
+- quick scans intentionally skip the heavy NLP/GEO pipeline
+- deep scans can run the full NLP, embedding, prompt-testing, and GEO scoring path
+- Playwright is used only as a JS-render fallback, not for every page
+
+## CMS integrations
+
+### WordPress
+
+- standard WordPress content support
+- WooCommerce is treated as a WordPress capability, not a separate CMS type
+
+### Shopify
+
+- supported via dedicated backend client
+
+### PrestaShop
+
+- supported via dedicated backend client
+- V1 is intentionally conservative
+
+### Shared execution flow
+
+For supported CMS resources, the product can:
+
+- sync resource mappings
+- preview proposed edits
+- estimate impact
+- execute now
+- schedule execution
+- roll back executed changes
+
+## Tests
+
+Backend tests live in:
+
+- `backend/tests/`
+
+Examples:
+
+```bash
 cd backend
 .venv\Scripts\activate
-# Local dev
-# - ENV=development
-# Production
-# - ENV=production (recommended)
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
-``````
+python -m pytest -q
+```
 
-### 4. Run Frontend
+Focused examples:
 
-``````bash
-cd frontend
-pnpm dev
-``````
+```bash
+python -m pytest tests/test_crawl_fetcher.py -q
+python -m pytest tests/test_cms_api.py -q
+python -m pytest tests/test_execution_engine.py -q
+```
 
-Application disponible sur **http://localhost:3000**
+Frontend quality checks:
 
----
+```bash
+pnpm -C frontend lint
+pnpm -C frontend build
+```
 
-##  Documentation
+## Useful local troubleshooting
 
-- [Architecture du système](docs/architecture.md) - Vue d''ensemble technique
-- [Guide de déploiement](docs/deployment.md) - Configuration production et sécurité
-- [Stratégie de rétention](docs/data_retention.md) - HTML + history (Sprint 4)
-- [Authentication Guide](frontend/AUTHENTICATION_GUIDE.md) - Implémentation auth
-- [Implementation Summary](frontend/IMPLEMENTATION_SUMMARY.md) - Sprint 4 recap
+### Redis timeout even though Docker says Redis is up
 
----
+Prefer:
 
-##  Roadmap
+```env
+REDIS_URL=redis://127.0.0.1:6379/0
+```
 
-###  Sprint 0-1: Foundation
-- Architecture backend + MongoDB
-- Ingestion pages + indexes
+instead of:
 
-###  Sprint 2-3: Audit Engine
-- Feature extraction
-- Rule-based audit system
-- Scoring engine
+```env
+REDIS_URL=redis://localhost:6379/0
+```
 
-###  Sprint 4: Multi-Tenant & Dashboard (CURRENT)
-- Auth system (JWT)
-- Projects + Bootstrap
-- Dashboard full-stack
-- GSC integration
-- Priority scoring avec fallback
+On some Windows + Docker Desktop setups, `localhost` resolves to `::1` first and the async Redis client times out.
 
-###  Sprint 5: Discovery & Scale
-- Sitemap.xml ingestion
-- BFS crawl pour découverte de pages
-- Batch processing pour 100k+ pages
-- Rate limiting & async jobs
+### Playwright fails on Windows with `NotImplementedError`
 
-###  Sprint 6: AI-Powered Recommendations
-- LLM integration pour génération de copy
-- Embeddings pour semantic similarity
-- A/B testing suggestions
+Make sure the app starts with the Windows selector event loop policy at the entrypoint. The codebase already includes the required fix in the backend startup path.
 
----
+### A crawl starts immediately when the backend boots
 
-##  Auteurs
+That means there is still an active crawl job in Mongo.
 
-Mohamed Wassim Azaiez
-Étudiant ingénieur – Data Science & Business Intelligence
-ESPRIT – Année universitaire 2025–2026
+- stale `RUNNING` jobs are cleaned up automatically
+- valid `QUEUED` jobs are still claimable and will start
 
----
+### Signup or dashboard requests hang
 
-##  License
+Recent fixes isolate the crawl worker from the main FastAPI event loop. If requests still hang:
 
-Propriétaire  Galylio.ai
+1. check Mongo health
+2. check Redis config
+3. restart backend after env changes
+4. inspect active crawl jobs in Mongo
+
+## Documentation status
+
+The codebase has evolved faster than some docs.
+
+- `README.md` is now aligned with the current repo state
+- some older files in `docs/` may still lag the implementation details
+
+When in doubt, trust:
+
+1. the running code
+2. tests in `backend/tests/`
+3. this README
+
+## Tech stack
+
+### Backend
+
+- Python 3.12
+- FastAPI
+- PyMongo
+- redis-py asyncio
+- BeautifulSoup + `lxml`
+- `httpx`
+- `curl_cffi`
+- Playwright
+- spaCy
+- sentence-transformers
+- Ollama client
+
+### Frontend
+
+- Next.js 16
+- React 19
+- TypeScript
+- Tailwind CSS 4
+- Radix UI primitives
+- Recharts
+
+## Ownership
+
+Project context:
+
+- engineering school final project / SaaS product foundation
+- active local development
+- repo contains both product code and internal iteration artifacts
+
+## License
+
+Proprietary. All rights reserved.
