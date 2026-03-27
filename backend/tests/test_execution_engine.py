@@ -22,6 +22,7 @@ from app.services.mongo import close_client, get_db
 class _FakeCmsClient:
     def __init__(self) -> None:
         self.resources: dict[tuple[str, str], dict] = {}
+        self.media: dict[str, dict] = {}
         self.fail_next_update = False
         self.update_calls = 0
         self._tick = 0
@@ -34,6 +35,13 @@ class _FakeCmsClient:
             "excerpt": {"rendered": excerpt},
             "meta": {},
             "modified_gmt": "2026-02-01T10:00:00+00:00",
+        }
+
+    def add_media(self, *, media_id: str, source_url: str, alt_text: str = "") -> None:
+        self.media[str(media_id)] = {
+            "id": int(media_id),
+            "source_url": source_url,
+            "alt_text": alt_text,
         }
 
     async def get_resource(self, resource_type: str, resource_id: str) -> dict:
@@ -57,6 +65,20 @@ class _FakeCmsClient:
         self._tick += 1
         resource["modified_gmt"] = f"2026-02-01T10:00:{self._tick:02d}+00:00"
         return copy.deepcopy(resource)
+
+    async def get_media(self, media_id: int) -> dict:
+        return copy.deepcopy(self.media[str(media_id)])
+
+    async def find_media_by_source_url(self, source_url: str) -> dict | None:
+        for item in self.media.values():
+            if item["source_url"] == source_url:
+                return copy.deepcopy(item)
+        return None
+
+    async def update_media_alt_text(self, media_id: int, alt_text: str) -> dict:
+        media = self.media[str(media_id)]
+        media["alt_text"] = alt_text
+        return copy.deepcopy(media)
 
 
 @pytest.fixture(autouse=True)
@@ -419,6 +441,148 @@ async def test_apply_unsupported_action_type():
     page_id = str(ObjectId())
     action_id = _insert_action(project_id=project_id, page_id=page_id, action_type="UPDATE_ROBOTS")
     engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=_FakeCmsClient())
+
+    payload = await engine.execute([action_id])
+    assert payload["results"][0]["status"] == STATUS_SKIPPED_UNSUPPORTED
+
+
+@pytest.mark.anyio
+async def test_dry_run_add_alt_text_uses_media_targets():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="ADD_ALT_TEXT",
+        proposed="",
+    )
+    db = get_db()
+    db["actions"].update_one(
+        {"_id": ObjectId(action_id)},
+        {
+            "$set": {
+                "payload": {
+                    "manual_only": False,
+                    "support_mode": "auto_supported",
+                    "targets": [
+                        {
+                            "media_id": "201",
+                            "img_src": "https://example.com/wp-content/uploads/2026/03/a.jpg",
+                            "current_alt": "",
+                            "proposed_alt": "Gaming laptop",
+                            "resolved_by": "wp-image-class",
+                            "image_index": 0,
+                        }
+                    ],
+                }
+            }
+        },
+    )
+
+    cms = _FakeCmsClient()
+    cms.add_media(media_id="201", source_url="https://example.com/wp-content/uploads/2026/03/a.jpg", alt_text="")
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
+
+    payload = await engine.dry_run([action_id])
+    result = payload["results"][0]
+    assert result["status"] == STATUS_DRY_RUN_OK
+    assert "Gaming laptop" in (result.get("diff_preview") or "")
+
+
+@pytest.mark.anyio
+async def test_execute_add_alt_text_updates_media():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="ADD_ALT_TEXT",
+        proposed="",
+    )
+    db = get_db()
+    db["actions"].update_one(
+        {"_id": ObjectId(action_id)},
+        {
+            "$set": {
+                "payload": {
+                    "manual_only": False,
+                    "support_mode": "auto_supported",
+                    "targets": [
+                        {
+                            "media_id": "201",
+                            "img_src": "https://example.com/wp-content/uploads/2026/03/a.jpg",
+                            "current_alt": "",
+                            "proposed_alt": "Gaming laptop",
+                            "resolved_by": "wp-image-class",
+                            "image_index": 0,
+                        }
+                    ],
+                }
+            }
+        },
+    )
+
+    cms = _FakeCmsClient()
+    cms.add_media(media_id="201", source_url="https://example.com/wp-content/uploads/2026/03/a.jpg", alt_text="")
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
+
+    payload = await engine.execute([action_id])
+    assert payload["results"][0]["status"] == STATUS_APPLIED
+    assert cms.media["201"]["alt_text"] == "Gaming laptop"
+
+
+@pytest.mark.anyio
+async def test_execute_add_alt_text_falls_back_to_manual_when_resolution_ratio_too_low():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="ADD_ALT_TEXT",
+        proposed="",
+    )
+    db = get_db()
+    db["actions"].update_one(
+        {"_id": ObjectId(action_id)},
+        {
+            "$set": {
+                "payload": {
+                    "manual_only": False,
+                    "support_mode": "auto_supported",
+                    "targets": [
+                        {
+                            "media_id": None,
+                            "img_src": "https://example.com/wp-content/uploads/2026/03/a.jpg",
+                            "current_alt": "",
+                            "proposed_alt": "Gaming laptop",
+                            "resolved_by": "source_url",
+                            "image_index": 0,
+                        },
+                        {
+                            "media_id": None,
+                            "img_src": "https://example.com/wp-content/uploads/2026/03/b.jpg",
+                            "current_alt": "",
+                            "proposed_alt": "Ultrabook",
+                            "resolved_by": "source_url",
+                            "image_index": 1,
+                        },
+                        {
+                            "media_id": None,
+                            "img_src": "https://example.com/wp-content/uploads/2026/03/c.jpg",
+                            "current_alt": "",
+                            "proposed_alt": "Tablet",
+                            "resolved_by": "source_url",
+                            "image_index": 2,
+                        },
+                    ],
+                }
+            }
+        },
+    )
+
+    cms = _FakeCmsClient()
+    cms.add_media(media_id="201", source_url="https://example.com/wp-content/uploads/2026/03/a.jpg", alt_text="")
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
 
     payload = await engine.execute([action_id])
     assert payload["results"][0]["status"] == STATUS_SKIPPED_UNSUPPORTED

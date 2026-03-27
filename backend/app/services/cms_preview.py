@@ -10,8 +10,9 @@ def _action_to_field(action_type: str) -> str | None:
         "UPDATE_META_DESCRIPTION": "meta_description",
         "ADD_H1": "content",
         "SET_CANONICAL": "canonical_url",
-        "ADD_ALT_TEXT": "content",
         "UPDATE_ROBOTS": "robots",
+        # ADD_ALT_TEXT is intentionally excluded here. Its manual-only / media-target
+        # preview is rendered in the action drawer, not as a generic CMS content diff.
     }
     return mapping.get(action_type)
 

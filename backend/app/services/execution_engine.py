@@ -33,7 +33,8 @@ RESULT_SKIPPED_ALREADY_CLAIMED = "SKIPPED_ALREADY_CLAIMED"
 RESULT_SKIPPED_IDEMPOTENT = "SKIPPED_IDEMPOTENT"
 RESULT_ERROR = "ERROR"
 
-UNSUPPORTED_ACTION_TYPES = {"ADD_ALT_TEXT", "SET_CANONICAL", "UPDATE_ROBOTS"}
+UNSUPPORTED_ACTION_TYPES = {"SET_CANONICAL", "UPDATE_ROBOTS"}
+MIN_ALT_TEXT_RESOLUTION_RATIO = 0.5
 _utc_now = utc_now
 _with_id = with_id
 
@@ -76,6 +77,9 @@ def _extract_resource_updated_at(resource: dict[str, Any]) -> datetime | None:
 
 def _extract_proposed_value(action: dict[str, Any]) -> str:
     payload = action.get("payload") or {}
+    if str(action.get("type") or "") == "ADD_ALT_TEXT":
+        value = payload.get("targets") or payload.get("items") or []
+        return stable_json(value)
     proposed = payload.get("proposed")
     if proposed is None:
         proposed = payload.get("value")
@@ -89,9 +93,63 @@ def _action_to_field_for_apply(action_type: str) -> str | None:
         return "content"
     if action_type == "UPDATE_META_DESCRIPTION":
         return "meta_description"
+    if action_type == "ADD_ALT_TEXT":
+        return "alt_text"
     if action_type in UNSUPPORTED_ACTION_TYPES:
         return None
     return None
+
+
+def _extract_alt_text_seed_targets(action: dict[str, Any]) -> list[dict[str, Any]]:
+    payload = action.get("payload") or {}
+    raw_targets = payload.get("targets") or []
+    if isinstance(raw_targets, list) and raw_targets:
+        return [item for item in raw_targets if isinstance(item, dict)]
+
+    raw_items = payload.get("items") or []
+    if not isinstance(raw_items, list):
+        return []
+
+    targets: list[dict[str, Any]] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        proposed_alt = str(item.get("suggested_alt") or "").strip()
+        if not proposed_alt:
+            continue
+        targets.append(
+            {
+                "media_id": item.get("media_id"),
+                "img_src": item.get("img_src"),
+                "current_alt": item.get("img_alt"),
+                "proposed_alt": proposed_alt,
+                "resolved_by": item.get("resolved_by"),
+                "image_index": int(item.get("image_index") or 0),
+            }
+        )
+    return targets
+
+
+def _supports_alt_text_execution(cms_client: Any) -> bool:
+    return callable(getattr(cms_client, "get_media", None)) and callable(
+        getattr(cms_client, "update_media_alt_text", None)
+    )
+
+
+def _normalize_alt_text_value(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _build_alt_text_diff_preview(targets: list[dict[str, Any]]) -> str:
+    lines: list[str] = []
+    for idx, target in enumerate(targets, start=1):
+        current_value = _normalize_alt_text_value(target.get("current_alt")) or "(empty)"
+        proposed_value = _normalize_alt_text_value(target.get("proposed_alt")) or "(empty)"
+        media_ref = str(target.get("media_id") or target.get("img_src") or f"image-{idx}")
+        lines.append(f"[{idx}] {media_ref}")
+        lines.append(f"  current: {current_value}")
+        lines.append(f"  proposed: {proposed_value}")
+    return "\n".join(lines)
 
 
 class ExecutionEngine:
@@ -180,6 +238,71 @@ class ExecutionEngine:
     def _load_mapping(self, page_id: str) -> dict[str, Any] | None:
         return get_cms_mapping_by_page(project_id=self.project_id, page_id=page_id, db=self.db)
 
+    async def _resolve_alt_text_targets(
+        self,
+        *,
+        action: dict[str, Any],
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        if not _supports_alt_text_execution(self.cms_client):
+            return [], ["CMS client does not support media alt text updates"]
+
+        seed_targets = _extract_alt_text_seed_targets(action)
+        if not seed_targets:
+            return [], ["No image targets available for alt text recommendation"]
+
+        resolved_targets: list[dict[str, Any]] = []
+        warnings: list[str] = []
+        find_by_source = getattr(self.cms_client, "find_media_by_source_url", None)
+
+        for target in seed_targets:
+            proposed_alt = _normalize_alt_text_value(target.get("proposed_alt"))
+            if not proposed_alt:
+                continue
+
+            media: dict[str, Any] | None = None
+            media_id_value = target.get("media_id")
+            resolved_by = str(target.get("resolved_by") or "")
+            if media_id_value:
+                try:
+                    media = await self.cms_client.get_media(int(str(media_id_value)))
+                    resolved_by = resolved_by or "wp-image-class"
+                except Exception as exc:  # noqa: BLE001
+                    warnings.append(f"Media ID {media_id_value} could not be loaded: {exc}")
+                    media = None
+
+            if media is None:
+                img_src = str(target.get("img_src") or "")
+                if img_src and callable(find_by_source):
+                    try:
+                        media = await find_by_source(img_src)
+                        if media is not None:
+                            resolved_by = "source_url"
+                    except Exception as exc:  # noqa: BLE001
+                        warnings.append(f"Image source {img_src} could not be resolved: {exc}")
+
+            if not media:
+                continue
+
+            resolved_targets.append(
+                {
+                    "media_id": str(media.get("id") or media_id_value or ""),
+                    "img_src": str(target.get("img_src") or media.get("source_url") or ""),
+                    "current_alt": _normalize_alt_text_value(media.get("alt_text")),
+                    "proposed_alt": proposed_alt,
+                    "resolved_by": resolved_by or "unknown",
+                    "image_index": int(target.get("image_index") or 0),
+                }
+            )
+
+        ratio = len(resolved_targets) / max(len(seed_targets), 1)
+        if ratio < MIN_ALT_TEXT_RESOLUTION_RATIO:
+            warnings.append(
+                f"Resolved {len(resolved_targets)}/{len(seed_targets)} image target(s); minimum required is {int(MIN_ALT_TEXT_RESOLUTION_RATIO * 100)}%"
+            )
+            return [], warnings
+
+        return resolved_targets, warnings
+
     async def _update_meta_description(
         self,
         *,
@@ -254,6 +377,55 @@ class ExecutionEngine:
                         "execution_id": inserted["id"],
                         "field": "",
                         "error": inserted.get("error_detail"),
+                    }
+                )
+                continue
+
+            if field == "alt_text":
+                resolved_targets, warnings = await self._resolve_alt_text_targets(action=action)
+                if not resolved_targets:
+                    doc = self._build_execution_doc(
+                        action=action,
+                        mapping=None,
+                        field=field,
+                        status=STATUS_SKIPPED_UNSUPPORTED,
+                        dry_run=True,
+                        execution_key=execution_key,
+                        error_detail="Alt text action requires manual review or unsupported CMS media resolution",
+                    )
+                    inserted = self._insert_execution(doc)
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_SKIPPED_UNSUPPORTED,
+                            "execution_id": inserted["id"],
+                            "field": field,
+                            "warnings": warnings,
+                            "error": inserted.get("error_detail"),
+                        }
+                    )
+                    continue
+
+                doc = self._build_execution_doc(
+                    action=action,
+                    mapping=None,
+                    field=field,
+                    status=STATUS_DRY_RUN_OK,
+                    dry_run=True,
+                    execution_key=execution_key,
+                    before_snapshot={"targets": resolved_targets},
+                    after_snapshot={"targets": resolved_targets},
+                )
+                inserted = self._insert_execution(doc)
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_DRY_RUN_OK,
+                        "execution_id": inserted["id"],
+                        "field": field,
+                        "warnings": warnings or None,
+                        "diff_preview": _build_alt_text_diff_preview(resolved_targets),
+                        "error": None,
                     }
                 )
                 continue
@@ -380,6 +552,197 @@ class ExecutionEngine:
                         "error": None,
                     }
                 )
+                continue
+
+            if field == "alt_text":
+                inserted_execution_id: str | None = None
+                try:
+                    now = _utc_now()
+                    claim = self._col_actions().find_one_and_update(
+                        {
+                            "_id": validate_object_id(str(action["id"]), "action_id"),
+                            "project_id": self.project_id,
+                            "status": STATUS_APPROVED,
+                            "$or": [
+                                {"execution_claim_key": {"$exists": False}},
+                                {"execution_claim_key": None},
+                            ],
+                        },
+                        {
+                            "$set": {
+                                "execution_claim_key": execution_key,
+                                "execution_claimed_at": now,
+                                "updated_at": now,
+                            }
+                        },
+                        return_document=ReturnDocument.AFTER,
+                    )
+
+                    if claim is None:
+                        current = self._fetch_action_for_project(str(action["id"]))
+                        if current and current.get("status") != STATUS_APPROVED:
+                            status = RESULT_SKIPPED_NOT_APPROVED
+                        else:
+                            status = RESULT_SKIPPED_ALREADY_CLAIMED
+                        results.append({"action_id": str(action["id"]), "status": status, "error": None})
+                        continue
+
+                    resolved_targets, warnings = await self._resolve_alt_text_targets(action=action)
+                    if not resolved_targets:
+                        doc = self._build_execution_doc(
+                            action=action,
+                            mapping=None,
+                            field=field,
+                            status=STATUS_SKIPPED_UNSUPPORTED,
+                            dry_run=False,
+                            execution_key=execution_key,
+                            error_detail="Alt text action requires manual review or unsupported CMS media resolution",
+                        )
+                        inserted = self._insert_execution(doc)
+                        results.append(
+                            {
+                                "action_id": str(action["id"]),
+                                "status": STATUS_SKIPPED_UNSUPPORTED,
+                                "execution_id": inserted["id"],
+                                "warnings": warnings or None,
+                                "error": inserted.get("error_detail"),
+                            }
+                        )
+                        self._col_actions().update_one(
+                            {
+                                "_id": validate_object_id(str(action["id"]), "action_id"),
+                                "project_id": self.project_id,
+                                "execution_claim_key": execution_key,
+                            },
+                            {
+                                "$unset": {
+                                    "execution_claim_key": "",
+                                    "execution_claimed_at": "",
+                                },
+                                "$set": {"updated_at": _utc_now()},
+                            },
+                        )
+                        continue
+
+                    applying_doc = self._build_execution_doc(
+                        action=action,
+                        mapping=None,
+                        field=field,
+                        status=STATUS_APPLYING,
+                        dry_run=False,
+                        execution_key=execution_key,
+                        before_snapshot={"targets": resolved_targets},
+                        after_snapshot={},
+                    )
+                    inserted = self._insert_execution(applying_doc)
+                    inserted_execution_id = inserted["id"]
+
+                    after_targets: list[dict[str, Any]] = []
+                    for target in resolved_targets:
+                        media_id = str(target.get("media_id") or "")
+                        proposed_alt = _normalize_alt_text_value(target.get("proposed_alt"))
+                        await self.cms_client.update_media_alt_text(int(media_id), proposed_alt)
+                        media_after = await self.cms_client.get_media(int(media_id))
+                        after_targets.append(
+                            {
+                                **target,
+                                "current_alt": _normalize_alt_text_value(media_after.get("alt_text")),
+                            }
+                        )
+
+                    self._col_executions().update_one(
+                        {"_id": validate_object_id(inserted_execution_id, "execution_id")},
+                        {
+                            "$set": {
+                                "status": STATUS_APPLIED,
+                                "after_snapshot": {"targets": after_targets},
+                                "applied_at": _utc_now(),
+                                "updated_at": _utc_now(),
+                                "error_detail": "\n".join(warnings) if warnings else None,
+                            }
+                        },
+                    )
+
+                    self._col_actions().update_one(
+                        {
+                            "_id": validate_object_id(str(action["id"]), "action_id"),
+                            "project_id": self.project_id,
+                            "status": STATUS_APPROVED,
+                            "execution_claim_key": execution_key,
+                        },
+                        {
+                            "$set": {
+                                "status": STATUS_APPLIED,
+                                "applied_at": _utc_now(),
+                                "updated_at": _utc_now(),
+                            },
+                            "$unset": {
+                                "execution_claim_key": "",
+                                "execution_claimed_at": "",
+                            },
+                        },
+                    )
+
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_APPLIED,
+                            "execution_id": inserted_execution_id,
+                            "warnings": warnings or None,
+                            "error": None,
+                        }
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    error_text = str(exc)
+                    if inserted_execution_id:
+                        self._col_executions().update_one(
+                            {"_id": validate_object_id(inserted_execution_id, "execution_id")},
+                            {
+                                "$set": {
+                                    "status": STATUS_APPLY_FAILED,
+                                    "error_detail": error_text,
+                                    "updated_at": _utc_now(),
+                                }
+                            },
+                        )
+                    else:
+                        failed_doc = self._build_execution_doc(
+                            action=action,
+                            mapping=None,
+                            field=field,
+                            status=STATUS_APPLY_FAILED,
+                            dry_run=False,
+                            execution_key=execution_key,
+                            error_detail=error_text,
+                        )
+                        inserted = self._insert_execution(failed_doc)
+                        inserted_execution_id = inserted["id"]
+
+                    self._col_actions().update_one(
+                        {
+                            "_id": validate_object_id(str(action["id"]), "action_id"),
+                            "project_id": self.project_id,
+                            "execution_claim_key": execution_key,
+                        },
+                        {
+                            "$unset": {
+                                "execution_claim_key": "",
+                                "execution_claimed_at": "",
+                            },
+                            "$set": {"updated_at": _utc_now()},
+                        },
+                    )
+
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_APPLY_FAILED,
+                            "execution_id": inserted_execution_id,
+                            "error": error_text,
+                        }
+                    )
+
+                await asyncio.sleep(1)
                 continue
 
             now = _utc_now()
@@ -568,6 +931,88 @@ class ExecutionEngine:
         before_value = str((execution.get("before_snapshot") or {}).get("value") or "")
         after_value = str((execution.get("after_snapshot") or {}).get("value") or "")
         after_remote = parse_datetime_optional((execution.get("after_snapshot") or {}).get("remote_updated_at"))
+
+        if field == "alt_text":
+            before_targets = (execution.get("before_snapshot") or {}).get("targets") or []
+            after_targets = (execution.get("after_snapshot") or {}).get("targets") or []
+            if not _supports_alt_text_execution(self.cms_client):
+                raise ValueError("CMS client does not support media alt text updates")
+
+            current_targets: list[dict[str, Any]] = []
+            for target in before_targets:
+                media_id = str((target or {}).get("media_id") or "")
+                if not media_id:
+                    continue
+                media = await self.cms_client.get_media(int(media_id))
+                current_targets.append(
+                    {
+                        "media_id": media_id,
+                        "current_alt": _normalize_alt_text_value(media.get("alt_text")),
+                    }
+                )
+
+            after_map = {str((target or {}).get("media_id") or ""): target for target in after_targets if isinstance(target, dict)}
+            has_conflict = False
+            for current_target in current_targets:
+                media_id = current_target["media_id"]
+                expected_after = _normalize_alt_text_value((after_map.get(media_id) or {}).get("current_alt"))
+                if expected_after and current_target["current_alt"] != expected_after:
+                    has_conflict = True
+                    break
+
+            if has_conflict and not force:
+                reason = "CMS media alt text changed since apply"
+                self._col_executions().update_one(
+                    {"_id": oid},
+                    {
+                        "$set": {
+                            "status": STATUS_ROLLBACK_CONFLICT,
+                            "rollback_conflict_reason": reason,
+                            "updated_at": _utc_now(),
+                        }
+                    },
+                )
+                return {"execution_id": execution_id, "status": STATUS_ROLLBACK_CONFLICT, "error": reason}
+
+            for target in before_targets:
+                media_id = str((target or {}).get("media_id") or "")
+                if not media_id:
+                    continue
+                before_alt = _normalize_alt_text_value((target or {}).get("current_alt"))
+                await self.cms_client.update_media_alt_text(int(media_id), before_alt)
+
+            self._col_executions().update_one(
+                {"_id": oid},
+                {
+                    "$set": {
+                        "status": STATUS_ROLLED_BACK,
+                        "rolled_back_at": _utc_now(),
+                        "updated_at": _utc_now(),
+                    }
+                },
+            )
+
+            if action_id:
+                self._col_actions().update_one(
+                    {
+                        "_id": validate_object_id(action_id, "action_id"),
+                        "project_id": self.project_id,
+                        "status": STATUS_APPLIED,
+                    },
+                    {
+                        "$set": {
+                            "status": STATUS_APPROVED,
+                            "updated_at": _utc_now(),
+                        },
+                        "$unset": {
+                            "applied_at": "",
+                            "execution_claim_key": "",
+                            "execution_claimed_at": "",
+                        },
+                    },
+                )
+
+            return {"execution_id": execution_id, "status": STATUS_ROLLED_BACK, "error": None}
 
         current = await self.cms_client.get_resource(resource_type, resource_id)
         current_value = _extract_current_field_value(current, field)

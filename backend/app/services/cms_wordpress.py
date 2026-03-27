@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import urlparse, unquote
 
 import httpx
 
@@ -111,6 +112,35 @@ class WordPressClient:
         if not isinstance(payload, dict):
             return {}
         return self._normalize_product_resource(payload)
+
+    async def get_media(self, media_id: int) -> dict[str, Any]:
+        payload, _ = await self._get(f"/media/{media_id}")
+        return payload if isinstance(payload, dict) else {}
+
+    async def find_media_by_source_url(self, source_url: str) -> dict[str, Any] | None:
+        parsed = urlparse(source_url or "")
+        filename = unquote(parsed.path.rsplit("/", 1)[-1]) if parsed.path else ""
+        if not filename:
+            return None
+
+        payload, _ = await self._get(
+            "/media",
+            {"search": filename, "per_page": 20},
+        )
+        if not isinstance(payload, list):
+            return None
+
+        source_url_normalized = str(source_url or "").rstrip("/")
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            candidate = str(item.get("source_url") or "").rstrip("/")
+            if candidate == source_url_normalized:
+                return item
+        return None
+
+    async def update_media_alt_text(self, media_id: int, alt_text: str) -> dict[str, Any]:
+        return await self._post(f"/media/{media_id}", {"alt_text": alt_text})
 
     async def get_resource(self, resource_type: str, resource_id: str) -> dict[str, Any]:
         numeric_id = int(resource_id)

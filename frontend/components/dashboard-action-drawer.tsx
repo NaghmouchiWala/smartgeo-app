@@ -32,6 +32,20 @@ interface Action {
   payload?: {
     current?: string
     proposed?: string
+    manual_only?: boolean
+    support_mode?: "manual_only" | "auto_supported"
+    count?: number
+    display_count?: number
+    summary?: string
+    items?: Array<{
+      img_src?: string | null
+      link_href?: string | null
+      anchor_text?: string | null
+      context_text?: string | null
+      img_alt?: string | null
+      suggested_alt?: string | null
+      image_index?: number
+    }>
   }
 }
 
@@ -67,6 +81,10 @@ export function DashboardActionDrawer({
   }, [isOpen, handleEscape])
 
   if (!isOpen || !action) return null
+
+  const altTextItems = action.payload?.items ?? []
+  const isAltTextRecommendation = action.type === "ADD_ALT_TEXT" && altTextItems.length > 0
+  const hiddenAltItems = Math.max((action.payload?.count ?? altTextItems.length) - altTextItems.length, 0)
 
   return (
     <>
@@ -210,8 +228,58 @@ export function DashboardActionDrawer({
             </div>
           ) : null}
 
+          {isAltTextRecommendation && action.payload ? (
+            <div className="space-y-3">
+              <label className="text-sm font-medium text-muted-foreground uppercase">Alt Text Review</label>
+              <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge status={action.payload.manual_only ? "PROPOSED" : "APPROVED"} />
+                  <span className="text-xs text-muted-foreground">
+                    {action.payload.manual_only ? "Manual fix required" : "Auto-apply available on supported CMS"}
+                  </span>
+                </div>
+                {action.payload.summary ? (
+                  <p className="text-sm text-muted-foreground leading-relaxed">{action.payload.summary}</p>
+                ) : null}
+                <div className="space-y-2">
+                  {altTextItems.map((item, index) => (
+                    <div key={`${item.image_index ?? index}-${item.img_src ?? index}`} className="rounded-md border border-border bg-background p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-medium uppercase text-muted-foreground">
+                          Image #{typeof item.image_index === "number" ? item.image_index + 1 : index + 1}
+                        </p>
+                        {item.suggested_alt ? (
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-green-600">
+                            Suggestion available
+                          </span>
+                        ) : (
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-600">
+                            Manual wording needed
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-2 space-y-1 text-xs leading-relaxed">
+                        {item.img_src ? <p><span className="font-medium text-muted-foreground">Image:</span> <span className="font-mono break-all">{item.img_src}</span></p> : null}
+                        {item.link_href ? <p><span className="font-medium text-muted-foreground">Link:</span> <span className="font-mono break-all">{item.link_href}</span></p> : null}
+                        <p><span className="font-medium text-muted-foreground">Current alt:</span> {item.img_alt || "Empty"}</p>
+                        {item.anchor_text ? <p><span className="font-medium text-muted-foreground">Anchor text:</span> {item.anchor_text}</p> : null}
+                        {item.context_text ? <p><span className="font-medium text-muted-foreground">Context:</span> {item.context_text}</p> : null}
+                        {item.suggested_alt ? (
+                          <p><span className="font-medium text-muted-foreground">Suggested alt:</span> {item.suggested_alt}</p>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {hiddenAltItems > 0 ? (
+                  <p className="text-xs text-muted-foreground">Et {hiddenAltItems} autre{hiddenAltItems > 1 ? "s" : ""} image{hiddenAltItems > 1 ? "s" : ""} concernée{hiddenAltItems > 1 ? "s" : ""}.</p>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+
           {/* Current vs Proposed */}
-          {action.payload && (action.payload.current || action.payload.proposed) && (
+          {action.payload && !isAltTextRecommendation && (action.payload.current || action.payload.proposed) && (
             <div className="space-y-3">
               <label className="text-sm font-medium text-muted-foreground uppercase">Changes</label>
               {action.payload.current && action.payload.proposed ? (

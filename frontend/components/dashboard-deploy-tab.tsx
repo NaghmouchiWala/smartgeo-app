@@ -44,6 +44,11 @@ interface Action {
   payload?: {
     current?: string
     proposed?: string
+    manual_only?: boolean
+    support_mode?: "manual_only" | "auto_supported"
+    count?: number
+    display_count?: number
+    summary?: string
   }
 }
 
@@ -130,6 +135,14 @@ export function DashboardDeployTab({
   }, [loadApproved, refreshTrigger])
 
   const isCmsConnected = cmsStatus?.status === "CONNECTED"
+  const deployableActions = useMemo(
+    () => approvedActions.filter((action) => action.payload?.support_mode !== "manual_only"),
+    [approvedActions],
+  )
+  const manualOnlyActions = useMemo(
+    () => approvedActions.filter((action) => action.payload?.support_mode === "manual_only"),
+    [approvedActions],
+  )
 
   const platformLabel = useMemo(() => {
     if (isCmsConnected && cmsStatus?.cms_type) {
@@ -152,12 +165,12 @@ export function DashboardDeployTab({
   }, [approvedActions])
 
   const uniquePages = useMemo(
-    () => new Set(approvedActions.map((a) => a.url)).size,
-    [approvedActions],
+    () => new Set(deployableActions.map((a) => a.url)).size,
+    [deployableActions],
   )
 
-  const canDeploy = Boolean(isCmsConnected && selectedPlatform && approvedActions.length > 0)
-  const actionIds = approvedActions.map(a => a.id)
+  const canDeploy = Boolean(isCmsConnected && selectedPlatform && deployableActions.length > 0)
+  const actionIds = deployableActions.map(a => a.id)
 
   const handleExecute = async () => {
     if (!canDeploy) return
@@ -282,7 +295,7 @@ export function DashboardDeployTab({
                 <CardDescription>
                   {loading
                     ? "Loading..."
-                    : `${approvedActions.length} action${approvedActions.length !== 1 ? "s" : ""} ready to deploy`}
+                    : `${deployableActions.length} action${deployableActions.length !== 1 ? "s" : ""} ready to deploy`}
                 </CardDescription>
               </div>
               <Button 
@@ -309,8 +322,10 @@ export function DashboardDeployTab({
                   description="Approve actions in the Actions tab, then deploy them here."
                 />
               ) : (
-                <div className="space-y-2">
-                  {approvedActions.map((action) => (
+                <div className="space-y-4">
+                  {deployableActions.length > 0 ? (
+                    <div className="space-y-2">
+                      {deployableActions.map((action) => (
                     (() => {
                       const rawClicks = action.gsc_metrics?.clicks
                       const safeClicks = typeof rawClicks === "number" && Number.isFinite(rawClicks) ? rawClicks : null
@@ -339,7 +354,22 @@ export function DashboardDeployTab({
                         </div>
                       )
                     })()
-                  ))}
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
+                      All approved actions currently require a manual fix. No auto-deployable changes are available yet.
+                    </div>
+                  )}
+
+                  {manualOnlyActions.length > 0 ? (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-4 dark:border-amber-900 dark:bg-amber-950/20">
+                      <p className="text-sm font-medium text-foreground">Manual-only approved actions</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {manualOnlyActions.length} action{manualOnlyActions.length !== 1 ? "s" : ""} stay outside auto-deploy and should be applied directly in the CMS.
+                      </p>
+                    </div>
+                  ) : null}
                 </div>
               )}
             </CardContent>
@@ -354,7 +384,7 @@ export function DashboardDeployTab({
             </CardHeader>
             <CardContent>
               <div className="flex items-center gap-3">
-                {approvedActions.length > 0 ? (
+                {deployableActions.length > 0 ? (
                   <>
                     <div className="flex h-8 w-8 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30">
                       <CheckCircle2 className="h-4 w-4 text-green-600" />
@@ -362,8 +392,8 @@ export function DashboardDeployTab({
                     <div>
                       <p className="text-sm font-medium text-foreground">Ready</p>
                       <p className="text-xs text-muted-foreground">
-                        <span className="font-data tabular-nums">{approvedActions.length}</span>
-                        {" "}action{approvedActions.length !== 1 ? "s" : ""} across{" "}
+                        <span className="font-data tabular-nums">{deployableActions.length}</span>
+                        {" "}action{deployableActions.length !== 1 ? "s" : ""} across{" "}
                         <span className="font-data tabular-nums">{uniquePages}</span>
                         {" "}page{uniquePages !== 1 ? "s" : ""} ready to deploy.
                       </p>
@@ -376,7 +406,7 @@ export function DashboardDeployTab({
                     </div>
                     <div>
                       <p className="text-sm font-medium text-foreground">No actions ready</p>
-                      <p className="text-xs text-muted-foreground">Approve actions first, then come back to deploy.</p>
+                      <p className="text-xs text-muted-foreground">Approve deployable actions first, then come back to publish.</p>
                     </div>
                   </>
                 )}

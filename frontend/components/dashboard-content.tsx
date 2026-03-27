@@ -64,6 +64,20 @@ interface Action {
   payload?: {
     current?: string
     proposed?: string
+    manual_only?: boolean
+    support_mode?: "manual_only" | "auto_supported"
+    count?: number
+    display_count?: number
+    summary?: string
+    items?: Array<{
+      img_src?: string | null
+      link_href?: string | null
+      anchor_text?: string | null
+      context_text?: string | null
+      img_alt?: string | null
+      suggested_alt?: string | null
+      image_index?: number
+    }>
   }
 }
 
