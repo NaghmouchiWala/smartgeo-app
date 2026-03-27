@@ -50,6 +50,28 @@ interface ActionsResponse {
   total?: number
 }
 
+interface OverviewStats {
+  seo_health_score: number
+  kpis: {
+    pending_actions: number
+    approved_actions: number
+    applied_actions: number
+    total_clicks: number
+    total_impressions: number
+    avg_priority_score: number
+  }
+  traffic_trend: Array<{
+    date: string
+    clicks: number
+    impressions: number
+  }>
+  indexability_summary?: {
+    blocked: number
+    at_risk: number
+    indexable: number
+  }
+}
+
 
 
 function getLastSevenDays() {
@@ -80,7 +102,7 @@ export function DashboardOverviewTab({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<string | null>(null)
-  const [backendHealthScore, setBackendHealthScore] = useState<number | null>(null)
+  const [overviewStats, setOverviewStats] = useState<OverviewStats | null>(null)
 
   useEffect(() => {
     const loadActions = async () => {
@@ -97,7 +119,7 @@ export function DashboardOverviewTab({
               offset: 0,
             },
           ),
-          fetchJSON<{ seo_health_score: number }>(
+          fetchJSON<OverviewStats>(
             `/projects/${projectId}/stats/overview`,
           ),
         ])
@@ -106,7 +128,7 @@ export function DashboardOverviewTab({
         }
 
         if (!overviewRes.error && overviewRes.data) {
-          setBackendHealthScore(overviewRes.data.seo_health_score ?? null)
+          setOverviewStats(overviewRes.data)
         }
 
         const allItems = scopedAllRes.data?.items || []
@@ -138,26 +160,26 @@ export function DashboardOverviewTab({
       : 0
 
   const pagesCovered = new Set(allActions.map((action) => action.page_id)).size
-  const totalClicks = allActions.reduce((sum, action) => sum + (action.gsc_metrics?.clicks || 0), 0)
-  const totalImpressions = allActions.reduce((sum, action) => sum + (action.gsc_metrics?.impressions || 0), 0)
+  const totalClicks = overviewStats?.kpis.total_clicks ?? 0
+  const totalImpressions = overviewStats?.kpis.total_impressions ?? 0
 
-  const healthScore = backendHealthScore ?? 0
-  const healthScoreLoaded = backendHealthScore !== null
+  const healthScore = overviewStats?.seo_health_score ?? 0
+  const healthScoreLoaded = overviewStats !== null
   const healthColorClass =
     healthScore >= 70 ? "text-green-600" : healthScore >= 40 ? "text-amber-600" : "text-red-600"
+  const indexabilitySummary = overviewStats?.indexability_summary ?? null
 
   const trendData = useMemo(() => {
     const days = getLastSevenDays()
     const byDay = new Map<string, { clicks: number; impressions: number }>()
     days.forEach((day) => byDay.set(day.key, { clicks: 0, impressions: 0 }))
 
-    allActions.forEach((action) => {
-      const dayKey = new Date(action.updated_at).toISOString().slice(0, 10)
-      const current = byDay.get(dayKey)
+    overviewStats?.traffic_trend?.forEach((point) => {
+      const current = byDay.get(point.date)
       if (!current) return
-      current.clicks += action.gsc_metrics?.clicks || 0
-      current.impressions += action.gsc_metrics?.impressions || 0
-      byDay.set(dayKey, current)
+      current.clicks = Number(point.clicks) || 0
+      current.impressions = Number(point.impressions) || 0
+      byDay.set(point.date, current)
     })
 
     return days.map((day) => ({
@@ -165,7 +187,7 @@ export function DashboardOverviewTab({
       clicks: byDay.get(day.key)?.clicks || 0,
       impressions: byDay.get(day.key)?.impressions || 0,
     }))
-  }, [allActions])
+  }, [overviewStats])
 
   const priorityDistribution = useMemo(
     () => [
@@ -299,6 +321,22 @@ export function DashboardOverviewTab({
                     ? "There is room to improve. Start with top opportunities."
                     : "Major issues detected. Focus on urgent recommendations first."}
               </p>
+              {indexabilitySummary ? (
+                <div className="grid w-full grid-cols-3 gap-2">
+                  <div className="rounded-md border border-rose-300 bg-rose-600/10 px-3 py-2 text-center">
+                    <p className="text-[10px] font-medium uppercase tracking-wide text-rose-800">Blocked</p>
+                    <p className="text-lg font-bold font-data text-rose-800">{indexabilitySummary.blocked}</p>
+                  </div>
+                  <div className="rounded-md border border-amber-200 bg-amber-500/10 px-3 py-2 text-center">
+                    <p className="text-[10px] font-medium uppercase tracking-wide text-amber-800">At Risk</p>
+                    <p className="text-lg font-bold font-data text-amber-700">{indexabilitySummary.at_risk}</p>
+                  </div>
+                  <div className="rounded-md border border-green-200 bg-green-500/10 px-3 py-2 text-center">
+                    <p className="text-[10px] font-medium uppercase tracking-wide text-green-800">Indexable</p>
+                    <p className="text-lg font-bold font-data text-green-700">{indexabilitySummary.indexable}</p>
+                  </div>
+                </div>
+              ) : null}
             </CardContent>
           </Card>
         )}

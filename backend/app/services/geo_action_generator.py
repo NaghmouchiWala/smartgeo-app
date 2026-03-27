@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.services.action_policy import should_suppress_action_recommendations
 
 INFORMATIONAL_INTENTS = {"faq", "guide", "blog", "support", "other"}
 
@@ -98,6 +99,9 @@ def generate_geo_actions(
     The generated actions are deterministic and explainable. They are merged with
     SEO audit actions in the same `actions` collection.
     """
+    if should_suppress_action_recommendations(features.get("url")):
+        return []
+
     # Guard: skip pages with too little content — all scores will be low
     # and every rule would fire, flooding the DB with unhelpful actions.
     if len(clean_text.split()) < MIN_CONTENT_WORDS:
@@ -193,7 +197,7 @@ def generate_geo_actions(
             )
         )
 
-    if citation_readiness < 0.40 and not has_stats:
+    if citation_readiness < 0.40 and intent in INFORMATIONAL_INTENTS and not has_stats:
         push(
             _build_action(
                 action_type="ADD_STATISTICS",
@@ -313,7 +317,7 @@ def generate_geo_actions(
             )
         )
 
-    if citation_readiness < 0.40 and not has_person_entity:
+    if citation_readiness < 0.40 and intent in INFORMATIONAL_INTENTS and not has_person_entity:
         push(
             _build_action(
                 action_type="ADD_AUTHOR_EXPERTISE",

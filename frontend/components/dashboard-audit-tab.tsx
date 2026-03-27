@@ -62,23 +62,37 @@ interface AuditSummary {
     affected_pages: number
     description: string
   }>
+  indexability_summary?: {
+    blocked: number
+    at_risk: number
+    indexable: number
+  }
 }
 
-const SEVERITY_MAP: Record<string, "HIGH" | "MEDIUM" | "LOW"> = {
+type SeverityLevel = "FATAL" | "HIGH" | "MEDIUM" | "LOW"
+
+const SEVERITY_MAP: Record<string, SeverityLevel> = {
   UPDATE_TITLE: "HIGH",
-  ADD_H1: "HIGH",
-  SET_CANONICAL: "HIGH",
+  ADD_H1: "MEDIUM",
+  SET_CANONICAL: "MEDIUM",
   META_DESCRIPTION: "MEDIUM",
   UPDATE_META_DESCRIPTION: "MEDIUM",
-  SET_HTML_LANG: "MEDIUM",
+  SET_HTML_LANG: "LOW",
+  SET_VIEWPORT: "HIGH",
   ADD_ALT_TEXT: "LOW",
 }
 
-function getSeverity(type: string): "HIGH" | "MEDIUM" | "LOW" {
+function getSeverity(type: string): SeverityLevel {
   return SEVERITY_MAP[type] || "LOW"
 }
 
 const SEVERITY_COLORS = {
+  FATAL: {
+    bg: "bg-rose-600/10",
+    text: "text-rose-800",
+    border: "border-rose-300",
+    fill: "#be123c",
+  },
   HIGH: {
     bg: "bg-red-500/10",
     text: "text-red-700",
@@ -99,15 +113,23 @@ const SEVERITY_COLORS = {
   },
 } as const
 
-const SEVERITY_ORDER: Record<"HIGH" | "MEDIUM" | "LOW", number> = {
-  HIGH: 0,
-  MEDIUM: 1,
-  LOW: 2,
+const SEVERITY_ORDER: Record<SeverityLevel, number> = {
+  FATAL: 0,
+  HIGH: 1,
+  MEDIUM: 2,
+  LOW: 3,
 }
 
+function normalizeSeverity(raw: string): SeverityLevel {
+  const severity = raw.toUpperCase()
+  if (severity === "FATAL") return "FATAL"
+  if (severity === "CRITICAL" || severity === "HIGH") return "HIGH"
+  if (severity === "MEDIUM") return "MEDIUM"
+  return "LOW"
+}
 
-
-function severityLabel(severity: "HIGH" | "MEDIUM" | "LOW"): string {
+function severityLabel(severity: SeverityLevel): string {
+  if (severity === "FATAL") return "Blocked"
   if (severity === "HIGH") return "Urgent"
   if (severity === "MEDIUM") return "Important"
   return "Minor"
@@ -162,17 +184,10 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
     // Prefer backend issue_details when available (real audit engine severity)
     if (auditSummary?.issue_details?.length) {
       return auditSummary.issue_details.map((detail) => {
-        const sev = detail.severity.toUpperCase()
-        const normalizedSev =
-          sev === "CRITICAL" || sev === "HIGH"
-            ? "HIGH"
-            : sev === "MEDIUM"
-              ? "MEDIUM"
-              : "LOW"
         return {
           type: detail.id,
-          label: formatIssueLabel(detail.type),
-          severity: normalizedSev as "HIGH" | "MEDIUM" | "LOW",
+          label: formatIssueLabel(detail.id),
+          severity: normalizeSeverity(detail.severity),
           affectedUrls: detail.affected_pages,
           avgScore: 0,
           count: detail.affected_pages,
@@ -189,7 +204,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
         urls: Set<string>
         avgScore: number
         count: number
-        severity: "HIGH" | "MEDIUM" | "LOW"
+        severity: SeverityLevel
       }
     >()
 
@@ -229,8 +244,9 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
     auditSummary?.issues_by_severity.find((s) => s.severity === sev)?.count ?? 0
 
   const totalIssues = auditSummary
-    ? _sevCount("critical") + _sevCount("high") + _sevCount("medium") + _sevCount("low")
+    ? _sevCount("fatal") + _sevCount("critical") + _sevCount("high") + _sevCount("medium") + _sevCount("low")
     : actions.length
+  const fatalSeverity = auditSummary ? _sevCount("fatal") : issues.filter((i) => i.severity === "FATAL").length
   const highSeverity = auditSummary
     ? _sevCount("critical") + _sevCount("high")
     : actions.filter((a) => getSeverity(a.type) === "HIGH").length
@@ -240,6 +256,10 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
   const lowSeverity = auditSummary
     ? _sevCount("low")
     : actions.filter((a) => getSeverity(a.type) === "LOW").length
+  const indexabilitySummary = auditSummary?.indexability_summary
+  const blockedPages = indexabilitySummary?.blocked ?? fatalSeverity
+  const atRiskPages = indexabilitySummary?.at_risk ?? 0
+  const indexablePages = indexabilitySummary?.indexable ?? 0
 
   // Use real audit score from backend (average of per-page audit scores)
   const auditScore = auditSummary?.audit_score ?? 0
@@ -262,9 +282,9 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-6 p-6">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-6">
         {loading ? (
-          [...Array(5)].map((_, i) => (
+          [...Array(6)].map((_, i) => (
             <Card key={i}>
               <CardHeader>
                 <Skeleton className="mb-2 h-4 w-24" />
@@ -274,7 +294,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
           ))
         ) : (
           <>
-            <Card className="sm:col-span-2 lg:col-span-1">
+            <Card className="sm:col-span-2 xl:col-span-1">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium">Site Health</CardTitle>
                 <ShieldCheck className="h-4 w-4 text-green-600" />
@@ -303,6 +323,17 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
               <CardContent>
                 <div className="text-3xl font-bold font-data">{totalIssues}</div>
                 <p className="mt-1 text-xs text-muted-foreground">Items detected in your latest scan</p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+                <CardTitle className="text-sm font-medium">Blocked Pages</CardTitle>
+                <AlertCircle className="h-4 w-4 text-rose-600" />
+              </CardHeader>
+              <CardContent>
+                <div className="text-3xl font-bold font-data text-rose-700">{blockedPages}</div>
+                <p className="mt-1 text-xs text-muted-foreground">Pages with fatal indexability issues</p>
               </CardContent>
             </Card>
 
@@ -341,6 +372,29 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
           </>
         )}
       </div>
+
+      {!loading && indexabilitySummary ? (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">Indexability Status</CardTitle>
+            <CardDescription>How many pages are blocked, at risk, or indexable in the latest audits</CardDescription>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-lg border border-rose-300 bg-rose-600/10 p-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-rose-800">Blocked</p>
+              <p className="mt-2 text-3xl font-bold font-data text-rose-800">{blockedPages}</p>
+            </div>
+            <div className="rounded-lg border border-amber-200 bg-amber-500/10 p-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-amber-800">At Risk</p>
+              <p className="mt-2 text-3xl font-bold font-data text-amber-700">{atRiskPages}</p>
+            </div>
+            <div className="rounded-lg border border-green-200 bg-green-500/10 p-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-green-800">Indexable</p>
+              <p className="mt-2 text-3xl font-bold font-data text-green-700">{indexablePages}</p>
+            </div>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
@@ -407,7 +461,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                         <div className="mb-1 flex items-center gap-2">
                           <Badge
                             variant={
-                              issue.severity === "HIGH"
+                              issue.severity === "FATAL" || issue.severity === "HIGH"
                                 ? "destructive"
                                 : issue.severity === "MEDIUM"
                                   ? "secondary"

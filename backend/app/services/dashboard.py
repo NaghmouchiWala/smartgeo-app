@@ -244,20 +244,25 @@ def get_project_overview_stats(
     )
     proposed_prioritized = [item for item in prioritized if item.get("status") == STATUS_PROPOSED]
 
-    total_clicks = int(sum(float(item.get("gsc_metrics", {}).get("clicks") or 0) for item in prioritized))
-    total_impressions = int(sum(float(item.get("gsc_metrics", {}).get("impressions") or 0) for item in prioritized))
+    gsc_latest = list(_gsc_latest_col(db).find({"project_id": project_id}, {"clicks": 1, "impressions": 1}))
+    total_clicks = int(sum(float(item.get("clicks") or 0) for item in gsc_latest))
+    total_impressions = int(sum(float(item.get("impressions") or 0) for item in gsc_latest))
     avg_priority_score = (
         round(sum(float(item.get("priority_score") or 0) for item in prioritized) / len(prioritized))
         if prioritized
         else 0
     )
 
+    audit_docs = list(
+        _audits_col(db).find(
+            {"project_id": project_id},
+            {"score": 1, "indexability_status": 1},
+        )
+    )
+
     # SEO Health Score: average of real audit scores with a small penalty
     # for unresolved actions so the score nudges upward as issues are fixed.
-    audit_scores = [
-        int(round(float(a.get("score") or 0)))
-        for a in _audits_col(db).find({"project_id": project_id}, {"score": 1})
-    ]
+    audit_scores = [int(round(float(a.get("score") or 0))) for a in audit_docs]
     if audit_scores:
         base_score = sum(audit_scores) / len(audit_scores)
         # Penalty: lose up to 15 pts proportional to pending / total actions
@@ -265,6 +270,8 @@ def get_project_overview_stats(
         seo_health_score = max(0, min(100, round(base_score - action_penalty)))
     else:
         seo_health_score = 0
+
+    indexability_summary = _summarize_indexability(audit_docs)
 
     day_keys = []
     now = utc_now().date()
@@ -316,6 +323,7 @@ def get_project_overview_stats(
         "traffic_trend": traffic_trend,
         "issues_by_type": issues_by_type,
         "quick_wins": quick_wins,
+        "indexability_summary": indexability_summary,
     }
 
 
@@ -556,15 +564,36 @@ def get_project_insights_performance(
 
 
 def _severity_rank(level: str) -> int:
-    order = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+    order = {"fatal": 5, "critical": 4, "high": 3, "medium": 2, "low": 1}
     return order.get(level, 0)
 
 
 def _normalize_issue_severity(raw: str) -> str:
     value = (raw or "").strip().lower()
-    if value in {"critical", "high", "medium", "low"}:
+    if value in {"fatal", "critical", "high", "medium", "low"}:
         return value
     return "low"
+
+
+def _summarize_indexability(audits: list[dict[str, Any]]) -> dict[str, int]:
+    blocked = 0
+    at_risk = 0
+    indexable = 0
+
+    for audit in audits:
+        status = str(audit.get("indexability_status") or "").upper()
+        if status == "BLOCKED":
+            blocked += 1
+        elif status == "AT_RISK":
+            at_risk += 1
+        else:
+            indexable += 1
+
+    return {
+        "blocked": blocked,
+        "at_risk": at_risk,
+        "indexable": indexable,
+    }
 
 
 def get_project_audit_summary(
@@ -573,23 +602,25 @@ def get_project_audit_summary(
     db: Optional[Database] = None,
 ) -> dict[str, Any]:
     validate_object_id(project_id, "project_id")
-    audits = list(_audits_col(db).find({"project_id": project_id}, {"page_id": 1, "score": 1, "issues": 1}))
+    audits = list(_audits_col(db).find({"project_id": project_id}, {"page_id": 1, "score": 1, "issues": 1, "indexability_status": 1}))
     if not audits:
         return {
             "audit_score": 0,
             "issues_by_severity": [
+                {"severity": "fatal", "count": 0},
                 {"severity": "critical", "count": 0},
                 {"severity": "high", "count": 0},
                 {"severity": "medium", "count": 0},
                 {"severity": "low", "count": 0},
             ],
             "issue_details": [],
+            "indexability_summary": {"blocked": 0, "at_risk": 0, "indexable": 0},
         }
 
     scores = [int(round(float(item.get("score") or 0))) for item in audits]
     audit_score = round(sum(scores) / len(scores)) if scores else 0
 
-    severity_counter: Counter[str] = Counter({"critical": 0, "high": 0, "medium": 0, "low": 0})
+    severity_counter: Counter[str] = Counter({"fatal": 0, "critical": 0, "high": 0, "medium": 0, "low": 0})
     grouped: dict[str, dict[str, Any]] = {}
     for audit in audits:
         page_id = audit.get("page_id")
@@ -638,15 +669,19 @@ def get_project_audit_summary(
         reverse=True,
     )
 
+    indexability_summary = _summarize_indexability(audits)
+
     return {
         "audit_score": int(audit_score),
         "issues_by_severity": [
+            {"severity": "fatal", "count": int(severity_counter["fatal"])},
             {"severity": "critical", "count": int(severity_counter["critical"])},
             {"severity": "high", "count": int(severity_counter["high"])},
             {"severity": "medium", "count": int(severity_counter["medium"])},
             {"severity": "low", "count": int(severity_counter["low"])},
         ],
         "issue_details": issue_details[:50],
+        "indexability_summary": indexability_summary,
     }
 
 

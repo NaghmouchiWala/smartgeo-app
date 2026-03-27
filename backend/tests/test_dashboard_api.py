@@ -134,6 +134,7 @@ def test_project_dashboard_endpoints_return_expected_shapes(client):
     assert "seo_health_score" in overview_payload
     assert "kpis" in overview_payload
     assert "quick_wins" in overview_payload
+    assert "indexability_summary" in overview_payload
     traffic_by_day = {item["date"]: item for item in overview_payload["traffic_trend"]}
     assert traffic_by_day[metrics_day.isoformat()]["clicks"] == 120
     assert traffic_by_day[metrics_day.isoformat()]["impressions"] == 2400
@@ -151,6 +152,7 @@ def test_project_dashboard_endpoints_return_expected_shapes(client):
     assert "audit_score" in audit_payload
     assert "issues_by_severity" in audit_payload
     assert "issue_details" in audit_payload
+    assert "indexability_summary" in audit_payload
 
     counts_res = client.get(f"/projects/{project_id}/stats/counts", headers=_auth_headers(token))
     assert counts_res.status_code == 200, counts_res.text

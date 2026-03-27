@@ -16,7 +16,7 @@ class PageFeatures:
     project_id: str
 
     extracted_at: datetime = field(default_factory=utc_now)
-    parser_version: str = "1.2"  # bump
+    parser_version: str = "1.4"  # V2 enrichment bump
 
     # Must-have technical signals (cheap)
     html_lang: str | None = None
@@ -33,6 +33,8 @@ class PageFeatures:
     meta_description_length: int = 0
 
     canonical: str | None = None
+    canonical_normalized: str | None = None
+    page_url_normalized: str | None = None
     robots_meta: str | None = None
 
     h1: str | None = None
@@ -44,6 +46,9 @@ class PageFeatures:
 
     links_internal: int = 0
     links_external: int = 0
+    links_javascript_only: int = 0
+    links_images_missing_alt: int = 0
+    link_image_alt_gaps: list[dict] = field(default_factory=list)
 
     images_total: int = 0
     images_missing_alt: int = 0
@@ -51,6 +56,7 @@ class PageFeatures:
     jsonld_types: list[str] = field(default_factory=list)
     jsonld_contexts: list[str] = field(default_factory=list)
     jsonld_items_count: int = 0
+    jsonld_objects: list[dict] = field(default_factory=list)
 
     # Flags (useful for scoring later)
     title_missing: bool = False
@@ -78,6 +84,8 @@ class PageFeatures:
             "meta_description": self.meta_description,
             "meta_description_length": self.meta_description_length,
             "canonical": self.canonical,
+            "canonical_normalized": self.canonical_normalized,
+            "page_url_normalized": self.page_url_normalized,
             "robots_meta": self.robots_meta,
             "h1": self.h1,
             "h1_count": self.h1_count,
@@ -86,11 +94,15 @@ class PageFeatures:
             "word_count": self.word_count,
             "links_internal": self.links_internal,
             "links_external": self.links_external,
+            "links_javascript_only": self.links_javascript_only,
+            "links_images_missing_alt": self.links_images_missing_alt,
+            "link_image_alt_gaps": self.link_image_alt_gaps,
             "images_total": self.images_total,
             "images_missing_alt": self.images_missing_alt,
             "jsonld_types": self.jsonld_types,
             "jsonld_contexts": self.jsonld_contexts,
             "jsonld_items_count": self.jsonld_items_count,
+            "jsonld_objects": self.jsonld_objects,
 
             "title_missing": self.title_missing,
             "meta_description_missing": self.meta_description_missing,

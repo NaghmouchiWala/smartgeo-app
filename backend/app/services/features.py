@@ -47,8 +47,9 @@ def _fill_defaults(doc: dict) -> dict:
     doc.setdefault("jsonld_types", [])
     doc.setdefault("jsonld_contexts", [])
     doc.setdefault("jsonld_items_count", 0)
+    doc.setdefault("link_image_alt_gaps", [])
     doc.setdefault("errors", [])
-    doc.setdefault("parser_version", "1.2")
+    doc.setdefault("parser_version", "1.4")
 
     return doc
 

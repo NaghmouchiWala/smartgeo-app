@@ -9,6 +9,7 @@ from typing import Any, Optional
 SEVERITY_LOW = "LOW"
 SEVERITY_MEDIUM = "MEDIUM"
 SEVERITY_HIGH = "HIGH"
+SEVERITY_FATAL = "FATAL"
 
 # Action types (standardized, stable)
 ACTION_UPDATE_TITLE = "UPDATE_TITLE"
@@ -18,6 +19,24 @@ ACTION_SET_CANONICAL = "SET_CANONICAL"
 ACTION_SET_HTML_LANG = "SET_HTML_LANG"
 ACTION_SET_VIEWPORT = "SET_VIEWPORT"
 ACTION_ADD_H1 = "ADD_H1"
+
+# ---------------------------------------------------------------------------
+# JSON-LD required properties per @type (Google Rich Results requirements)
+# Keys = Schema.org @type, Values = set of required property names
+# ---------------------------------------------------------------------------
+JSONLD_REQUIRED_PROPS: dict[str, set[str]] = {
+    "Product": {"name", "image"},
+    "Article": {"headline"},
+    "NewsArticle": {"headline"},
+    "BlogPosting": {"headline"},
+    "FAQPage": {"mainEntity"},
+    "JobPosting": {"title", "description", "hiringOrganization"},
+    "Recipe": {"name", "image"},
+    "Event": {"name", "startDate", "location"},
+    "LocalBusiness": {"name", "address"},
+    "HowTo": {"name", "step"},
+    "VideoObject": {"name", "uploadDate", "thumbnailUrl"},
+}
 
 
 @dataclass
@@ -72,39 +91,87 @@ def evaluate_rules(features: dict[str, Any]) -> tuple[list[Issue], list[ActionPr
     meta_desc_len = int(features.get("meta_description_length") or 0)
 
     canonical = features.get("canonical")
+    canonical_normalized = features.get("canonical_normalized")
+    page_url_normalized = features.get("page_url_normalized")
     robots_meta = (features.get("robots_meta") or "").lower()
 
     h1_count = int(features.get("h1_count") or 0)
 
     images_total = int(features.get("images_total") or 0)
     images_missing_alt = int(features.get("images_missing_alt") or 0)
-    missing_alt_ratio = _ratio(images_missing_alt, images_total)
+    links_images_missing_alt = int(features.get("links_images_missing_alt") or 0)
 
     html_lang = features.get("html_lang")
     viewport = features.get("viewport")
 
+    jsonld_objects: list[dict] = features.get("jsonld_objects") or []
+
     # ---- RULES ----
+
+    # ================================================================
+    # INDEXABILITY GATE — Fatal / blocking rules first
+    # ================================================================
+
+    # Indexing Signal Conflict: canonical pointing elsewhere + noindex = contradictory
+    has_noindex = "noindex" in robots_meta
+    has_cross_canonical = (
+        canonical_normalized is not None
+        and page_url_normalized is not None
+        and canonical_normalized != page_url_normalized
+    )
+    if has_noindex and has_cross_canonical:
+        issues.append(Issue(
+            code="INDEXING_SIGNAL_CONFLICT",
+            severity=SEVERITY_FATAL,
+            message="Contradictory indexing signals: page has noindex AND a canonical pointing to a different URL.",
+            evidence={
+                "robots_meta": features.get("robots_meta"),
+                "canonical": canonical,
+                "canonical_normalized": canonical_normalized,
+                "page_url_normalized": page_url_normalized,
+            },
+            fix_hint=(
+                "This sends conflicting signals to Google. If the page should be indexed, "
+                "remove noindex. If it should not, remove the cross-canonical. "
+                "Verify this is not an intentional consolidation strategy."
+            ),
+        ))
+
+    # Robots noindex
+    if has_noindex:
+        issues.append(Issue(
+            code="ROBOTS_NOINDEX",
+            severity=SEVERITY_HIGH,
+            message="Page is set to noindex — it will be excluded from search results.",
+            evidence={"robots_meta": features.get("robots_meta")},
+            fix_hint="Remove 'noindex' if the page should be indexed.",
+        ))
+        # We don't propose auto-actions for robots yet (higher risk)
+
+    # ================================================================
+    # CORE SEO RULES — Optimization layer
+    # ================================================================
 
     # Title
     if not title:
         issues.append(Issue(
             code="TITLE_MISSING",
             severity=SEVERITY_HIGH,
-            message="Missing <title> tag.",
+            message="Missing <title> tag. Google will auto-generate a title from page content.",
             evidence={"title": title},
             fix_hint="Add a concise, descriptive title (roughly 30–60 chars).",
         ))
         actions.append(ActionProposal(
             type=ACTION_UPDATE_TITLE,
             target=target,
-            payload={},  # suggestion later (can be filled by NLP/LLM)
+            payload={},
             rationale="Page has no title; titles are critical for SEO and CTR.",
         ))
     elif title_len < 15:
         issues.append(Issue(
             code="TITLE_TOO_SHORT",
-            severity=SEVERITY_MEDIUM,
-            message="Title is too short.",
+            severity=SEVERITY_LOW,
+            message="Title is very short — may underperform in search results.",
             evidence={"title_length": title_len, "title": title},
             fix_hint="Expand title to be more descriptive (roughly 30–60 chars).",
         ))
@@ -112,21 +179,21 @@ def evaluate_rules(features: dict[str, Any]) -> tuple[list[Issue], list[ActionPr
             type=ACTION_UPDATE_TITLE,
             target=target,
             payload={},
-            rationale="Short titles may underperform; propose improving relevance.",
+            rationale="Short titles may reduce CTR; propose improving relevance.",
         ))
     elif title_len > 60:
         issues.append(Issue(
             code="TITLE_TOO_LONG",
-            severity=SEVERITY_MEDIUM,
-            message="Title is too long (may be truncated in SERP).",
+            severity=SEVERITY_LOW,
+            message="Title may be truncated in SERP (CTR impact, not a ranking penalty).",
             evidence={"title_length": title_len, "title": title},
-            fix_hint="Shorten title to ~60 chars while keeping main keywords.",
+            fix_hint="Shorten title to ~60 chars to control how it appears in search results.",
         ))
         actions.append(ActionProposal(
             type=ACTION_UPDATE_TITLE,
             target=target,
             payload={},
-            rationale="Long titles may truncate; propose shortening.",
+            rationale="Long titles may truncate in SERP; propose shortening for CTR.",
         ))
 
     # Meta description
@@ -134,7 +201,7 @@ def evaluate_rules(features: dict[str, Any]) -> tuple[list[Issue], list[ActionPr
         issues.append(Issue(
             code="META_DESCRIPTION_MISSING",
             severity=SEVERITY_MEDIUM,
-            message="Missing meta description.",
+            message="Missing meta description. Google will generate a snippet from page content.",
             evidence={"meta_description": meta_desc},
             fix_hint="Add a unique meta description (roughly 70–160 chars).",
         ))
@@ -162,7 +229,7 @@ def evaluate_rules(features: dict[str, Any]) -> tuple[list[Issue], list[ActionPr
         issues.append(Issue(
             code="META_DESCRIPTION_TOO_LONG",
             severity=SEVERITY_LOW,
-            message="Meta description is too long (may be truncated).",
+            message="Meta description is too long (may be truncated in SERP).",
             evidence={"meta_description_length": meta_desc_len, "meta_description": meta_desc},
             fix_hint="Shorten description to ~70–160 chars.",
         ))
@@ -178,84 +245,88 @@ def evaluate_rules(features: dict[str, Any]) -> tuple[list[Issue], list[ActionPr
         issues.append(Issue(
             code="CANONICAL_MISSING",
             severity=SEVERITY_MEDIUM,
-            message="Missing canonical URL.",
+            message="Missing canonical URL. Risk of duplicate content diluting SEO signals.",
             evidence={"canonical": canonical},
-            fix_hint="Set a canonical URL to reduce duplication risk.",
+            fix_hint="Set a self-referencing canonical URL to consolidate signals and avoid duplicates.",
         ))
         actions.append(ActionProposal(
             type=ACTION_SET_CANONICAL,
             target=target,
-            payload={},  # later: { "canonical": url }
+            payload={},
             rationale="Canonical helps consolidate signals and avoid duplicates.",
         ))
+    elif canonical_normalized and page_url_normalized and canonical_normalized != page_url_normalized:
+        # Canonical points to a different URL — not necessarily wrong, but worth noting
+        if not has_noindex:  # Skip if already flagged as INDEXING_SIGNAL_CONFLICT
+            issues.append(Issue(
+                code="CANONICAL_NOT_SELF_REFERENTIAL",
+                severity=SEVERITY_LOW,
+                message="Canonical URL points to a different page. Verify this is an intentional consolidation.",
+                evidence={
+                    "canonical": canonical,
+                    "canonical_normalized": canonical_normalized,
+                    "page_url_normalized": page_url_normalized,
+                },
+                fix_hint=(
+                    "If this page is the primary version, set a self-referencing canonical. "
+                    "If this is a variant (print view, sorted list, etc.), the current setup may be correct."
+                ),
+            ))
 
-    # Robots
-    if "noindex" in robots_meta:
-        issues.append(Issue(
-            code="ROBOTS_NOINDEX",
-            severity=SEVERITY_HIGH,
-            message="Page is set to noindex.",
-            evidence={"robots_meta": features.get("robots_meta")},
-            fix_hint="Remove 'noindex' if the page should be indexed.",
-        ))
-        # We don't propose auto-actions for robots yet (higher risk)
+    # ================================================================
+    # HEADINGS — Structural clarity
+    # ================================================================
 
-    # Headings
     if h1_count == 0:
         issues.append(Issue(
-            code="H1_MISSING",
-            severity=SEVERITY_HIGH,
-            message="Missing H1 heading.",
+            code="MAIN_HEADING_MISSING",
+            severity=SEVERITY_MEDIUM,
+            message="No main heading (H1) found. A clear primary heading helps users and search engines.",
             evidence={"h1_count": h1_count},
-            fix_hint="Add a single H1 that matches the page intent.",
+            fix_hint="Add a descriptive H1 that matches the page's primary topic.",
         ))
         actions.append(ActionProposal(
             type=ACTION_ADD_H1,
             target=target,
             payload={},
-            rationale="Missing H1 hurts on-page structure; propose adding one relevant H1.",
+            rationale="A clear main heading improves page structure and accessibility.",
         ))
-    elif h1_count > 1:
+    # NOTE: MULTIPLE_H1 rule removed — valid in HTML5, confirmed by Google.
+
+    # ================================================================
+    # IMAGES — Contextual alt text rules (no arbitrary ratio)
+    # ================================================================
+
+    # Priority: link-images without alt lose anchor text signal
+    if links_images_missing_alt > 0:
         issues.append(Issue(
-            code="MULTIPLE_H1",
-            severity=SEVERITY_LOW,
-            message="Multiple H1 headings found.",
-            evidence={"h1_count": h1_count},
-            fix_hint="Keep one primary H1 to clarify page structure.",
+            code="LINK_IMAGE_MISSING_ALT",
+            severity=SEVERITY_MEDIUM,
+            message="Image(s) used as link without descriptive alt text — anchor text signal lost.",
+            evidence={
+                "links_images_missing_alt": links_images_missing_alt,
+            },
+            fix_hint="Add descriptive alt text to images inside links; alt serves as anchor text for SEO.",
+        ))
+        actions.append(ActionProposal(
+            type=ACTION_ADD_ALT_TEXT,
+            target=target,
+            payload={},
+            rationale="Alt text on link-images serves as anchor text; missing alt loses crawl signal.",
         ))
 
-    # Images alt
-    if images_total > 0:
-        if missing_alt_ratio >= 0.5 and images_missing_alt >= 3:
-            issues.append(Issue(
-                code="IMAGES_MISSING_ALT_HIGH",
-                severity=SEVERITY_MEDIUM,
-                message="Many images are missing alt attributes.",
-                evidence={
-                    "images_total": images_total,
-                    "images_missing_alt": images_missing_alt,
-                    "missing_alt_ratio": round(missing_alt_ratio, 3),
-                },
-                fix_hint="Add descriptive alt text to important images (accessibility + SEO).",
-            ))
-            actions.append(ActionProposal(
-                type=ACTION_ADD_ALT_TEXT,
-                target=target,
-                payload={},  # later: list of image selectors/src to update
-                rationale="Alt text improves accessibility and image SEO.",
-            ))
-        elif images_missing_alt > 0:
-            issues.append(Issue(
-                code="IMAGES_MISSING_ALT",
-                severity=SEVERITY_LOW,
-                message="Some images are missing alt attributes.",
-                evidence={
-                    "images_total": images_total,
-                    "images_missing_alt": images_missing_alt,
-                    "missing_alt_ratio": round(missing_alt_ratio, 3),
-                },
-                fix_hint="Add alt text where relevant, especially for product/hero images.",
-            ))
+    # Content images missing alt (decorative alt="" is intentionally excluded)
+    if images_missing_alt > 0:
+        issues.append(Issue(
+            code="IMAGES_MISSING_ALT",
+            severity=SEVERITY_LOW,
+            message=f"{images_missing_alt} image(s) have no alt attribute (not counting decorative alt=\"\").",
+            evidence={
+                "images_total": images_total,
+                "images_missing_alt": images_missing_alt,
+            },
+            fix_hint="Add descriptive alt text to content images. Decorative images should use alt=\"\".",
+        ))
 
     # html lang
     if not html_lang:
@@ -264,21 +335,24 @@ def evaluate_rules(features: dict[str, Any]) -> tuple[list[Issue], list[ActionPr
             severity=SEVERITY_LOW,
             message="Missing <html lang=\"...\"> attribute.",
             evidence={"html_lang": html_lang},
-            fix_hint="Set the correct language (e.g., en, fr, ar).",
+            fix_hint="Set the correct language (e.g., en, fr, ar). Helps accessibility, not ranking.",
         ))
         actions.append(ActionProposal(
             type=ACTION_SET_HTML_LANG,
             target=target,
-            payload={},  # later: {"lang": "en"}
-            rationale="Language helps accessibility and correct SERP localization.",
+            payload={},
+            rationale="Language attribute helps accessibility and correct SERP localization.",
         ))
 
-    # viewport
+    # ================================================================
+    # VIEWPORT — Mobile-First Indexing (HIGH since July 2024)
+    # ================================================================
+
     if not viewport:
         issues.append(Issue(
             code="VIEWPORT_MISSING",
-            severity=SEVERITY_LOW,
-            message="Missing meta viewport (mobile friendliness).",
+            severity=SEVERITY_HIGH,
+            message="Missing meta viewport. Critical for Mobile-First Indexing (universal since July 2024).",
             evidence={"viewport": viewport},
             fix_hint="Add <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">.",
         ))
@@ -286,7 +360,39 @@ def evaluate_rules(features: dict[str, Any]) -> tuple[list[Issue], list[ActionPr
             type=ACTION_SET_VIEWPORT,
             target=target,
             payload={},
-            rationale="Viewport impacts mobile experience and SEO signals.",
+            rationale="Viewport is essential for mobile rendering; Mobile-First Indexing is universal.",
         ))
+
+    # ================================================================
+    # JSON-LD — Required property validation
+    # ================================================================
+
+    if jsonld_objects:
+        for obj in jsonld_objects:
+            obj_type = obj.get("@type")
+            if isinstance(obj_type, list):
+                types_to_check = [t for t in obj_type if isinstance(t, str)]
+            elif isinstance(obj_type, str):
+                types_to_check = [obj_type]
+            else:
+                continue
+
+            for t in types_to_check:
+                required = JSONLD_REQUIRED_PROPS.get(t)
+                if required is None:
+                    continue
+                missing_props = required - set(obj.keys())
+                if missing_props:
+                    issues.append(Issue(
+                        code="JSONLD_MISSING_REQUIRED_PROPS",
+                        severity=SEVERITY_HIGH,
+                        message=f"JSON-LD @type '{t}' is missing required properties for Google Rich Results.",
+                        evidence={
+                            "type": t,
+                            "missing_properties": sorted(missing_props),
+                            "present_properties": sorted(k for k in obj.keys() if not k.startswith("@")),
+                        },
+                        fix_hint=f"Add the following properties to your {t} structured data: {', '.join(sorted(missing_props))}.",
+                    ))
 
     return issues, actions

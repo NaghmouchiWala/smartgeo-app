@@ -510,3 +510,157 @@ async def test_crawl_worker_generates_geo_actions_bridge(monkeypatch, test_env):
     geo_action = db["actions"].find_one({"project_id": project_id, "source": "geo_analyzer"})
     assert geo_action is not None
     assert geo_action.get("geo_score_context", {}).get("geo_total") == 22
+
+
+@pytest.mark.anyio
+async def test_crawl_worker_embedding_timeout_fails_open(monkeypatch, test_env):
+    _ = test_env
+    db = get_db()
+
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    user_id = str(ObjectId())
+    now = _utc_now()
+
+    db["crawl_jobs"].insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "created_by_user_id": user_id,
+            "status": "RUNNING",
+            "strategy": "HYBRID",
+            "seed_url": "https://example.com",
+            "config": {},
+            "stats": {
+                "discovered_total": 0,
+                "queued_total": 0,
+                "fetched_ok": 0,
+                "failed": 0,
+                "skipped": 0,
+                "extracted_done": 0,
+                "audits_done": 0,
+                "actions_created": 0,
+                "sitemap_discovered": 0,
+                "crawl_discovered": 0,
+                "noise_rejected_count": 0,
+                "missing_from_sitemap_count": 0,
+                "not_crawlable_from_sitemap_count": 0,
+                "consecutive_fail": 0,
+            },
+            "errors_sample": [],
+            "missing_from_sitemap_sample": [],
+            "not_crawlable_from_sitemap_sample": [],
+            "created_at": now,
+            "updated_at": now,
+            "started_at": now,
+            "finished_at": None,
+            "cancel_requested_at": None,
+            "locked_by": "test-worker",
+            "lease_expires_at": now,
+            "heartbeat_at": now,
+        }
+    )
+
+    params_policy = {"mode": "allowlist", "allow_params": ["page", "p", "paged"], "pagination_max": 10}
+    enqueue_url(
+        job_id=job_id,
+        project_id=project_id,
+        raw_url="https://example.com",
+        source="CRAWL",
+        depth=0,
+        params_policy=params_policy,
+    )
+
+    class FakeFetcher:
+        async def fetch_page(self, **kwargs):
+            html = """
+            <html>
+              <head><title>Guide</title></head>
+              <body>
+                <h1>Guide</h1>
+                <p>Comprehensive SEO and GEO guidance for ecommerce and content-heavy websites.</p>
+              </body>
+            </html>
+            """
+            return FetchResult(
+                state="FETCHED",
+                url_fetched=str(kwargs["url"]),
+                status_code=200,
+                content_type="text/html; charset=utf-8",
+                content_length=len(html.encode("utf-8")),
+                html=html,
+            )
+
+    async def _fake_prompt_tests(**kwargs):
+        return {
+            "prompts_tested": 0,
+            "presence_score": 0.0,
+            "facts_reused_score": 0.0,
+            "attribution_score": 0.0,
+            "geo_visibility_score": 0.0,
+            "results": [],
+            "mock": True,
+        }
+
+    def _slow_embedding(*args, **kwargs):
+        import time
+
+        time.sleep(0.05)
+        return [0.1, 0.2, 0.3]
+
+    monkeypatch.setattr("app.services.crawl_worker.NLP_STAGE_TIMEOUT_SECONDS", 0.04)
+    monkeypatch.setattr("app.services.crawl_worker.run_prompt_tests", _fake_prompt_tests)
+    monkeypatch.setattr("app.services.crawl_worker.extract_nlp_signals", lambda *args, **kwargs: _fake_nlp_payload())
+    monkeypatch.setattr("app.services.crawl_worker.compute_embedding", _slow_embedding)
+    monkeypatch.setattr(
+        "app.services.crawl_worker.compute_geo_signals",
+        lambda *args, **kwargs: {
+            "answer_first_score": 0.1,
+            "citation_readiness_score": 0.2,
+            "entity_coverage_score": 0.2,
+            "freshness_score": 0.2,
+            "structure_score": 0.2,
+            "geo_total_score": 22,
+        },
+    )
+    monkeypatch.setattr("app.services.crawl_worker.generate_geo_actions", lambda **kwargs: [])
+    monkeypatch.setattr(
+        "app.services.crawl_worker.run_audit",
+        lambda payload: {
+            "page_id": payload["page_id"],
+            "url": payload["url"],
+            "score": 90,
+            "issues_count": 0,
+            "issues": [],
+            "actions": [],
+        },
+    )
+
+    runtime = JobRuntime()
+    await _url_worker_loop(
+        worker_id="test-worker",
+        job_id=job_id,
+        project_id=project_id,
+        fetcher=FakeFetcher(),
+        allowed_hosts={"example.com"},
+        allow_subdomains=False,
+        respect_robots=True,
+        params_policy=params_policy,
+        max_depth=1,
+        max_urls_total=5,
+        sitemap_only=True,
+        crawl_discovery_budget=0,
+        concurrency=1,
+        runtime=runtime,
+        runtime_lock=asyncio.Lock(),
+        stop_event=asyncio.Event(),
+        base_host="example.com",
+    )
+
+    url_doc = db["crawl_job_urls"].find_one({"job_id": job_id})
+    assert url_doc is not None
+    assert url_doc["state"] == URL_STATE_ACTIONED
+
+    nlp_doc = db["nlp_signals_latest"].find_one({"project_id": project_id})
+    assert nlp_doc is not None
+    assert nlp_doc["embedding_model"] == "fallback-hash-timeout"

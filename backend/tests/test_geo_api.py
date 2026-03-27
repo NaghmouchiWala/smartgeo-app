@@ -149,3 +149,65 @@ def test_geo_endpoints_are_multi_tenant_isolated(client):
 
     res_opps = client.get(f"/projects/{project_b}/geo/opportunities", headers=_auth_headers(token_a))
     assert res_opps.status_code == 403, res_opps.text
+
+
+def test_geo_endpoints_ignore_quick_scan_placeholder_scores(client):
+    token = _signup(client, name="Geo Quick", email="geo_quick@example.com", password="password123")
+    project_id = _create_project(client, token=token, name="Geo Quick Project", base_url="https://example.net")
+    page_id = str(ObjectId())
+
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    db["nlp_signals_latest"].insert_one(
+        {
+            "project_id": project_id,
+            "page_id": page_id,
+            "url": "https://example.net/placeholder",
+            "intent": "guide",
+            "entities": [],
+            "entity_type_counts": {},
+            "topics": [],
+            "word_count": 100,
+            "sentence_count": 4,
+            "avg_sentence_length": 12.0,
+            "language": "fr",
+            "embedding": [0.0] * 384,
+            "embedding_model": "all-MiniLM-L6-v2",
+            "content_hash": "skip123",
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+    db["geo_signals_latest"].insert_one(
+        {
+            "project_id": project_id,
+            "page_id": page_id,
+            "url": "https://example.net/placeholder",
+            "answer_first_score": 0.0,
+            "citation_readiness_score": 0.0,
+            "entity_coverage_score": 0.0,
+            "freshness_score": 0.0,
+            "structure_score": 0.0,
+            "geo_total_score": 0,
+            "prompt_test": {"skipped": True, "skip_reason": "QUICK_SCAN", "prompts_tested": 0},
+            "content_hash": "skip123",
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+
+    overview_res = client.get(f"/projects/{project_id}/geo/overview", headers=_auth_headers(token))
+    assert overview_res.status_code == 200, overview_res.text
+    overview = overview_res.json()
+    assert overview["pages_analyzed"] == 0
+
+    pages_res = client.get(f"/projects/{project_id}/geo/pages", headers=_auth_headers(token))
+    assert pages_res.status_code == 200, pages_res.text
+    assert pages_res.json()["total"] == 0
+
+    opps_res = client.get(f"/projects/{project_id}/geo/opportunities", headers=_auth_headers(token))
+    assert opps_res.status_code == 200, opps_res.text
+    assert opps_res.json()["total"] == 0
+
+    detail_res = client.get(f"/projects/{project_id}/geo/pages/{page_id}", headers=_auth_headers(token))
+    assert detail_res.status_code == 404, detail_res.text

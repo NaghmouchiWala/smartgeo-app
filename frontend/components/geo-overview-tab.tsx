@@ -237,6 +237,8 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
       .slice(0, 2)
   }, [overview])
 
+  const hasGeoData = (overview?.pagesAnalyzed ?? 0) > 0
+
   const openDetail = (pageId: string) => {
     setSelectedPageId(pageId)
     setDetailOpen(true)
@@ -272,7 +274,15 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
         </div>
 
         <TabsContent value="overview" className="space-y-6">
-          {!loadingOverview && topBlockers.length > 0 ? (
+          {!loadingOverview && !hasGeoData ? (
+            <AppEmptyState
+              icon={Sparkles}
+              title="AI visibility needs a deep scan"
+              description="Quick scans skip GEO scoring and prompt tests. Run a deep scan to generate AI visibility metrics and GEO recommendations."
+            />
+          ) : null}
+
+          {!loadingOverview && hasGeoData && topBlockers.length > 0 ? (
             <Card className="border-amber-200 bg-amber-50/40 dark:border-amber-900 dark:bg-amber-950/20">
               <CardHeader className="pb-2">
                 <CardTitle className="text-base">Top blockers to fix first</CardTitle>
@@ -290,6 +300,7 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
             </Card>
           ) : null}
 
+          {hasGeoData ? (
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="text-base">GEO Actions Bridge</CardTitle>
@@ -315,7 +326,9 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
               </div>
             </CardContent>
           </Card>
+          ) : null}
 
+          {hasGeoData ? (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
             {loadingOverview
               ? Array.from({ length: 6 }, (_, index) => (
@@ -338,7 +351,9 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
                   />
                 ))}
           </div>
+          ) : null}
 
+          {hasGeoData ? (
           <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
             <Card className="xl:col-span-2">
               <CardHeader>
@@ -399,7 +414,9 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
               </CardContent>
             </Card>
           </div>
+          ) : null}
 
+          {hasGeoData ? (
           <Card>
             <CardHeader>
               <CardTitle>Important context</CardTitle>
@@ -410,6 +427,7 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
               </p>
             </CardContent>
           </Card>
+          ) : null}
         </TabsContent>
 
         <TabsContent value="pages" className="space-y-4">

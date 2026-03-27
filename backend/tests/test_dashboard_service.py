@@ -54,3 +54,8 @@ def test_aggregate_weekly_gsc_history_uses_mongo_pipeline(monkeypatch):
     # Weeks missing in aggregation should remain zero-filled.
     assert weekly_map[date(2026, 1, 20)]["clicks"] == 0
     assert weekly_map[date(2026, 1, 27)]["impressions"] == 0
+
+
+def test_normalize_issue_severity_supports_fatal():
+    assert dashboard_svc._normalize_issue_severity("FATAL") == "fatal"
+    assert dashboard_svc._severity_rank("fatal") > dashboard_svc._severity_rank("critical")

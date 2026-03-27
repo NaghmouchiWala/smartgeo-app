@@ -119,6 +119,46 @@ def test_high_scores_generate_no_geo_actions():
     assert actions == []
 
 
+def test_utility_page_generates_no_geo_actions():
+    geo = {
+        "answer_first_score": 0.1,
+        "citation_readiness_score": 0.1,
+        "entity_coverage_score": 0.1,
+        "freshness_score": 0.1,
+        "structure_score": 0.1,
+        "geo_total_score": 10,
+    }
+    features = _base_features()
+    features["url"] = "https://spacenet.tn/liste-de-souhait"
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=_base_nlp(),
+        clean_text=LONG_TEXT,
+    )
+    assert actions == []
+
+
+def test_product_page_does_not_generate_stats_or_author_expertise():
+    geo = _base_geo_signals()
+    geo["citation_readiness_score"] = 0.2
+    features = _base_features()
+    features["url"] = "https://spacenet.tn/674-accessoires"
+    nlp = _base_nlp()
+    nlp["intent"] = "product"
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=nlp,
+        clean_text=LONG_TEXT,
+    )
+    action_types = {item["type"] for item in actions}
+    assert "ADD_STATISTICS" not in action_types
+    assert "ADD_AUTHOR_EXPERTISE" not in action_types
+
+
 # ── New guard tests ───────────────────────────────────────────────
 
 

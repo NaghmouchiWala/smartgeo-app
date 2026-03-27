@@ -33,6 +33,11 @@ def _fallback_embedding(text: str) -> list[float]:
     return _norm(vector)
 
 
+def fallback_embedding(text: str, max_chars: int = MAX_EMBEDDING_CHARS) -> list[float]:
+    truncated = (text or "")[:max_chars]
+    return _fallback_embedding(truncated)
+
+
 def _load_model() -> Any | None:
     global _MODEL, _MODEL_NAME
     if _MODEL is not None:

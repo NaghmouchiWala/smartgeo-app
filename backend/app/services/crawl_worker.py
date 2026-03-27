@@ -55,7 +55,7 @@ from app.services.crawl_queue import (
     transition_to_pending_collector,
     transition_url_state,
 )
-from app.services.embedding_service import compute_embedding, embedding_model_name
+from app.services.embedding_service import compute_embedding, embedding_model_name, fallback_embedding
 from app.services.extractors.html_seo import extract_features
 from app.services.features import upsert_features
 from app.services.geo_analyzer import compute_geo_signals
@@ -693,11 +693,36 @@ async def _url_worker_loop(
 
                 clean_text = str(nlp_signals.pop("clean_text", "") or "")
                 embedding_started_at = time.perf_counter()
-                embedding = await asyncio.wait_for(
-                    asyncio.to_thread(compute_embedding, clean_text),
-                    timeout=NLP_STAGE_TIMEOUT_SECONDS,
-                )
-                _log_stage_duration(stage="embedding", job_id=job_id, url_key=url_key, started_at=embedding_started_at)
+                embedding_model = embedding_model_name()
+                try:
+                    embedding = await asyncio.wait_for(
+                        asyncio.to_thread(compute_embedding, clean_text),
+                        timeout=NLP_STAGE_TIMEOUT_SECONDS,
+                    )
+                    _log_stage_duration(
+                        stage="embedding",
+                        job_id=job_id,
+                        url_key=url_key,
+                        started_at=embedding_started_at,
+                    )
+                except asyncio.TimeoutError:
+                    logger.warning(
+                        "Embedding timeout fail-open job_id=%s url_key=%s timeout=%.1fs",
+                        job_id,
+                        url_key,
+                        NLP_STAGE_TIMEOUT_SECONDS,
+                    )
+                    embedding = fallback_embedding(clean_text)
+                    embedding_model = "fallback-hash-timeout"
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "Embedding fail-open job_id=%s url_key=%s error=%r",
+                        job_id,
+                        url_key,
+                        exc,
+                    )
+                    embedding = fallback_embedding(clean_text)
+                    embedding_model = "fallback-hash-error"
 
                 nlp_latest = upsert_nlp_signals_latest(
                     project_id=project_id,
@@ -705,7 +730,7 @@ async def _url_worker_loop(
                     url=doc["url_normalized"],
                     nlp_signals=nlp_signals,
                     embedding=embedding,
-                    embedding_model=embedding_model_name(),
+                    embedding_model=embedding_model,
                     content_hash=html_sha,
                 )
                 append_nlp_signals_history(latest_doc=nlp_latest)

@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 from bs4 import BeautifulSoup
 
 
 _WS_RE = re.compile(r"\s+")
+_MEDIA_ID_RE = re.compile(r"\bwp-image-(\d+)\b")
+_TEXT_HAS_LETTERS_RE = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ]")
+_TECHNICAL_TEXT_RE = re.compile(r"^[a-z0-9_-]{1,24}(?:\.[a-z0-9]{2,5})?$", re.IGNORECASE)
+_MAX_LINK_IMAGE_ALT_GAPS = 30
 
 # Schemes that are NOT SEO hyperlinks
 _NON_HTTP_SCHEMES = ("mailto:", "tel:", "sms:", "data:", "javascript:")
@@ -38,6 +42,30 @@ def _norm_text(s: str | None) -> str | None:
         return None
     t = _WS_RE.sub(" ", s).strip()
     return t or None
+
+
+def _candidate_alt_text(value: str | None) -> str | None:
+    text = _norm_text(value)
+    if not text:
+        return None
+    if len(text) < 4:
+        return None
+    if not _TEXT_HAS_LETTERS_RE.search(text):
+        return None
+    if _TECHNICAL_TEXT_RE.fullmatch(text):
+        return None
+    return text
+
+
+def _extract_wp_media_id(img) -> str | None:
+    classes = img.get("class") or []
+    if isinstance(classes, str):
+        classes = classes.split()
+    for item in classes:
+        match = _MEDIA_ID_RE.search(str(item))
+        if match:
+            return match.group(1)
+    return None
 
 
 def _remove_noise_tags(soup: BeautifulSoup) -> None:
@@ -101,6 +129,40 @@ def _is_countable_href(href: str) -> bool:
     return True
 
 
+def _normalize_canonical(url: str | None, page_url: str) -> str | None:
+    """Normalize a canonical URL for comparison with the current page URL.
+
+    Strips fragments, lowercases scheme/host, and removes default ports
+    so that trivial formatting differences don't cause false positives.
+    """
+    if not url:
+        return None
+    raw = url.strip()
+    if not raw:
+        return None
+    # Make absolute if relative
+    if not raw.startswith(("http://", "https://", "//")):
+        base = urlparse(page_url)
+        raw = f"{base.scheme}://{base.netloc}{raw}"
+    elif raw.startswith("//"):
+        base = urlparse(page_url)
+        raw = f"{base.scheme}:{raw}"
+    try:
+        p = urlparse(raw)
+        scheme = (p.scheme or "https").lower()
+        netloc = (p.hostname or "").lower()
+        port = p.port
+        if port and ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
+            port = None
+        if port:
+            netloc = f"{netloc}:{port}"
+        path = p.path.rstrip("/") or "/"
+        # Drop fragment, keep query
+        return urlunparse((scheme, netloc, path, p.params, p.query, ""))
+    except Exception:
+        return raw
+
+
 def extract_features(html: str, url: str) -> dict:
     """
     Pure function: parse HTML -> structured SEO features.
@@ -152,38 +214,11 @@ def extract_features(html: str, url: str) -> dict:
     meta_description_missing = meta_description is None
     multiple_h1 = h1_count > 1
 
-    # --- Word count (de-noised) ---
-    _remove_noise_tags(soup)
-    body = soup.body if soup.body else soup
-    body_text = body.get_text(" ", strip=True)
-    body_text = _WS_RE.sub(" ", body_text).strip()
-    word_count = len(body_text.split()) if body_text else 0
-
-    # --- Links (filtered) ---
-    links_internal = 0
-    links_external = 0
-    for a in soup.find_all("a", href=True):
-        href = (a.get("href") or "").strip()
-        if not _is_countable_href(href):
-            continue
-
-        if _is_internal_link(url, href):
-            links_internal += 1
-        else:
-            links_external += 1
-
-    # --- Images ---
-    imgs = soup.find_all("img")
-    images_total = len(imgs)
-    images_missing_alt = 0
-    for img in imgs:
-        alt = img.get("alt")
-        if alt is None or not str(alt).strip():
-            images_missing_alt += 1
-
-    # --- JSON-LD types ---
+    # --- JSON-LD types + full objects ---
+    # MUST be extracted BEFORE _remove_noise_tags() which destroys <script> elements
     jsonld_types: list[str] = []
     jsonld_contexts: list[str] = []
+    jsonld_objects: list[dict] = []
     jsonld_items_count = 0
     for script in soup.find_all("script", attrs={"type": "application/ld+json"}):
         raw = script.string
@@ -205,6 +240,7 @@ def extract_features(html: str, url: str) -> dict:
             jsonld_items_count += len(nodes)
 
             for obj in nodes:
+                jsonld_objects.append(obj)
                 # context at node level (rare)
                 ctx = obj.get("@context")
                 if isinstance(ctx, str):
@@ -236,6 +272,86 @@ def extract_features(html: str, url: str) -> dict:
             seen_ctx.add(c)
             jsonld_contexts_unique.append(c)
 
+    # --- Word count (de-noised) ---
+    # _remove_noise_tags destroys <script>/<style>/<noscript> — must come AFTER JSON-LD extraction
+    _remove_noise_tags(soup)
+    body = soup.body if soup.body else soup
+    body_text = body.get_text(" ", strip=True)
+    body_text = _WS_RE.sub(" ", body_text).strip()
+    word_count = len(body_text.split()) if body_text else 0
+
+    # --- Links (filtered) ---
+    links_internal = 0
+    links_external = 0
+    links_javascript_only = 0
+    links_images_missing_alt = 0
+    link_image_alt_gaps: list[dict] = []
+    linked_image_index = 0
+
+    for a in soup.find_all("a"):
+        href = (a.get("href") or "").strip()
+        has_onclick = bool(a.get("onclick"))
+
+        # Detect JS-only links: no valid href but has onclick, or href is javascript:
+        href_lower = href.lower()
+        is_js_href = href_lower.startswith("javascript:") if href else False
+        if (not href or is_js_href or href == "#") and has_onclick:
+            links_javascript_only += 1
+            continue
+
+        if not _is_countable_href(href):
+            continue
+
+        if _is_internal_link(url, href):
+            links_internal += 1
+        else:
+            links_external += 1
+
+        # Check for <a><img> without descriptive alt (anchor text signal loss)
+        imgs_in_link = a.find_all("img")
+        if imgs_in_link:
+            anchor_text = (a.get_text(" ", strip=True) or "").strip()
+            for img in imgs_in_link:
+                current_index = linked_image_index
+                linked_image_index += 1
+                alt = img.get("alt")
+                if (alt is None or not str(alt).strip()) and not anchor_text:
+                    links_images_missing_alt += 1
+                    if len(link_image_alt_gaps) < _MAX_LINK_IMAGE_ALT_GAPS:
+                        img_src = _norm_text(img.get("src"))
+                        context_text = _candidate_alt_text(img.get("title"))
+                        suggested_alt = (
+                            context_text
+                            or _candidate_alt_text(h1)
+                            or _candidate_alt_text(title)
+                        )
+                        link_image_alt_gaps.append(
+                            {
+                                "img_src": img_src,
+                                "link_href": _norm_text(href),
+                                "anchor_text": _candidate_alt_text(anchor_text),
+                                "context_text": context_text,
+                                "img_alt": _norm_text(str(alt)) if alt is not None else None,
+                                "suggested_alt": suggested_alt,
+                                "image_index": current_index,
+                                "wp_media_id": _extract_wp_media_id(img),
+                            }
+                        )
+
+    # --- Images ---
+    imgs = soup.find_all("img")
+    images_total = len(imgs)
+    images_missing_alt = 0
+    for img in imgs:
+        alt = img.get("alt")
+        # Only count truly missing alt (alt=None), not intentional alt="" on decorative images
+        if alt is None:
+            images_missing_alt += 1
+
+    # --- Canonical normalization ---
+    canonical_normalized = _normalize_canonical(canonical, url)
+    page_url_normalized = _normalize_canonical(url, url)
+
     return {
         # must-have signals
         "html_lang": html_lang,
@@ -250,6 +366,8 @@ def extract_features(html: str, url: str) -> dict:
         "meta_description": meta_description,
         "meta_description_length": meta_description_length,
         "canonical": canonical,
+        "canonical_normalized": canonical_normalized,
+        "page_url_normalized": page_url_normalized,
         "robots_meta": robots_meta,
         "h1": h1,
         "h1_count": h1_count,
@@ -258,11 +376,15 @@ def extract_features(html: str, url: str) -> dict:
         "word_count": word_count,
         "links_internal": links_internal,
         "links_external": links_external,
+        "links_javascript_only": links_javascript_only,
+        "links_images_missing_alt": links_images_missing_alt,
+        "link_image_alt_gaps": link_image_alt_gaps,
         "images_total": images_total,
         "images_missing_alt": images_missing_alt,
         "jsonld_types": jsonld_types_unique,
         "jsonld_contexts": jsonld_contexts_unique,
         "jsonld_items_count": jsonld_items_count,
+        "jsonld_objects": jsonld_objects,
 
         # flags
         "title_missing": title_missing,

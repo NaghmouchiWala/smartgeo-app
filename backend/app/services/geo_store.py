@@ -34,6 +34,13 @@ def _geo_history(db: Optional[Database] = None):
     return _db(db)["geo_signals_history"]
 
 
+def _effective_geo_query(project_id: str) -> dict[str, Any]:
+    return {
+        "project_id": project_id,
+        "prompt_test.skip_reason": {"$ne": "QUICK_SCAN"},
+    }
+
+
 def upsert_nlp_signals_latest(
     *,
     project_id: str,
@@ -140,10 +147,11 @@ def get_geo_overview(*, project_id: str, db: Optional[Database] = None) -> dict[
     validate_object_id(project_id, "project_id")
     col = _geo_latest(db)
     nlp_col = _nlp_latest(db)
+    query = _effective_geo_query(project_id)
 
     docs = list(
         col.find(
-            {"project_id": project_id},
+            query,
             {
                 "geo_total_score": 1,
                 "answer_first_score": 1,
@@ -194,8 +202,9 @@ def get_geo_overview(*, project_id: str, db: Optional[Database] = None) -> dict[
         score_distribution.append({"range": f"{low}-{high - 1}", "count": count})
 
     intents_distribution = []
+    geo_page_ids = [doc.get("page_id") for doc in docs if doc.get("page_id")]
     pipeline = [
-        {"$match": {"project_id": project_id}},
+        {"$match": {"project_id": project_id, "page_id": {"$in": geo_page_ids or ["__no_match__"]}}},
         {"$group": {"_id": "$intent", "count": {"$sum": 1}}},
         {"$sort": {"count": -1}},
     ]
@@ -233,7 +242,7 @@ def list_geo_pages(
     validate_object_id(project_id, "project_id")
     col = _geo_latest(db)
     nlp_col = _nlp_latest(db)
-    query: dict[str, Any] = {"project_id": project_id}
+    query: dict[str, Any] = _effective_geo_query(project_id)
     if min_score is not None:
         query["geo_total_score"] = {"$gte": int(min_score)}
     if intent:
@@ -279,7 +288,9 @@ def list_geo_pages(
 def get_geo_page_detail(*, project_id: str, page_id: str, db: Optional[Database] = None) -> dict[str, Any] | None:
     validate_object_id(project_id, "project_id")
     validate_object_id(page_id, "page_id")
-    geo_doc = _geo_latest(db).find_one({"project_id": project_id, "page_id": page_id})
+    query = _effective_geo_query(project_id)
+    query["page_id"] = page_id
+    geo_doc = _geo_latest(db).find_one(query)
     if geo_doc is None:
         return None
     nlp_doc = _nlp_latest(db).find_one({"project_id": project_id, "page_id": page_id}) or {}
@@ -320,7 +331,7 @@ def list_geo_opportunities(
 ) -> dict[str, Any]:
     validate_object_id(project_id, "project_id")
     geo_docs = list(
-        _geo_latest(db).find({"project_id": project_id}).sort("geo_total_score", ASCENDING).limit(500)
+        _geo_latest(db).find(_effective_geo_query(project_id)).sort("geo_total_score", ASCENDING).limit(500)
     )
     if not geo_docs:
         return {"items": [], "total": 0, "limit": limit, "offset": offset}
