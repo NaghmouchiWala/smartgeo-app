@@ -78,6 +78,12 @@ interface Action {
       suggested_alt?: string | null
       image_index?: number
     }>
+    faq_candidates?: Array<{
+      question?: string
+      answer?: string
+      evidence_excerpt?: string
+    }>
+    jsonld?: Record<string, unknown>
   }
 }
 

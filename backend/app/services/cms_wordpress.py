@@ -5,6 +5,7 @@ from urllib.parse import urlparse, unquote
 
 import httpx
 
+from app.services.cms_companion import WORDPRESS_COMPANION_NAMESPACE, build_wordpress_companion_state
 from app.services.utils import parse_datetime_optional
 
 
@@ -22,6 +23,7 @@ class WordPressClient:
         self.base_url = base_url.rstrip("/")
         self.wp_api_url = f"{self.base_url}/wp-json/wp/v2"
         self.wc_api_url = f"{self.base_url}/wp-json/wc/v3"
+        self.companion_api_url = f"{self.base_url}/wp-json/{WORDPRESS_COMPANION_NAMESPACE}"
         self.auth = (username, app_password)
         self._client: httpx.AsyncClient | None = None
 
@@ -67,6 +69,86 @@ class WordPressClient:
         parsed = response.json()
         return parsed if isinstance(parsed, dict) else {}
 
+    async def _companion_request(
+        self,
+        method: str,
+        path: str,
+        *,
+        payload: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        client = self._get_client()
+        response = await client.request(
+            method,
+            f"{self.companion_api_url}{path}",
+            json=payload,
+            auth=self.auth,
+        )
+        response.raise_for_status()
+        parsed = response.json()
+        return parsed if isinstance(parsed, dict) else {}
+
+    async def get_companion_health(self) -> dict[str, Any] | None:
+        try:
+            return await self._companion_request("GET", "/health")
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return None
+            raise
+
+    async def get_companion_status(self) -> dict[str, Any]:
+        try:
+            health = await self.get_companion_health()
+            return build_wordpress_companion_state(health)
+        except httpx.HTTPStatusError as exc:
+            return build_wordpress_companion_state(
+                None,
+                error=f"Companion health check failed with HTTP {exc.response.status_code}",
+            )
+        except httpx.HTTPError as exc:
+            return build_wordpress_companion_state(
+                None,
+                error=f"Companion health check failed: {type(exc).__name__}",
+            )
+
+    @staticmethod
+    def _parse_resource_id(resource_id: str) -> int:
+        try:
+            return int(str(resource_id).strip())
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid WordPress resource id: {resource_id!r}") from exc
+
+    async def get_companion_faq(self, resource_type: str, resource_id: str) -> dict[str, Any]:
+        try:
+            payload = await self._companion_request(
+                "GET",
+                f"/resources/{resource_type}/{self._parse_resource_id(resource_id)}/faq",
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return {"enabled": False, "faq_candidates": [], "jsonld": None, "updated_at": None}
+            raise
+        return {
+            "enabled": bool(payload.get("enabled")),
+            "faq_candidates": list(payload.get("faq_candidates") or []),
+            "jsonld": payload.get("jsonld"),
+            "summary": str(payload.get("summary") or ""),
+            "updated_at": payload.get("updated_at"),
+            "source": str(payload.get("source") or ""),
+        }
+
+    async def upsert_companion_faq(self, resource_type: str, resource_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._companion_request(
+            "POST",
+            f"/resources/{resource_type}/{self._parse_resource_id(resource_id)}/faq",
+            payload=payload,
+        )
+
+    async def delete_companion_faq(self, resource_type: str, resource_id: str) -> dict[str, Any]:
+        return await self._companion_request(
+            "DELETE",
+            f"/resources/{resource_type}/{self._parse_resource_id(resource_id)}/faq",
+        )
+
     async def test_connection(self) -> dict[str, Any]:
         payload, _ = await self._get("/users/me")
         capabilities = ["posts", "pages"]
@@ -78,11 +160,13 @@ class WordPressClient:
             except httpx.HTTPError:
                 pass
 
-        return {
+        connection = {
             "connected": True,
             "user": payload.get("name") or payload.get("slug") or "",
             "capabilities": capabilities,
         }
+        connection.update(await self.get_companion_status())
+        return connection
 
     async def list_posts(self, *, page: int = 1, per_page: int = MAX_PER_PAGE) -> tuple[list[dict[str, Any]], int]:
         payload, response = await self._get("/posts", {"status": "publish", "page": page, "per_page": per_page})
@@ -143,7 +227,7 @@ class WordPressClient:
         return await self._post(f"/media/{media_id}", {"alt_text": alt_text})
 
     async def get_resource(self, resource_type: str, resource_id: str) -> dict[str, Any]:
-        numeric_id = int(resource_id)
+        numeric_id = self._parse_resource_id(resource_id)
         if resource_type == "post":
             return await self.get_post(numeric_id)
         if resource_type == "page":
@@ -172,7 +256,7 @@ class WordPressClient:
         return self._normalize_product_resource(parsed)
 
     async def update_resource(self, resource_type: str, resource_id: str, payload: dict[str, Any]) -> dict[str, Any]:
-        numeric_id = int(resource_id)
+        numeric_id = self._parse_resource_id(resource_id)
         if resource_type == "post":
             return await self.update_post(numeric_id, payload)
         if resource_type == "page":

@@ -124,6 +124,29 @@ class _FakeWooWordPressClient(_FakeWordPressClient):
         return _FakeWordPressClient.extract_mapping_fields(resource, resource_type)
 
 
+class _FakeCompanionWordPressClient(_FakeWordPressClient):
+    async def test_connection(self):
+        return {
+            "connected": True,
+            "user": "wp-user",
+            "capabilities": ["posts", "pages"],
+            "companion_installed": True,
+            "companion_compatible": True,
+            "companion_version": "0.1.0",
+            "companion_capabilities": ["companion_faq_render", "companion_jsonld_render"],
+            "companion_error": None,
+        }
+
+    async def get_companion_status(self):
+        return {
+            "companion_installed": True,
+            "companion_compatible": True,
+            "companion_version": "0.1.0",
+            "companion_capabilities": ["companion_faq_render", "companion_jsonld_render"],
+            "companion_error": None,
+        }
+
+
 class _FakeShopifyClient:
     def __init__(self, *, base_url: str, access_token: str):
         self.base_url = base_url
@@ -383,6 +406,48 @@ def test_cms_connect_supports_wordpress_dot_com(client, monkeypatch):
     )
     assert connect_res.status_code == 200, connect_res.text
     assert connect_res.json()["status"] == "CONNECTED"
+
+
+def test_cms_connect_and_refresh_exposes_wordpress_companion(client, monkeypatch):
+    monkeypatch.setattr("app.services.cms_factory.WordPressClient", _FakeCompanionWordPressClient)
+
+    auth = _signup(client, name="CMS Companion", email="cms_companion@example.com", password="password123")
+    project_id = _create_project(
+        client,
+        token=auth["access_token"],
+        name="CMS Companion Project",
+        base_url="https://example.com",
+    )
+
+    connect_res = client.post(
+        f"/projects/{project_id}/cms/connect",
+        headers=_auth_headers(auth["access_token"]),
+        json={
+            "cms_type": "wordpress",
+            "base_url": "https://example.com",
+            "username": "admin",
+            "app_password": "app-pass",
+        },
+    )
+    assert connect_res.status_code == 200, connect_res.text
+    assert connect_res.json()["companion_installed"] is True
+    assert connect_res.json()["companion_compatible"] is True
+    assert connect_res.json()["companion_version"] == "0.1.0"
+
+    refresh_res = client.post(
+        f"/projects/{project_id}/cms/companion/refresh",
+        headers=_auth_headers(auth["access_token"]),
+    )
+    assert refresh_res.status_code == 200, refresh_res.text
+    assert refresh_res.json()["companion_installed"] is True
+    assert "companion_faq_render" in refresh_res.json()["companion_capabilities"]
+
+    download_res = client.get(
+        f"/projects/{project_id}/cms/companion/download",
+        headers=_auth_headers(auth["access_token"]),
+    )
+    assert download_res.status_code == 200, download_res.text
+    assert download_res.headers["content-type"].startswith("application/zip")
 
 
 def test_cms_connect_sync_preview_wordpress_woocommerce_products_flow(client, monkeypatch):

@@ -11,6 +11,7 @@ from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError
 
 from app.services.actions import STATUS_APPROVED
+from app.services.cms_companion import WORDPRESS_COMPANION_FAQ_CAPABILITIES
 from app.services.cms_connections import get_cms_mapping_by_page
 from app.services.mongo import get_db
 from app.services.utils import parse_datetime_optional, stable_json, utc_now, validate_object_id, with_id
@@ -77,6 +78,13 @@ def _extract_resource_updated_at(resource: dict[str, Any]) -> datetime | None:
 
 def _extract_proposed_value(action: dict[str, Any]) -> str:
     payload = action.get("payload") or {}
+    if str(action.get("type") or "") == "ADD_FAQ_SCHEMA":
+        value = {
+            "faq_candidates": payload.get("faq_candidates") or [],
+            "jsonld": payload.get("jsonld"),
+            "summary": payload.get("summary"),
+        }
+        return stable_json(value)
     if str(action.get("type") or "") == "ADD_ALT_TEXT":
         value = payload.get("targets") or payload.get("items") or []
         return stable_json(value)
@@ -87,6 +95,8 @@ def _extract_proposed_value(action: dict[str, Any]) -> str:
 
 
 def _action_to_field_for_apply(action_type: str) -> str | None:
+    if action_type == "ADD_FAQ_SCHEMA":
+        return "faq_schema"
     if action_type == "UPDATE_TITLE":
         return "title"
     if action_type == "ADD_H1":
@@ -152,6 +162,45 @@ def _build_alt_text_diff_preview(targets: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _supports_faq_companion_execution(cms_client: Any) -> bool:
+    return callable(getattr(cms_client, "get_companion_faq", None)) and callable(
+        getattr(cms_client, "upsert_companion_faq", None)
+    ) and callable(getattr(cms_client, "delete_companion_faq", None))
+
+
+def _extract_faq_payload(action: dict[str, Any]) -> dict[str, Any] | None:
+    payload = action.get("payload") or {}
+    faq_candidates = payload.get("faq_candidates") or []
+    jsonld = payload.get("jsonld")
+    if not isinstance(faq_candidates, list) or len(faq_candidates) < 3 or len(faq_candidates) > 5:
+        return None
+    if not isinstance(jsonld, dict) or not jsonld:
+        return None
+    return {
+        "manual_only": True,
+        "support_mode": "manual_only",
+        "summary": str(payload.get("summary") or ""),
+        "faq_candidates": [item for item in faq_candidates if isinstance(item, dict)],
+        "jsonld": jsonld,
+    }
+
+
+def _build_faq_diff_preview(*, current_state: dict[str, Any], proposed_payload: dict[str, Any]) -> str:
+    current_enabled = bool(current_state.get("enabled"))
+    current_items = list(current_state.get("faq_candidates") or [])
+    proposed_items = list(proposed_payload.get("faq_candidates") or [])
+    lines = [
+        f"Current companion FAQ: {'enabled' if current_enabled else 'disabled'} ({len(current_items)} item(s))",
+        f"Proposed companion FAQ: enabled ({len(proposed_items)} item(s))",
+    ]
+    for idx, item in enumerate(proposed_items, start=1):
+        question = str((item or {}).get("question") or "").strip()
+        answer = str((item or {}).get("answer") or "").strip()
+        lines.append(f"[{idx}] Q: {question}")
+        lines.append(f"    A: {answer}")
+    return "\n".join(lines)
+
+
 class ExecutionEngine:
     def __init__(
         self,
@@ -160,12 +209,14 @@ class ExecutionEngine:
         user_id: str,
         cms_client: Any,
         cms_type: str,
+        cms_connection: dict[str, Any] | None = None,
         db: Optional[Database] = None,
     ):
         self.project_id = project_id
         self.user_id = user_id
         self.cms_client = cms_client
         self.cms_type = cms_type
+        self.cms_connection = cms_connection or {}
         self.db = db if db is not None else get_db()
 
     async def aclose(self) -> None:
@@ -195,6 +246,7 @@ class ExecutionEngine:
         before_snapshot: dict[str, Any] | None = None,
         after_snapshot: dict[str, Any] | None = None,
         error_detail: str | None = None,
+        warning_detail: str | None = None,
         rollback_conflict_reason: str | None = None,
     ) -> dict[str, Any]:
         now = _utc_now()
@@ -218,6 +270,7 @@ class ExecutionEngine:
             "rollback_conflict_reason": rollback_conflict_reason,
             "rolled_back_at": now if status == STATUS_ROLLED_BACK else None,
             "error_detail": error_detail,
+            "warning_detail": warning_detail,
             "attempts": 1,
             "started_at": now if status == STATUS_APPLYING else None,
             "applied_at": now if status == STATUS_APPLIED else None,
@@ -237,6 +290,24 @@ class ExecutionEngine:
 
     def _load_mapping(self, page_id: str) -> dict[str, Any] | None:
         return get_cms_mapping_by_page(project_id=self.project_id, page_id=page_id, db=self.db)
+
+    def _faq_companion_support_error(self) -> str | None:
+        if self.cms_type != "wordpress":
+            return "FAQ auto-apply requires a SmartGEO WordPress Companion installation"
+        if not _supports_faq_companion_execution(self.cms_client):
+            return "FAQ auto-apply requires SmartGEO WordPress Companion endpoints"
+        if not bool(self.cms_connection.get("companion_installed")):
+            return "SmartGEO Companion is not installed on this site"
+        if not bool(self.cms_connection.get("companion_compatible")):
+            detail = str(self.cms_connection.get("companion_error") or "").strip()
+            return detail or "SmartGEO Companion is installed but not compatible with FAQ auto-apply"
+        companion_capabilities = {
+            str(item or "").strip() for item in list(self.cms_connection.get("companion_capabilities") or [])
+        }
+        missing = [cap for cap in WORDPRESS_COMPANION_FAQ_CAPABILITIES if cap not in companion_capabilities]
+        if missing:
+            return f"SmartGEO Companion is missing FAQ capabilities: {', '.join(sorted(missing))}"
+        return None
 
     async def _resolve_alt_text_targets(
         self,
@@ -379,6 +450,100 @@ class ExecutionEngine:
                         "error": inserted.get("error_detail"),
                     }
                 )
+                continue
+
+            if field == "faq_schema":
+                support_error = self._faq_companion_support_error()
+                faq_payload = _extract_faq_payload(action)
+                if support_error or faq_payload is None:
+                    doc = self._build_execution_doc(
+                        action=action,
+                        mapping=None,
+                        field=field,
+                        status=STATUS_SKIPPED_UNSUPPORTED,
+                        dry_run=True,
+                        execution_key=execution_key,
+                        error_detail=support_error or "FAQ schema payload is invalid or incomplete",
+                    )
+                    inserted = self._insert_execution(doc)
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_SKIPPED_UNSUPPORTED,
+                            "execution_id": inserted["id"],
+                            "field": field,
+                            "error": inserted.get("error_detail"),
+                        }
+                    )
+                    continue
+
+                mapping = self._load_mapping(str(action.get("page_id") or ""))
+                if mapping is None:
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": RESULT_ERROR,
+                            "field": field,
+                            "error": "No CMS mapping found for action page",
+                        }
+                    )
+                    continue
+
+                try:
+                    current_state = await self.cms_client.get_companion_faq(
+                        str(mapping.get("cms_resource_type") or "page"),
+                        str(mapping.get("cms_resource_id") or ""),
+                    )
+                    before = {
+                        "enabled": bool(current_state.get("enabled")),
+                        "faq_candidates": list(current_state.get("faq_candidates") or []),
+                        "jsonld": current_state.get("jsonld"),
+                        "summary": str(current_state.get("summary") or ""),
+                        "remote_updated_at": current_state.get("updated_at"),
+                    }
+                    after = {
+                        "enabled": True,
+                        "faq_candidates": faq_payload["faq_candidates"],
+                        "jsonld": faq_payload["jsonld"],
+                        "summary": faq_payload["summary"],
+                        "remote_updated_at": current_state.get("updated_at"),
+                    }
+                    doc = self._build_execution_doc(
+                        action=action,
+                        mapping=mapping,
+                        field=field,
+                        status=STATUS_DRY_RUN_OK,
+                        dry_run=True,
+                        execution_key=execution_key,
+                        before_snapshot=before,
+                        after_snapshot=after,
+                    )
+                    inserted = self._insert_execution(doc)
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_DRY_RUN_OK,
+                            "execution_id": inserted["id"],
+                            "field": field,
+                            "error": None,
+                            "diff_preview": _build_faq_diff_preview(current_state=current_state, proposed_payload=faq_payload),
+                            "faq_preview": {
+                                "current_enabled": before["enabled"],
+                                "current_items": before["faq_candidates"],
+                                "proposed_items": faq_payload["faq_candidates"],
+                                "jsonld": faq_payload["jsonld"],
+                            },
+                        }
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": RESULT_ERROR,
+                            "field": field,
+                            "error": str(exc),
+                        }
+                    )
                 continue
 
             if field == "alt_text":
@@ -554,6 +719,218 @@ class ExecutionEngine:
                 )
                 continue
 
+            if field == "faq_schema":
+                inserted_execution_id: str | None = None
+                try:
+                    now = _utc_now()
+                    claim = self._col_actions().find_one_and_update(
+                        {
+                            "_id": validate_object_id(str(action["id"]), "action_id"),
+                            "project_id": self.project_id,
+                            "status": STATUS_APPROVED,
+                            "$or": [
+                                {"execution_claim_key": {"$exists": False}},
+                                {"execution_claim_key": None},
+                            ],
+                        },
+                        {
+                            "$set": {
+                                "execution_claim_key": execution_key,
+                                "execution_claimed_at": now,
+                                "updated_at": now,
+                            }
+                        },
+                        return_document=ReturnDocument.AFTER,
+                    )
+
+                    if claim is None:
+                        current = self._fetch_action_for_project(str(action["id"]))
+                        if current and current.get("status") != STATUS_APPROVED:
+                            status = RESULT_SKIPPED_NOT_APPROVED
+                        else:
+                            status = RESULT_SKIPPED_ALREADY_CLAIMED
+                        results.append({"action_id": str(action["id"]), "status": status, "error": None})
+                        continue
+
+                    support_error = self._faq_companion_support_error()
+                    faq_payload = _extract_faq_payload(action)
+                    if support_error or faq_payload is None:
+                        doc = self._build_execution_doc(
+                            action=action,
+                            mapping=None,
+                            field=field,
+                            status=STATUS_SKIPPED_UNSUPPORTED,
+                            dry_run=False,
+                            execution_key=execution_key,
+                            error_detail=support_error or "FAQ schema payload is invalid or incomplete",
+                        )
+                        inserted = self._insert_execution(doc)
+                        results.append(
+                            {
+                                "action_id": str(action["id"]),
+                                "status": STATUS_SKIPPED_UNSUPPORTED,
+                                "execution_id": inserted["id"],
+                                "error": inserted.get("error_detail"),
+                            }
+                        )
+                        self._col_actions().update_one(
+                            {
+                                "_id": validate_object_id(str(action["id"]), "action_id"),
+                                "project_id": self.project_id,
+                                "execution_claim_key": execution_key,
+                            },
+                            {
+                                "$unset": {
+                                    "execution_claim_key": "",
+                                    "execution_claimed_at": "",
+                                },
+                                "$set": {"updated_at": _utc_now()},
+                            },
+                        )
+                        continue
+
+                    mapping = self._load_mapping(str(action.get("page_id") or ""))
+                    if mapping is None:
+                        raise RuntimeError("No CMS mapping found for action page")
+
+                    resource_type = str(mapping.get("cms_resource_type") or "page")
+                    resource_id = str(mapping.get("cms_resource_id") or "")
+                    current_state = await self.cms_client.get_companion_faq(resource_type, resource_id)
+
+                    applying_doc = self._build_execution_doc(
+                        action=action,
+                        mapping=mapping,
+                        field=field,
+                        status=STATUS_APPLYING,
+                        dry_run=False,
+                        execution_key=execution_key,
+                        before_snapshot={
+                            "enabled": bool(current_state.get("enabled")),
+                            "faq_candidates": list(current_state.get("faq_candidates") or []),
+                            "jsonld": current_state.get("jsonld"),
+                            "summary": str(current_state.get("summary") or ""),
+                            "remote_updated_at": current_state.get("updated_at"),
+                        },
+                        after_snapshot={},
+                    )
+                    inserted = self._insert_execution(applying_doc)
+                    inserted_execution_id = inserted["id"]
+
+                    after_state = await self.cms_client.upsert_companion_faq(
+                        resource_type,
+                        resource_id,
+                        {
+                            "enabled": True,
+                            "summary": faq_payload["summary"],
+                            "faq_candidates": faq_payload["faq_candidates"],
+                            "jsonld": faq_payload["jsonld"],
+                            "source": {
+                                "action_id": str(action["id"]),
+                                "project_id": self.project_id,
+                                "applied_by": self.user_id,
+                            },
+                        },
+                    )
+
+                    self._col_executions().update_one(
+                        {"_id": validate_object_id(inserted_execution_id, "execution_id")},
+                        {
+                            "$set": {
+                                "status": STATUS_APPLIED,
+                                "after_snapshot": {
+                                    "enabled": bool(after_state.get("enabled")),
+                                    "faq_candidates": list(after_state.get("faq_candidates") or []),
+                                    "jsonld": after_state.get("jsonld"),
+                                    "summary": str(after_state.get("summary") or ""),
+                                    "remote_updated_at": after_state.get("updated_at"),
+                                },
+                                "applied_at": _utc_now(),
+                                "updated_at": _utc_now(),
+                            }
+                        },
+                    )
+
+                    self._col_actions().update_one(
+                        {
+                            "_id": validate_object_id(str(action["id"]), "action_id"),
+                            "project_id": self.project_id,
+                            "status": STATUS_APPROVED,
+                            "execution_claim_key": execution_key,
+                        },
+                        {
+                            "$set": {
+                                "status": STATUS_APPLIED,
+                                "applied_at": _utc_now(),
+                                "updated_at": _utc_now(),
+                            },
+                            "$unset": {
+                                "execution_claim_key": "",
+                                "execution_claimed_at": "",
+                            },
+                        },
+                    )
+
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_APPLIED,
+                            "execution_id": inserted_execution_id,
+                            "error": None,
+                        }
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    error_text = str(exc)
+                    if inserted_execution_id:
+                        self._col_executions().update_one(
+                            {"_id": validate_object_id(inserted_execution_id, "execution_id")},
+                            {
+                                "$set": {
+                                    "status": STATUS_APPLY_FAILED,
+                                    "error_detail": error_text,
+                                    "updated_at": _utc_now(),
+                                }
+                            },
+                        )
+                    else:
+                        failed_doc = self._build_execution_doc(
+                            action=action,
+                            mapping=None,
+                            field=field,
+                            status=STATUS_APPLY_FAILED,
+                            dry_run=False,
+                            execution_key=execution_key,
+                            error_detail=error_text,
+                        )
+                        inserted = self._insert_execution(failed_doc)
+                        inserted_execution_id = inserted["id"]
+
+                    self._col_actions().update_one(
+                        {
+                            "_id": validate_object_id(str(action["id"]), "action_id"),
+                            "project_id": self.project_id,
+                            "execution_claim_key": execution_key,
+                        },
+                        {
+                            "$unset": {
+                                "execution_claim_key": "",
+                                "execution_claimed_at": "",
+                            },
+                            "$set": {"updated_at": _utc_now()},
+                        },
+                    )
+
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_APPLY_FAILED,
+                            "execution_id": inserted_execution_id,
+                            "error": error_text,
+                        }
+                    )
+
+                await asyncio.sleep(1)
+                continue
+
             if field == "alt_text":
                 inserted_execution_id: str | None = None
                 try:
@@ -658,7 +1035,8 @@ class ExecutionEngine:
                                 "after_snapshot": {"targets": after_targets},
                                 "applied_at": _utc_now(),
                                 "updated_at": _utc_now(),
-                                "error_detail": "\n".join(warnings) if warnings else None,
+                                "warning_detail": "\n".join(warnings) if warnings else None,
+                                "error_detail": None,
                             }
                         },
                     )
@@ -829,7 +1207,8 @@ class ExecutionEngine:
                             },
                             "applied_at": _utc_now(),
                             "updated_at": _utc_now(),
-                            "error_detail": warning,
+                            "warning_detail": warning,
+                            "error_detail": None,
                         }
                     },
                 )
@@ -931,6 +1310,86 @@ class ExecutionEngine:
         before_value = str((execution.get("before_snapshot") or {}).get("value") or "")
         after_value = str((execution.get("after_snapshot") or {}).get("value") or "")
         after_remote = parse_datetime_optional((execution.get("after_snapshot") or {}).get("remote_updated_at"))
+
+        if field == "faq_schema":
+            support_error = self._faq_companion_support_error()
+            if support_error:
+                raise ValueError(support_error)
+
+            before_state = execution.get("before_snapshot") or {}
+            after_state = execution.get("after_snapshot") or {}
+            current_state = await self.cms_client.get_companion_faq(resource_type, resource_id)
+
+            has_conflict = (
+                bool(current_state.get("enabled")) != bool(after_state.get("enabled"))
+                or stable_json(current_state.get("faq_candidates") or []) != stable_json(after_state.get("faq_candidates") or [])
+                or stable_json(current_state.get("jsonld") or {}) != stable_json(after_state.get("jsonld") or {})
+            )
+            if has_conflict and not force:
+                reason = "SmartGEO Companion FAQ state changed since apply"
+                self._col_executions().update_one(
+                    {"_id": oid},
+                    {
+                        "$set": {
+                            "status": STATUS_ROLLBACK_CONFLICT,
+                            "rollback_conflict_reason": reason,
+                            "updated_at": _utc_now(),
+                        }
+                    },
+                )
+                return {"execution_id": execution_id, "status": STATUS_ROLLBACK_CONFLICT, "error": reason}
+
+            if bool(before_state.get("enabled")) and list(before_state.get("faq_candidates") or []):
+                await self.cms_client.upsert_companion_faq(
+                    resource_type,
+                    resource_id,
+                    {
+                        "enabled": True,
+                        "summary": str(before_state.get("summary") or ""),
+                        "faq_candidates": list(before_state.get("faq_candidates") or []),
+                        "jsonld": before_state.get("jsonld") or {},
+                        "source": {
+                            "rollback_execution_id": execution_id,
+                            "project_id": self.project_id,
+                            "rolled_back_by": self.user_id,
+                        },
+                    },
+                )
+            else:
+                await self.cms_client.delete_companion_faq(resource_type, resource_id)
+
+            self._col_executions().update_one(
+                {"_id": oid},
+                {
+                    "$set": {
+                        "status": STATUS_ROLLED_BACK,
+                        "rolled_back_at": _utc_now(),
+                        "updated_at": _utc_now(),
+                    }
+                },
+            )
+
+            if action_id:
+                self._col_actions().update_one(
+                    {
+                        "_id": validate_object_id(action_id, "action_id"),
+                        "project_id": self.project_id,
+                        "status": STATUS_APPLIED,
+                    },
+                    {
+                        "$set": {
+                            "status": STATUS_APPROVED,
+                            "updated_at": _utc_now(),
+                        },
+                        "$unset": {
+                            "applied_at": "",
+                            "execution_claim_key": "",
+                            "execution_claimed_at": "",
+                        },
+                    },
+                )
+
+            return {"execution_id": execution_id, "status": STATUS_ROLLED_BACK, "error": None}
 
         if field == "alt_text":
             before_targets = (execution.get("before_snapshot") or {}).get("targets") or []
@@ -1142,6 +1601,20 @@ class ExecutionEngine:
                 )
                 continue
 
+            scheduled_payload: dict[str, Any] | None = None
+            if field == "faq_schema":
+                scheduled_payload = _extract_faq_payload(action)
+                if scheduled_payload is None:
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_SKIPPED_UNSUPPORTED,
+                            "field": field,
+                            "error": "FAQ schema payload is invalid or incomplete",
+                        }
+                    )
+                    continue
+
             doc = self._build_execution_doc(
                 action=action,
                 mapping=mapping,
@@ -1151,6 +1624,8 @@ class ExecutionEngine:
                 execution_key=schedule_key,
             )
             doc["scheduled_at"] = scheduled_for
+            if scheduled_payload is not None:
+                doc["scheduled_payload"] = scheduled_payload
 
             try:
                 inserted = self._insert_execution(doc)

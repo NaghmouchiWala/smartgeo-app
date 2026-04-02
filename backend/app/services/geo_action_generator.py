@@ -4,8 +4,19 @@ import re
 from typing import Any
 
 from app.services.action_policy import should_suppress_action_recommendations
+from app.services.utils import get_logger
+
+
+logger = get_logger(__name__)
 
 INFORMATIONAL_INTENTS = {"faq", "guide", "blog", "support", "other"}
+FAQ_ACTION_INTENTS = {"faq", "guide", "support", "blog"}
+FAQ_MIN_WORDS_BY_INTENT = {
+    "faq": 200,
+    "guide": 400,
+    "support": 400,
+    "blog": 400,
+}
 
 MIN_CONTENT_WORDS = 20
 MAX_GEO_ACTIONS_PER_PAGE = 5
@@ -50,6 +61,88 @@ def _heading_total(features: dict[str, Any]) -> int:
     )
 
 
+def _faq_signal_count(*, features: dict[str, Any], nlp_signals: dict[str, Any]) -> int:
+    signals = 0
+    if _as_int(features.get("h2_count")) + _as_int(features.get("h3_count")) >= 2:
+        signals += 1
+    if nlp_signals.get("topics"):
+        signals += 1
+    if len(nlp_signals.get("entities") or []) >= 3:
+        signals += 1
+    return signals
+
+
+def get_faq_action_candidate(
+    *,
+    geo_signals: dict[str, Any],
+    features: dict[str, Any],
+    nlp_signals: dict[str, Any],
+    clean_text: str = "",
+    page_url: str = "",
+) -> dict[str, Any] | None:
+    normalized_page_url = str(page_url or features.get("url") or "").strip()
+    if normalized_page_url and should_suppress_action_recommendations(normalized_page_url):
+        logger.debug("FAQ schema skipped for utility page url=%s", normalized_page_url)
+        return None
+
+    answer_first = _as_float(geo_signals.get("answer_first_score"), 1.0)
+    if answer_first >= 0.30:
+        return None
+
+    intent = str(nlp_signals.get("intent") or "other").lower()
+    if intent not in FAQ_ACTION_INTENTS:
+        logger.debug("FAQ schema skipped for non-eligible intent=%s url=%s", intent, normalized_page_url)
+        return None
+
+    if _has_faq_schema(features):
+        return None
+
+    word_count = _as_int(nlp_signals.get("word_count"), len(clean_text.split()))
+    min_words = FAQ_MIN_WORDS_BY_INTENT.get(intent, 999_999)
+    if word_count < min_words:
+        logger.debug(
+            "FAQ schema skipped for short content intent=%s words=%s min_words=%s url=%s",
+            intent,
+            word_count,
+            min_words,
+            normalized_page_url,
+        )
+        return None
+
+    if _faq_signal_count(features=features, nlp_signals=nlp_signals) <= 0:
+        logger.debug("FAQ schema skipped for weak content signals intent=%s url=%s", intent, normalized_page_url)
+        return None
+
+    geo_total = _as_int(geo_signals.get("geo_total_score"), 0)
+    return {
+        "type": "ADD_FAQ_SCHEMA",
+        "target": {"scope": "page"},
+        "rationale": (
+            f"Answer-first score is low ({answer_first:.0%}) and the page looks suitable for a structured FAQ block. "
+            "A concise FAQ can improve direct-answer extraction by AI systems when grounded in the page content."
+        ),
+        "source": "geo_analyzer",
+        "source_rule": {
+            "id": "geo_faq_schema",
+            "severity": "HIGH",
+            "ease_of_fix": "MEDIUM",
+            "score_key": "answer_first_score",
+            "threshold": 0.30,
+        },
+        "geo_score_context": {
+            "score_key": "answer_first_score",
+            "score_value": round(answer_first, 4),
+            "threshold": 0.30,
+            "geo_total": geo_total,
+        },
+        "debug_context": {
+            "intent": intent,
+            "word_count": word_count,
+            "faq_signal_count": _faq_signal_count(features=features, nlp_signals=nlp_signals),
+        },
+    }
+
+
 def _build_action(
     *,
     action_type: str,
@@ -92,18 +185,18 @@ def generate_geo_actions(
     features: dict[str, Any],
     nlp_signals: dict[str, Any],
     clean_text: str = "",
+    page_url: str = "",
 ) -> list[dict[str, Any]]:
     """
-    Generate GEO-specific actions from low GEO scores.
+    Generate deterministic GEO-specific actions from low GEO scores.
 
-    The generated actions are deterministic and explainable. They are merged with
-    SEO audit actions in the same `actions` collection.
+    FAQ schema is gated separately via ``get_faq_action_candidate`` because it
+    now requires LLM enrichment before becoming a user-facing action.
     """
-    if should_suppress_action_recommendations(features.get("url")):
+    normalized_page_url = str(page_url or features.get("url") or "").strip()
+    if normalized_page_url and should_suppress_action_recommendations(normalized_page_url):
         return []
 
-    # Guard: skip pages with too little content — all scores will be low
-    # and every rule would fire, flooding the DB with unhelpful actions.
     if len(clean_text.split()) < MIN_CONTENT_WORDS:
         return []
 
@@ -125,7 +218,6 @@ def generate_geo_actions(
     jsonld_items_count = _as_int(features.get("jsonld_items_count"), 0)
     headings_total = _heading_total(features)
 
-    has_faq_schema = _has_faq_schema(features)
     has_tldr = _has_tldr(clean_text)
     has_stats = _has_stats(clean_text)
     has_person_entity = _as_int(entity_types.get("PERSON"), 0) > 0
@@ -136,26 +228,6 @@ def generate_geo_actions(
             return
         existing_types.add(action_type)
         actions.append(action)
-
-    if answer_first < 0.30 and not has_faq_schema:
-        push(
-            _build_action(
-                action_type="ADD_FAQ_SCHEMA",
-                rule_id="geo_faq_schema",
-                rationale=(
-                    f"Answer-first score is low ({answer_first:.0%}) and no FAQ schema was detected. "
-                    "Structured FAQ blocks improve direct-answer extraction by AI systems."
-                ),
-                current="No FAQPage JSON-LD detected.",
-                proposed="Add FAQPage JSON-LD covering the top 3-5 recurring questions.",
-                severity="HIGH",
-                ease_of_fix="MEDIUM",
-                score_key="answer_first_score",
-                score_value=answer_first,
-                threshold=0.30,
-                geo_total=geo_total,
-            )
-        )
 
     if answer_first < 0.40 and not has_tldr:
         push(
@@ -337,12 +409,9 @@ def generate_geo_actions(
             )
         )
 
-    # Cap: keep only the top actions by severity to avoid flooding.
     if len(actions) > MAX_GEO_ACTIONS_PER_PAGE:
         actions.sort(
-            key=lambda a: _SEVERITY_RANK.get(
-                (a.get("source_rule") or {}).get("severity", ""), 0
-            ),
+            key=lambda a: _SEVERITY_RANK.get((a.get("source_rule") or {}).get("severity", ""), 0),
             reverse=True,
         )
         actions = actions[:MAX_GEO_ACTIONS_PER_PAGE]

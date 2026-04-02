@@ -23,6 +23,7 @@ class _FakeCmsClient:
     def __init__(self) -> None:
         self.resources: dict[tuple[str, str], dict] = {}
         self.media: dict[str, dict] = {}
+        self.faq_state: dict[tuple[str, str], dict] = {}
         self.fail_next_update = False
         self.update_calls = 0
         self._tick = 0
@@ -79,6 +80,38 @@ class _FakeCmsClient:
         media = self.media[str(media_id)]
         media["alt_text"] = alt_text
         return copy.deepcopy(media)
+
+    async def get_companion_faq(self, resource_type: str, resource_id: str) -> dict:
+        return copy.deepcopy(
+            self.faq_state.get(
+                (resource_type, resource_id),
+                {"enabled": False, "faq_candidates": [], "jsonld": None, "summary": "", "updated_at": None},
+            )
+        )
+
+    async def upsert_companion_faq(self, resource_type: str, resource_id: str, payload: dict) -> dict:
+        state = {
+            "enabled": bool(payload.get("enabled")),
+            "faq_candidates": copy.deepcopy(list(payload.get("faq_candidates") or [])),
+            "jsonld": copy.deepcopy(payload.get("jsonld")),
+            "summary": str(payload.get("summary") or ""),
+            "updated_at": "2026-02-01T10:30:00+00:00",
+            "source": copy.deepcopy(payload.get("source") or {}),
+        }
+        self.faq_state[(resource_type, resource_id)] = copy.deepcopy(state)
+        return copy.deepcopy(state)
+
+    async def delete_companion_faq(self, resource_type: str, resource_id: str) -> dict:
+        state = {
+            "enabled": False,
+            "faq_candidates": [],
+            "jsonld": None,
+            "summary": "",
+            "updated_at": "2026-02-01T10:40:00+00:00",
+            "source": {},
+        }
+        self.faq_state[(resource_type, resource_id)] = copy.deepcopy(state)
+        return copy.deepcopy(state)
 
 
 @pytest.fixture(autouse=True)
@@ -139,8 +172,26 @@ def _insert_action(
     return str(oid)
 
 
-def _build_engine(*, project_id: str, user_id: str, cms_client: _FakeCmsClient) -> ExecutionEngine:
-    return ExecutionEngine(project_id=project_id, user_id=user_id, cms_client=cms_client, cms_type="wordpress")
+def _build_engine(
+    *,
+    project_id: str,
+    user_id: str,
+    cms_client: _FakeCmsClient,
+    companion_installed: bool = False,
+    companion_compatible: bool = False,
+    companion_capabilities: list[str] | None = None,
+) -> ExecutionEngine:
+    return ExecutionEngine(
+        project_id=project_id,
+        user_id=user_id,
+        cms_client=cms_client,
+        cms_type="wordpress",
+        cms_connection={
+            "companion_installed": companion_installed,
+            "companion_compatible": companion_compatible,
+            "companion_capabilities": companion_capabilities or [],
+        },
+    )
 
 
 @pytest.mark.anyio
@@ -589,6 +640,104 @@ async def test_execute_add_alt_text_falls_back_to_manual_when_resolution_ratio_t
 
 
 @pytest.mark.anyio
+async def test_dry_run_add_faq_schema_requires_companion():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="ADD_FAQ_SCHEMA",
+        proposed="",
+    )
+    db = get_db()
+    db["actions"].update_one(
+        {"_id": ObjectId(action_id)},
+        {
+            "$set": {
+                "payload": {
+                    "manual_only": True,
+                    "support_mode": "manual_only",
+                    "summary": "3 FAQ candidates generated from page content. Manual review required.",
+                    "faq_candidates": [
+                        {"question": "Q1", "answer": "A1", "evidence_excerpt": "e1"},
+                        {"question": "Q2", "answer": "A2", "evidence_excerpt": "e2"},
+                        {"question": "Q3", "answer": "A3", "evidence_excerpt": "e3"},
+                    ],
+                    "jsonld": {"@context": "https://schema.org", "@type": "FAQPage"},
+                }
+            }
+        },
+    )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=_FakeCmsClient())
+    payload = await engine.dry_run([action_id])
+    assert payload["results"][0]["status"] == STATUS_SKIPPED_UNSUPPORTED
+    assert "Companion" in (payload["results"][0]["error"] or "")
+
+
+@pytest.mark.anyio
+async def test_execute_add_faq_schema_with_companion_and_rollback():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="ADD_FAQ_SCHEMA",
+        proposed="",
+    )
+    db = get_db()
+    db["actions"].update_one(
+        {"_id": ObjectId(action_id)},
+        {
+            "$set": {
+                "payload": {
+                    "manual_only": True,
+                    "support_mode": "manual_only",
+                    "summary": "3 FAQ candidates generated from page content. Manual review required.",
+                    "faq_candidates": [
+                        {"question": "What is SmartGEO?", "answer": "It helps manage SEO tasks.", "evidence_excerpt": "manage SEO tasks"},
+                        {"question": "How does it work?", "answer": "It audits pages and proposes actions.", "evidence_excerpt": "proposes actions"},
+                        {"question": "Can I review changes?", "answer": "Yes, you review them before deploy.", "evidence_excerpt": "review them before deploy"},
+                    ],
+                    "jsonld": {
+                        "@context": "https://schema.org",
+                        "@type": "FAQPage",
+                        "mainEntity": [],
+                    },
+                }
+            }
+        },
+    )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+
+    cms = _FakeCmsClient()
+    cms.add_resource(resource_type="page", resource_id="101", title="Old Title")
+    engine = _build_engine(
+        project_id=project_id,
+        user_id=str(ObjectId()),
+        cms_client=cms,
+        companion_installed=True,
+        companion_compatible=True,
+        companion_capabilities=["companion_faq_render", "companion_jsonld_render"],
+    )
+
+    dry_run = await engine.dry_run([action_id])
+    assert dry_run["results"][0]["status"] == STATUS_DRY_RUN_OK
+    assert dry_run["results"][0]["field"] == "faq_schema"
+    assert len(dry_run["results"][0]["faq_preview"]["proposed_items"]) == 3
+
+    applied = await engine.execute([action_id])
+    assert applied["results"][0]["status"] == STATUS_APPLIED
+    assert cms.faq_state[("page", "101")]["enabled"] is True
+    execution_id = applied["results"][0]["execution_id"]
+
+    rolled_back = await engine.rollback(execution_id)
+    assert rolled_back["status"] == STATUS_ROLLED_BACK
+    assert cms.faq_state[("page", "101")]["enabled"] is False
+
+
+@pytest.mark.anyio
 async def test_no_mapping_returns_apply_failed():
     project_id = str(ObjectId())
     page_id = str(ObjectId())
@@ -729,6 +878,50 @@ async def test_schedule_non_approved_action():
 
     payload = await engine.schedule([action_id], future_date)
     assert payload["results"][0]["status"] == "SKIPPED_NOT_APPROVED"
+
+
+@pytest.mark.anyio
+async def test_schedule_add_faq_schema_stores_payload_snapshot():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="ADD_FAQ_SCHEMA",
+        proposed="",
+    )
+    db = get_db()
+    faq_payload = {
+        "manual_only": True,
+        "support_mode": "manual_only",
+        "summary": "3 FAQ candidates generated from page content. Manual review required.",
+        "faq_candidates": [
+            {"question": "Q1", "answer": "A1", "evidence_excerpt": "e1"},
+            {"question": "Q2", "answer": "A2", "evidence_excerpt": "e2"},
+            {"question": "Q3", "answer": "A3", "evidence_excerpt": "e3"},
+        ],
+        "jsonld": {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": []},
+    }
+    db["actions"].update_one({"_id": ObjectId(action_id)}, {"$set": {"payload": faq_payload}})
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+
+    engine = _build_engine(
+        project_id=project_id,
+        user_id=str(ObjectId()),
+        cms_client=_FakeCmsClient(),
+        companion_installed=True,
+        companion_compatible=True,
+        companion_capabilities=["companion_faq_render", "companion_jsonld_render"],
+    )
+    future_date = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=2)
+
+    payload = await engine.schedule([action_id], future_date)
+    assert payload["results"][0]["status"] == STATUS_SCHEDULED
+
+    execution = db["action_executions"].find_one({"action_id": action_id, "status": STATUS_SCHEDULED})
+    assert execution is not None
+    assert execution["scheduled_payload"]["summary"] == faq_payload["summary"]
+    assert len(execution["scheduled_payload"]["faq_candidates"]) == 3
 
 
 @pytest.mark.anyio

@@ -36,6 +36,11 @@ def upsert_cms_connection(
     auth_method: str,
     credentials: dict[str, str],
     capabilities: list[str] | None = None,
+    companion_installed: bool = False,
+    companion_compatible: bool = False,
+    companion_version: str | None = None,
+    companion_capabilities: list[str] | None = None,
+    companion_error: str | None = None,
     status: CmsConnectionStatus = CmsConnectionStatus.CONNECTED,
     sync_error: str | None = None,
     db: Optional[Database] = None,
@@ -58,6 +63,11 @@ def upsert_cms_connection(
                 "status": status.value,
                 "sync_error": sync_error,
                 "capabilities": list(capabilities or []),
+                "companion_installed": bool(companion_installed),
+                "companion_compatible": bool(companion_compatible),
+                "companion_version": companion_version,
+                "companion_capabilities": list(companion_capabilities or []),
+                "companion_error": companion_error,
                 "updated_at": now,
             },
         },
@@ -111,6 +121,34 @@ def set_cms_sync_result(
     return _with_id(doc)
 
 
+def set_cms_companion_status(
+    *,
+    project_id: str,
+    companion_installed: bool,
+    companion_compatible: bool,
+    companion_version: str | None = None,
+    companion_capabilities: list[str] | None = None,
+    companion_error: str | None = None,
+    db: Optional[Database] = None,
+) -> dict | None:
+    validate_object_id(project_id, "project_id")
+    doc = _connections(db).find_one_and_update(
+        {"project_id": project_id},
+        {
+            "$set": {
+                "companion_installed": bool(companion_installed),
+                "companion_compatible": bool(companion_compatible),
+                "companion_version": companion_version,
+                "companion_capabilities": list(companion_capabilities or []),
+                "companion_error": companion_error,
+                "updated_at": _utc_now(),
+            }
+        },
+        return_document=ReturnDocument.AFTER,
+    )
+    return _with_id(doc)
+
+
 def disconnect_cms_connection(project_id: str, db: Optional[Database] = None) -> None:
     validate_object_id(project_id, "project_id")
     now = _utc_now()
@@ -121,6 +159,11 @@ def disconnect_cms_connection(project_id: str, db: Optional[Database] = None) ->
                 "status": CmsConnectionStatus.DISCONNECTED.value,
                 "credentials_encrypted": None,
                 "sync_error": None,
+                "companion_installed": False,
+                "companion_compatible": False,
+                "companion_version": None,
+                "companion_capabilities": [],
+                "companion_error": None,
                 "updated_at": now,
             }
         },

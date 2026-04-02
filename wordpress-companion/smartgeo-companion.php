@@ -1,0 +1,340 @@
+<?php
+/**
+ * Plugin Name: SmartGEO Companion
+ * Plugin URI: https://smartgeo.ai
+ * Description: Companion plugin for SmartGEO. Renders approved FAQ blocks visibly on WordPress pages and injects matching FAQPage JSON-LD.
+ * Version: 0.1.0
+ * Author: SmartGEO
+ * License: GPL-2.0-or-later
+ * Text Domain: smartgeo-companion
+ */
+
+if (!defined('ABSPATH')) {
+    exit;
+}
+
+final class SmartGEO_Companion {
+    const VERSION = '0.1.0';
+    const NAMESPACE = 'smartgeo/v1';
+    const FAQ_ENABLED_META = '_seo_opt_faq_enabled';
+    const FAQ_DATA_META = '_seo_opt_faq_data';
+    const FAQ_UPDATED_AT_META = '_seo_opt_faq_updated_at';
+    const FAQ_SOURCE_META = '_seo_opt_faq_source';
+    private static $rendered_faq_post_ids = array();
+
+    public static function bootstrap() {
+        add_action('rest_api_init', array(__CLASS__, 'register_routes'));
+        add_filter('the_content', array(__CLASS__, 'render_faq_block'), 50);
+        add_action('wp_footer', array(__CLASS__, 'render_faq_jsonld'), 100);
+    }
+
+    public static function capabilities() {
+        return array(
+            'companion_installed',
+            'companion_faq_render',
+            'companion_jsonld_render',
+            'companion_meta_sync',
+            'companion_media_hooks',
+        );
+    }
+
+    public static function supported_resource_types() {
+        $types = array('post', 'page');
+        if (post_type_exists('product')) {
+            $types[] = 'product';
+        }
+        return $types;
+    }
+
+    public static function register_routes() {
+        register_rest_route(self::NAMESPACE, '/health', array(
+            'methods' => 'GET',
+            'callback' => array(__CLASS__, 'handle_health'),
+            'permission_callback' => function () {
+                if (current_user_can('edit_posts') || current_user_can('manage_options')) {
+                    return true;
+                }
+                return new WP_Error(
+                    'smartgeo_forbidden',
+                    'You are not allowed to access SmartGEO Companion health.',
+                    array('status' => rest_authorization_required_code())
+                );
+            },
+        ));
+
+        register_rest_route(self::NAMESPACE, '/resources/(?P<resource_type>[a-z_]+)/(?P<resource_id>\d+)/faq', array(
+            array(
+                'methods' => 'GET',
+                'callback' => array(__CLASS__, 'handle_get_faq'),
+                'permission_callback' => array(__CLASS__, 'can_edit_resource'),
+            ),
+            array(
+                'methods' => 'POST',
+                'callback' => array(__CLASS__, 'handle_upsert_faq'),
+                'permission_callback' => array(__CLASS__, 'can_edit_resource'),
+            ),
+            array(
+                'methods' => 'DELETE',
+                'callback' => array(__CLASS__, 'handle_delete_faq'),
+                'permission_callback' => array(__CLASS__, 'can_edit_resource'),
+            ),
+        ));
+    }
+
+    public static function handle_health() {
+        return rest_ensure_response(array(
+            'plugin' => 'smartgeo-companion',
+            'version' => self::VERSION,
+            'capabilities' => self::capabilities(),
+            'supported_resource_types' => self::supported_resource_types(),
+        ));
+    }
+
+    public static function can_edit_resource($request) {
+        $resource_type = self::sanitize_resource_type($request->get_param('resource_type'));
+        $post_id = absint($request->get_param('resource_id'));
+        if (!$resource_type || !$post_id) {
+            return new WP_Error(
+                'smartgeo_invalid_resource',
+                'Invalid resource type or resource ID.',
+                array('status' => 404)
+            );
+        }
+        $post = get_post($post_id);
+        if (!$post || $post->post_type !== $resource_type) {
+            return new WP_Error(
+                'smartgeo_resource_not_found',
+                'The requested resource was not found.',
+                array('status' => 404)
+            );
+        }
+        if (current_user_can('edit_post', $post_id)) {
+            return true;
+        }
+        return new WP_Error(
+            'smartgeo_forbidden',
+            'You are not allowed to edit this resource.',
+            array('status' => rest_authorization_required_code())
+        );
+    }
+
+    public static function handle_get_faq($request) {
+        $post_id = absint($request->get_param('resource_id'));
+        $state = self::get_faq_state($post_id);
+        return rest_ensure_response($state);
+    }
+
+    public static function handle_upsert_faq($request) {
+        $post_id = absint($request->get_param('resource_id'));
+        $payload = $request->get_json_params();
+        if (!is_array($payload)) {
+            return new WP_Error('smartgeo_invalid_payload', 'Invalid FAQ payload.', array('status' => 400));
+        }
+
+        $enabled = array_key_exists('enabled', $payload) ? (bool) $payload['enabled'] : true;
+        $faq_data = self::sanitize_faq_payload($payload);
+        $faq_count = count($faq_data['faq_candidates']);
+        if ($faq_count < 3 || $faq_count > 5 || empty($faq_data['jsonld'])) {
+            return new WP_Error(
+                'smartgeo_invalid_faq',
+                'FAQ payload must include 3 to 5 FAQ items and a valid FAQPage JSON-LD payload.',
+                array('status' => 400)
+            );
+        }
+
+        update_post_meta($post_id, self::FAQ_ENABLED_META, $enabled ? '1' : '0');
+        update_post_meta($post_id, self::FAQ_DATA_META, wp_json_encode($faq_data));
+        update_post_meta($post_id, self::FAQ_UPDATED_AT_META, gmdate('c'));
+        update_post_meta($post_id, self::FAQ_SOURCE_META, wp_json_encode(self::sanitize_source($payload['source'] ?? array())));
+
+        return rest_ensure_response(self::get_faq_state($post_id));
+    }
+
+    public static function handle_delete_faq($request) {
+        $post_id = absint($request->get_param('resource_id'));
+        update_post_meta($post_id, self::FAQ_ENABLED_META, '0');
+        delete_post_meta($post_id, self::FAQ_DATA_META);
+        update_post_meta($post_id, self::FAQ_UPDATED_AT_META, gmdate('c'));
+        delete_post_meta($post_id, self::FAQ_SOURCE_META);
+
+        return rest_ensure_response(self::get_faq_state($post_id));
+    }
+
+    private static function sanitize_resource_type($resource_type) {
+        $resource_type = sanitize_key((string) $resource_type);
+        if (!in_array($resource_type, self::supported_resource_types(), true)) {
+            return '';
+        }
+        return $resource_type;
+    }
+
+    private static function sanitize_source($source) {
+        if (!is_array($source)) {
+            return array();
+        }
+        $out = array();
+        foreach ($source as $key => $value) {
+            $clean_key = sanitize_key((string) $key);
+            if ($clean_key === '') {
+                continue;
+            }
+            $out[$clean_key] = sanitize_text_field((string) $value);
+        }
+        return $out;
+    }
+
+    private static function sanitize_faq_payload($payload) {
+        $faq_candidates = array();
+        foreach ((array) ($payload['faq_candidates'] ?? array()) as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $question = trim(wp_strip_all_tags((string) ($item['question'] ?? '')));
+            $answer = trim(wp_strip_all_tags((string) ($item['answer'] ?? '')));
+            $evidence = trim(wp_strip_all_tags((string) ($item['evidence_excerpt'] ?? '')));
+            if ($question === '' || $answer === '') {
+                continue;
+            }
+            $faq_candidates[] = array(
+                'question' => $question,
+                'answer' => $answer,
+                'evidence_excerpt' => $evidence,
+            );
+        }
+
+        $jsonld = self::sanitize_jsonld($payload['jsonld'] ?? array());
+        $summary = sanitize_text_field((string) ($payload['summary'] ?? ''));
+        if ($summary === '') {
+            $summary = 'Frequently asked questions';
+        }
+
+        return array(
+            'summary' => $summary,
+            'faq_candidates' => array_slice($faq_candidates, 0, 5),
+            'jsonld' => $jsonld,
+        );
+    }
+
+    private static function sanitize_jsonld($jsonld) {
+        if (!is_array($jsonld)) {
+            return array();
+        }
+        $normalized = json_decode(wp_json_encode($jsonld), true);
+        if (!is_array($normalized)) {
+            return array();
+        }
+        $type = isset($normalized['@type']) ? (string) $normalized['@type'] : '';
+        if ($type !== 'FAQPage') {
+            return array();
+        }
+        $main_entity = $normalized['mainEntity'] ?? null;
+        if (!is_array($main_entity)) {
+            return array();
+        }
+        return $normalized;
+    }
+
+    private static function get_faq_state($post_id) {
+        $enabled = get_post_meta($post_id, self::FAQ_ENABLED_META, true) === '1';
+        $raw = get_post_meta($post_id, self::FAQ_DATA_META, true);
+        $data = is_string($raw) && $raw !== '' ? json_decode($raw, true) : array();
+        if (!is_array($data)) {
+            $data = array();
+        }
+        $faq_candidates = is_array($data['faq_candidates'] ?? null) ? $data['faq_candidates'] : array();
+        $jsonld = is_array($data['jsonld'] ?? null) ? $data['jsonld'] : null;
+        return array(
+            'enabled' => $enabled,
+            'summary' => sanitize_text_field((string) ($data['summary'] ?? '')),
+            'faq_candidates' => $faq_candidates,
+            'jsonld' => $jsonld,
+            'updated_at' => get_post_meta($post_id, self::FAQ_UPDATED_AT_META, true) ?: null,
+            'source' => get_post_meta($post_id, self::FAQ_SOURCE_META, true) ?: null,
+        );
+    }
+
+    private static function should_render_for_request($post) {
+        if (!($post instanceof WP_Post)) {
+            return false;
+        }
+        if (!is_singular($post->post_type)) {
+            return false;
+        }
+        if (is_admin() || is_feed() || is_search()) {
+            return false;
+        }
+        if (defined('REST_REQUEST') && REST_REQUEST) {
+            return false;
+        }
+        return in_the_loop() && is_main_query();
+    }
+
+    private static function get_renderable_faq($post_id) {
+        $state = self::get_faq_state($post_id);
+        if (!$state['enabled']) {
+            return null;
+        }
+        if (empty($state['faq_candidates']) || count($state['faq_candidates']) < 3 || count($state['faq_candidates']) > 5) {
+            return null;
+        }
+        if (empty($state['jsonld'])) {
+            return null;
+        }
+        return $state;
+    }
+
+    public static function render_faq_block($content) {
+        global $post;
+        if (!self::should_render_for_request($post)) {
+            return $content;
+        }
+        $state = self::get_renderable_faq($post->ID);
+        if (!$state) {
+            return $content;
+        }
+
+        $items_html = '';
+        foreach ($state['faq_candidates'] as $item) {
+            $question = esc_html((string) ($item['question'] ?? ''));
+            $answer = esc_html((string) ($item['answer'] ?? ''));
+            if ($question === '' || $answer === '') {
+                continue;
+            }
+            $items_html .= '<details class="smartgeo-companion-faq__item">';
+            $items_html .= '<summary>' . $question . '</summary>';
+            $items_html .= '<div class="smartgeo-companion-faq__answer"><p>' . $answer . '</p></div>';
+            $items_html .= '</details>';
+        }
+        if ($items_html === '') {
+            return $content;
+        }
+
+        $summary = esc_html((string) ($state['summary'] ?? 'Frequently asked questions'));
+        $html = '<section class="smartgeo-companion-faq" data-smartgeo-companion="faq">';
+        $html .= '<h2>' . $summary . '</h2>';
+        $html .= $items_html;
+        $html .= '</section>';
+        self::$rendered_faq_post_ids[$post->ID] = true;
+        return $content . "\n" . $html;
+    }
+
+    public static function render_faq_jsonld() {
+        if (!is_singular()) {
+            return;
+        }
+        $post = get_queried_object();
+        if (!($post instanceof WP_Post)) {
+            return;
+        }
+        if (empty(self::$rendered_faq_post_ids[$post->ID])) {
+            return;
+        }
+        $state = self::get_renderable_faq($post->ID);
+        if (!$state || !is_array($state['jsonld']) || empty($state['jsonld'])) {
+            return;
+        }
+        echo "\n<script type=\"application/ld+json\">" . wp_json_encode($state['jsonld'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "</script>\n";
+    }
+}
+
+SmartGEO_Companion::bootstrap();

@@ -121,6 +121,7 @@ def upsert_action_proposals(
             "source": a.get("source"),
             "source_rule": a.get("source_rule"),
             "geo_score_context": a.get("geo_score_context"),
+            "debug_context": a.get("debug_context"),
             "status": STATUS_PROPOSED,
             "source_audit_history_id": source_audit_history_id,
             "updated_at": now,

@@ -71,6 +71,11 @@ class CmsStatusResponse(BaseModel):
     last_sync_at: datetime | None = None
     sync_error: str | None = None
     capabilities: list[str] = Field(default_factory=list)
+    companion_installed: bool = False
+    companion_compatible: bool = False
+    companion_version: str | None = None
+    companion_capabilities: list[str] = Field(default_factory=list)
+    companion_error: str | None = None
 
 
 class CmsSyncResponse(BaseModel):

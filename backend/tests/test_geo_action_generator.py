@@ -2,12 +2,15 @@ from __future__ import annotations
 
 from app.services.geo_action_generator import (
     MAX_GEO_ACTIONS_PER_PAGE,
+    FAQ_MIN_WORDS_BY_INTENT,
     MIN_CONTENT_WORDS,
     generate_geo_actions,
+    get_faq_action_candidate,
 )
 
 
 LONG_TEXT = " ".join(["word"] * (MIN_CONTENT_WORDS + 5))
+FAQ_LONG_TEXT = " ".join(["word"] * (FAQ_MIN_WORDS_BY_INTENT["guide"] + 20))
 
 
 def _base_geo_signals() -> dict:
@@ -37,27 +40,74 @@ def _base_nlp() -> dict:
         "intent": "guide",
         "entities": [],
         "entity_type_counts": {},
+        "topics": [{"topic": "seo", "count": 12}],
+        "word_count": FAQ_MIN_WORDS_BY_INTENT["guide"] + 20,
     }
 
 
 # ── Existing rule tests ──────────────────────────────────────────
 
 
-def test_low_answer_first_generates_faq_schema_action():
+def test_low_answer_first_generates_faq_schema_candidate():
     geo = _base_geo_signals()
     geo["answer_first_score"] = 0.2
 
-    actions = generate_geo_actions(
+    faq_action = get_faq_action_candidate(
         geo_signals=geo,
         features=_base_features(),
         nlp_signals=_base_nlp(),
-        clean_text=LONG_TEXT,
+        clean_text=FAQ_LONG_TEXT,
     )
-    action_types = {item["type"] for item in actions}
-    assert "ADD_FAQ_SCHEMA" in action_types
-    faq_action = next(item for item in actions if item["type"] == "ADD_FAQ_SCHEMA")
+    assert faq_action is not None
+    assert faq_action["type"] == "ADD_FAQ_SCHEMA"
     assert faq_action["source"] == "geo_analyzer"
     assert faq_action["geo_score_context"]["score_key"] == "answer_first_score"
+    assert "payload" not in faq_action
+
+
+def test_faq_candidate_requires_allowed_intent():
+    geo = _base_geo_signals()
+    geo["answer_first_score"] = 0.2
+    nlp = _base_nlp()
+    nlp["intent"] = "category"
+
+    faq_action = get_faq_action_candidate(
+        geo_signals=geo,
+        features=_base_features(),
+        nlp_signals=nlp,
+        clean_text=FAQ_LONG_TEXT,
+    )
+    assert faq_action is None
+
+
+def test_faq_candidate_requires_content_threshold():
+    geo = _base_geo_signals()
+    geo["answer_first_score"] = 0.2
+    nlp = _base_nlp()
+    nlp["word_count"] = FAQ_MIN_WORDS_BY_INTENT["guide"] - 1
+
+    faq_action = get_faq_action_candidate(
+        geo_signals=geo,
+        features=_base_features(),
+        nlp_signals=nlp,
+        clean_text=" ".join(["word"] * (FAQ_MIN_WORDS_BY_INTENT["guide"] - 1)),
+    )
+    assert faq_action is None
+
+
+def test_faq_candidate_skips_existing_faq_schema():
+    geo = _base_geo_signals()
+    geo["answer_first_score"] = 0.2
+    features = _base_features()
+    features["jsonld_types"] = ["FAQPage"]
+
+    faq_action = get_faq_action_candidate(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=_base_nlp(),
+        clean_text=FAQ_LONG_TEXT,
+    )
+    assert faq_action is None
 
 
 def test_low_citation_generates_sources_action():

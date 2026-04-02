@@ -45,6 +45,7 @@ async def _build_engine(*, project_id: str, current_user: dict) -> ExecutionEngi
         user_id=current_user["id"],
         cms_client=client,
         cms_type=cms_type,
+        cms_connection=connection,
     )
 
 
@@ -61,6 +62,7 @@ def _build_engine_readonly(*, project_id: str, current_user: dict) -> ExecutionE
         user_id=current_user["id"],
         cms_client=None,
         cms_type=cms_type,
+        cms_connection=connection,
     )
 
 

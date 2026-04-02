@@ -68,6 +68,7 @@ def upsert_nlp_signals_latest(
         "sentence_count": int(nlp_signals.get("sentence_count", 0)),
         "avg_sentence_length": float(nlp_signals.get("avg_sentence_length", 0.0)),
         "language": nlp_signals.get("language", "unknown"),
+        "clean_text_excerpt": str(nlp_signals.get("clean_text_excerpt", "") or ""),
         "embedding": embedding,
         "embedding_model": embedding_model,
         "content_hash": content_hash,

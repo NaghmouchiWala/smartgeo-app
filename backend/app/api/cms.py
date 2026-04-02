@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+from io import BytesIO
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse, urlunparse
+import zipfile
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 import httpx
+from fastapi.responses import StreamingResponse
 
 from app.api.deps import rate_limit_current_user
 from app.models.connections import (
@@ -23,6 +27,7 @@ from app.services.cms_connections import (
     get_cms_credentials,
     get_cms_mapping_by_page,
     list_cms_mappings,
+    set_cms_companion_status,
     set_cms_sync_result,
     upsert_cms_connection,
     upsert_cms_mapping,
@@ -37,6 +42,7 @@ from app.services.utils import normalize_url, validate_object_id
 
 
 router = APIRouter(prefix="/projects/{project_id}/cms", tags=["cms"])
+WORDPRESS_COMPANION_DIR = Path(__file__).resolve().parents[3] / "wordpress-companion"
 
 
 async def _close_cms_client(client: Any) -> None:
@@ -165,7 +171,53 @@ def _to_status_response(project_id: str) -> CmsStatusResponse:
         last_sync_at=connection.get("last_sync_at"),
         sync_error=connection.get("sync_error"),
         capabilities=connection.get("capabilities") or [],
+        companion_installed=bool(connection.get("companion_installed")),
+        companion_compatible=bool(connection.get("companion_compatible")),
+        companion_version=connection.get("companion_version"),
+        companion_capabilities=connection.get("companion_capabilities") or [],
+        companion_error=connection.get("companion_error"),
     )
+
+
+async def _refresh_wordpress_companion_status(*, project_id: str) -> CmsStatusResponse:
+    connection = await asyncio.to_thread(get_cms_connection, project_id)
+    credentials = await asyncio.to_thread(get_cms_credentials, project_id)
+    if connection is None or credentials is None or connection.get("status") == "DISCONNECTED":
+        raise HTTPException(status_code=404, detail="CMS connection not found")
+    if str(connection.get("cms_type") or "") != "wordpress":
+        raise HTTPException(status_code=409, detail="SmartGEO WordPress Companion is only supported for WordPress connections")
+
+    client = build_cms_client_from_credentials(connection=connection, credentials=credentials)
+    try:
+        companion_state = {"companion_installed": False, "companion_compatible": False, "companion_capabilities": []}
+        get_companion_status = getattr(client, "get_companion_status", None)
+        if callable(get_companion_status):
+            companion_state = await get_companion_status()
+        await asyncio.to_thread(
+            set_cms_companion_status,
+            project_id=project_id,
+            companion_installed=bool(companion_state.get("companion_installed")),
+            companion_compatible=bool(companion_state.get("companion_compatible")),
+            companion_version=companion_state.get("companion_version"),
+            companion_capabilities=companion_state.get("companion_capabilities") or [],
+            companion_error=companion_state.get("companion_error"),
+        )
+        return await asyncio.to_thread(_to_status_response, project_id)
+    finally:
+        await _close_cms_client(client)
+
+
+def _build_wordpress_companion_zip() -> bytes:
+    if not WORDPRESS_COMPANION_DIR.exists():
+        raise FileNotFoundError("WordPress companion directory not found")
+    buffer = BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in WORDPRESS_COMPANION_DIR.rglob("*"):
+            if path.is_dir():
+                continue
+            archive.write(path, arcname=str(path.relative_to(WORDPRESS_COMPANION_DIR.parent)).replace("\\", "/"))
+    buffer.seek(0)
+    return buffer.getvalue()
 
 
 @router.post("/connect", response_model=CmsStatusResponse)
@@ -271,6 +323,11 @@ async def cms_connect(
             else credentials
         ),
         capabilities=health.get("capabilities") or [],
+        companion_installed=bool(health.get("companion_installed")),
+        companion_compatible=bool(health.get("companion_compatible")),
+        companion_version=health.get("companion_version"),
+        companion_capabilities=health.get("companion_capabilities") or [],
+        companion_error=health.get("companion_error"),
     )
     return await asyncio.to_thread(_to_status_response, project_id)
 
@@ -283,6 +340,34 @@ def cms_status(
 ):
     ensure_user_has_access(current_user["id"], project_id)
     return _to_status_response(project_id)
+
+
+@router.post("/companion/refresh", response_model=CmsStatusResponse)
+async def cms_refresh_companion(
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
+    return await _refresh_wordpress_companion_status(project_id=project_id)
+
+
+@router.get("/companion/download")
+def cms_download_companion(
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    try:
+        payload = _build_wordpress_companion_zip()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return StreamingResponse(
+        BytesIO(payload),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="smartgeo-companion.zip"'},
+    )
 
 
 @router.post("/sync", response_model=CmsSyncResponse)

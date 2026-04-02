@@ -25,6 +25,7 @@ def _max_nlp_text_chars() -> int:
 
 
 MAX_NLP_TEXT_CHARS = _max_nlp_text_chars()
+MAX_CLEAN_TEXT_EXCERPT_CHARS = 4_000
 MAX_ENTITIES = 100
 MAX_TOPICS = 20
 
@@ -78,6 +79,25 @@ def _extract_main_text(html: str) -> str:
     text = soup.get_text(separator=" ", strip=True)
     text = re.sub(r"\s+", " ", text).strip()
     return text[:MAX_NLP_TEXT_CHARS]
+
+
+def _build_clean_text_excerpt(text: str, *, max_chars: int = MAX_CLEAN_TEXT_EXCERPT_CHARS) -> str:
+    normalized = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not normalized:
+        return ""
+    if len(normalized) <= max_chars:
+        return normalized
+
+    candidate = normalized[:max_chars]
+    for separator in (".", "\n"):
+        last_index = candidate.rfind(separator)
+        if last_index >= max_chars // 2:
+            return candidate[: last_index + 1].strip()
+
+    last_space = candidate.rfind(" ")
+    if last_space >= max_chars // 2:
+        return candidate[:last_space].strip()
+    return candidate.strip()
 
 
 # Schema.org @type → intent mapping.  The JSON-LD type declared by the site
@@ -154,8 +174,6 @@ def _detect_intent(
 
     # --- Priority 3: Content keyword heuristics ---
     lowered_text = text.lower()
-    if lowered_text.count("?") >= 5:
-        return "faq"
     if any(marker in lowered_text for marker in ("add to cart", "ajouter au panier", "prix", "price", "buy now")):
         return "product"
     if any(marker in lowered_text for marker in ("guide", "how to", "étape", "tutorial")):
@@ -184,6 +202,7 @@ def _fallback_extract(
         "avg_sentence_length": round(word_count / max(sentence_count, 1), 1),
         "language": "unknown",
         "clean_text": text,
+        "clean_text_excerpt": _build_clean_text_excerpt(text),
     }
 
 
@@ -214,6 +233,7 @@ def extract_nlp_signals(
             "avg_sentence_length": 0.0,
             "language": "unknown",
             "clean_text": "",
+            "clean_text_excerpt": "",
         }
 
     nlp = _load_spacy_model()
@@ -255,4 +275,5 @@ def extract_nlp_signals(
         "avg_sentence_length": round(len(words) / max(sentence_count, 1), 1),
         "language": getattr(doc, "lang_", "unknown") or "unknown",
         "clean_text": text,
+        "clean_text_excerpt": _build_clean_text_excerpt(text),
     }

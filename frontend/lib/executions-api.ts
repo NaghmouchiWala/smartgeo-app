@@ -30,6 +30,20 @@ export interface DryRunResult {
   diff_preview?: string
   warnings?: string[]
   error?: string
+  faq_preview?: {
+    current_enabled?: boolean
+    current_items?: Array<{
+      question?: string
+      answer?: string
+      evidence_excerpt?: string
+    }>
+    proposed_items?: Array<{
+      question?: string
+      answer?: string
+      evidence_excerpt?: string
+    }>
+    jsonld?: Record<string, unknown>
+  }
 }
 
 export interface ImpactEstimate {
@@ -59,6 +73,7 @@ export interface ExecutionTimelineEvent {
   before_snapshot?: Record<string, unknown>
   after_snapshot?: Record<string, unknown>
   error_detail?: string | null
+  warning_detail?: string | null
 }
 
 export async function dryRunActions(projectId: string, actionIds: string[]): Promise<{ results: DryRunResult[] }> {

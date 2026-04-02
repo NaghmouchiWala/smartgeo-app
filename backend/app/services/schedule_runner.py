@@ -22,6 +22,7 @@ from app.services.execution_engine import (
     STATUS_APPLIED,
     STATUS_APPLY_FAILED,
     _extract_current_field_value,
+    _extract_faq_payload,
     _extract_proposed_value,
     _extract_resource_updated_at,
 )
@@ -120,6 +121,7 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
         user_id=user_id,
         cms_client=client,
         cms_type=cms_type,
+        cms_connection=connection,
         db=db,
     )
 
@@ -139,23 +141,69 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
 
         proposed_value = _extract_proposed_value(action)
 
-        resource_before = await client.get_resource(resource_type, resource_id)
-        current_value = _extract_current_field_value(resource_before, field)
-        before_remote = _extract_resource_updated_at(resource_before)
-
         warning: str | None = None
-        if field == "meta_description":
+        if field == "faq_schema":
+            support_error = engine._faq_companion_support_error()
+            if support_error:
+                raise RuntimeError(support_error)
+            scheduled_payload = execution.get("scheduled_payload")
+            faq_payload = _extract_faq_payload({"payload": scheduled_payload}) if isinstance(scheduled_payload, dict) else None
+            if faq_payload is None:
+                faq_payload = _extract_faq_payload(action)
+            if faq_payload is None:
+                raise RuntimeError("FAQ schema payload is invalid or incomplete")
+            current_faq_state = await client.get_companion_faq(resource_type, resource_id)
+            before_snapshot = {
+                "enabled": bool(current_faq_state.get("enabled")),
+                "faq_candidates": list(current_faq_state.get("faq_candidates") or []),
+                "jsonld": current_faq_state.get("jsonld"),
+                "summary": str(current_faq_state.get("summary") or ""),
+                "remote_updated_at": current_faq_state.get("updated_at"),
+            }
+            updated_faq_state = await client.upsert_companion_faq(
+                resource_type,
+                resource_id,
+                {
+                    "enabled": True,
+                    "summary": str(faq_payload["summary"] or ""),
+                    "faq_candidates": list(faq_payload["faq_candidates"] or []),
+                    "jsonld": faq_payload["jsonld"] or {},
+                    "source": {
+                        "action_id": action_id,
+                        "project_id": project_id,
+                        "applied_by": user_id,
+                        "scheduled_execution_id": execution_id,
+                    },
+                },
+            )
+            after_snapshot = {
+                "enabled": bool(updated_faq_state.get("enabled")),
+                "faq_candidates": list(updated_faq_state.get("faq_candidates") or []),
+                "jsonld": updated_faq_state.get("jsonld"),
+                "summary": str(updated_faq_state.get("summary") or ""),
+                "remote_updated_at": updated_faq_state.get("updated_at"),
+            }
+        elif field == "meta_description":
+            resource_before = await client.get_resource(resource_type, resource_id)
+            current_value = _extract_current_field_value(resource_before, field)
+            before_remote = _extract_resource_updated_at(resource_before)
             resource_after, warning = await engine._update_meta_description(
                 resource_type=resource_type,
                 resource_id=resource_id,
                 proposed_value=proposed_value,
             )
         else:
+            resource_before = await client.get_resource(resource_type, resource_id)
+            current_value = _extract_current_field_value(resource_before, field)
+            before_remote = _extract_resource_updated_at(resource_before)
             await client.update_resource(resource_type, resource_id, {field: proposed_value})
             resource_after = await client.get_resource(resource_type, resource_id)
 
-        after_value = _extract_current_field_value(resource_after, field)
-        after_remote = _extract_resource_updated_at(resource_after)
+        if field != "faq_schema":
+            after_value = _extract_current_field_value(resource_after, field)
+            after_remote = _extract_resource_updated_at(resource_after)
+            before_snapshot = {"value": current_value, "remote_updated_at": before_remote, "etag": None}
+            after_snapshot = {"value": after_value, "remote_updated_at": after_remote}
 
         oid = validate_object_id(execution_id, "execution_id")
         now = utc_now()
@@ -164,12 +212,13 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
             {
                 "$set": {
                     "status": STATUS_APPLIED,
-                    "before_snapshot": {"value": current_value, "remote_updated_at": before_remote, "etag": None},
-                    "after_snapshot": {"value": after_value, "remote_updated_at": after_remote},
+                    "before_snapshot": before_snapshot,
+                    "after_snapshot": after_snapshot,
                     "applied_at": now,
                     "updated_at": now,
                     "rollback_safe": True,
-                    "error_detail": warning,
+                    "warning_detail": warning,
+                    "error_detail": None,
                 }
             },
         )
@@ -195,7 +244,7 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
 def _mark_failed(execution: dict[str, Any], error: str) -> None:
     db = get_db()
     oid = validate_object_id(str(execution.get("id") or ""), "execution_id")
-    db["action_executions"].update_one(
+    db[COLLECTION_EXECUTIONS].update_one(
         {"_id": oid},
         {
             "$set": {

@@ -12,6 +12,7 @@ from app.services.mongo import close_client, get_db
 class _FakeCmsClient:
     def __init__(self) -> None:
         self.resources: dict[tuple[str, str], dict] = {}
+        self.faq_state: dict[tuple[str, str], dict] = {}
         self.update_calls = 0
         self._tick = 0
 
@@ -43,6 +44,38 @@ class _FakeCmsClient:
         resource["modified_gmt"] = f"2026-02-01T10:00:{self._tick:02d}+00:00"
         return dict(resource)
 
+    async def get_companion_faq(self, resource_type: str, resource_id: str) -> dict:
+        return dict(
+            self.faq_state.get(
+                (resource_type, resource_id),
+                {"enabled": False, "faq_candidates": [], "jsonld": None, "summary": "", "updated_at": None},
+            )
+        )
+
+    async def upsert_companion_faq(self, resource_type: str, resource_id: str, payload: dict) -> dict:
+        state = {
+            "enabled": bool(payload.get("enabled")),
+            "faq_candidates": list(payload.get("faq_candidates") or []),
+            "jsonld": payload.get("jsonld"),
+            "summary": str(payload.get("summary") or ""),
+            "updated_at": "2026-02-01T10:30:00+00:00",
+            "source": dict(payload.get("source") or {}),
+        }
+        self.faq_state[(resource_type, resource_id)] = state
+        return dict(state)
+
+    async def delete_companion_faq(self, resource_type: str, resource_id: str) -> dict:
+        state = {
+            "enabled": False,
+            "faq_candidates": [],
+            "jsonld": None,
+            "summary": "",
+            "updated_at": "2026-02-01T10:40:00+00:00",
+            "source": {},
+        }
+        self.faq_state[(resource_type, resource_id)] = state
+        return dict(state)
+
 
 @pytest.fixture(autouse=True)
 def _clean_schedule_runner_collections(test_env):
@@ -53,7 +86,15 @@ def _clean_schedule_runner_collections(test_env):
     yield
 
 
-def _insert_action(*, project_id: str, page_id: str, status: str, proposed: str = "Better Title") -> str:
+def _insert_action(
+    *,
+    project_id: str,
+    page_id: str,
+    status: str,
+    proposed: str = "Better Title",
+    action_type: str = "UPDATE_TITLE",
+    payload: dict | None = None,
+) -> str:
     now = datetime.now(timezone.utc)
     oid = ObjectId()
     get_db()["actions"].insert_one(
@@ -62,9 +103,9 @@ def _insert_action(*, project_id: str, page_id: str, status: str, proposed: str 
             "project_id": project_id,
             "page_id": page_id,
             "url": "https://example.com/page",
-            "type": "UPDATE_TITLE",
+            "type": action_type,
             "status": status,
-            "payload": {"current": "Old", "proposed": proposed},
+            "payload": payload if payload is not None else {"current": "Old", "proposed": proposed},
             "created_at": now,
             "updated_at": now,
         }
@@ -72,31 +113,43 @@ def _insert_action(*, project_id: str, page_id: str, status: str, proposed: str 
     return str(oid)
 
 
-def _insert_scheduled_execution(*, project_id: str, user_id: str, action_id: str, page_id: str) -> ObjectId:
+def _insert_scheduled_execution(
+    *,
+    project_id: str,
+    user_id: str,
+    action_id: str,
+    page_id: str,
+    action_type: str = "UPDATE_TITLE",
+    field: str = "title",
+    scheduled_payload: dict | None = None,
+) -> ObjectId:
     now = datetime.now(timezone.utc)
     oid = ObjectId()
+    doc = {
+        "_id": oid,
+        "project_id": project_id,
+        "user_id": user_id,
+        "action_id": action_id,
+        "page_id": page_id,
+        "url": "https://example.com/page",
+        "cms_type": "wordpress",
+        "cms_resource_type": "page",
+        "cms_resource_id": "101",
+        "action_type": action_type,
+        "field": field,
+        "execution_key": f"sched-{project_id}-{action_id}",
+        "status": "SCHEDULED",
+        "dry_run": False,
+        "before_snapshot": {},
+        "after_snapshot": {},
+        "scheduled_at": now - timedelta(minutes=1),
+        "created_at": now - timedelta(minutes=2),
+        "updated_at": now - timedelta(minutes=2),
+    }
+    if scheduled_payload is not None:
+        doc["scheduled_payload"] = scheduled_payload
     get_db()["action_executions"].insert_one(
-        {
-            "_id": oid,
-            "project_id": project_id,
-            "user_id": user_id,
-            "action_id": action_id,
-            "page_id": page_id,
-            "url": "https://example.com/page",
-            "cms_type": "wordpress",
-            "cms_resource_type": "page",
-            "cms_resource_id": "101",
-            "action_type": "UPDATE_TITLE",
-            "field": "title",
-            "execution_key": f"sched-{project_id}-{action_id}",
-            "status": "SCHEDULED",
-            "dry_run": False,
-            "before_snapshot": {},
-            "after_snapshot": {},
-            "scheduled_at": now - timedelta(minutes=1),
-            "created_at": now - timedelta(minutes=2),
-            "updated_at": now - timedelta(minutes=2),
-        }
+        doc
     )
     return oid
 
@@ -182,3 +235,82 @@ async def test_process_due_batch_applies_when_action_is_approved(monkeypatch):
     action = db["actions"].find_one({"_id": ObjectId(action_id)})
     assert action is not None
     assert action["status"] == "APPLIED"
+
+
+@pytest.mark.anyio
+async def test_process_due_batch_applies_scheduled_faq_snapshot(monkeypatch):
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    user_id = str(ObjectId())
+    scheduled_payload = {
+        "manual_only": True,
+        "support_mode": "manual_only",
+        "summary": "Scheduled FAQ",
+        "faq_candidates": [
+            {"question": "Q1", "answer": "A1", "evidence_excerpt": "E1"},
+            {"question": "Q2", "answer": "A2", "evidence_excerpt": "E2"},
+            {"question": "Q3", "answer": "A3", "evidence_excerpt": "E3"},
+        ],
+        "jsonld": {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": []},
+    }
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        status="APPROVED",
+        action_type="ADD_FAQ_SCHEMA",
+        payload={
+            "manual_only": True,
+            "support_mode": "manual_only",
+            "summary": "Live FAQ changed after scheduling",
+            "faq_candidates": [
+                {"question": "Changed 1", "answer": "Changed A1", "evidence_excerpt": "Changed E1"},
+                {"question": "Changed 2", "answer": "Changed A2", "evidence_excerpt": "Changed E2"},
+                {"question": "Changed 3", "answer": "Changed A3", "evidence_excerpt": "Changed E3"},
+            ],
+            "jsonld": {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": [{"@type": "Question"}]},
+        },
+    )
+    execution_oid = _insert_scheduled_execution(
+        project_id=project_id,
+        user_id=user_id,
+        action_id=action_id,
+        page_id=page_id,
+        action_type="ADD_FAQ_SCHEMA",
+        field="faq_schema",
+        scheduled_payload=scheduled_payload,
+    )
+
+    cms = _FakeCmsClient()
+    cms.add_resource(resource_type="page", resource_id="101", title="Old Title")
+
+    monkeypatch.setattr(
+        "app.services.schedule_runner.get_cms_connection",
+        lambda project_id, db=None: {
+            "project_id": project_id,
+            "status": "CONNECTED",
+            "cms_type": "wordpress",
+            "base_url": "https://example.com",
+            "companion_installed": True,
+            "companion_compatible": True,
+            "companion_capabilities": ["companion_faq_render", "companion_jsonld_render"],
+        },
+    )
+    monkeypatch.setattr(
+        "app.services.schedule_runner.get_cms_credentials",
+        lambda project_id, db=None: {"username": "admin", "app_password": "secret"},
+    )
+    monkeypatch.setattr("app.services.schedule_runner.build_cms_client_from_credentials", lambda **kwargs: cms)
+
+    async def _fast_sleep(_: float) -> None:
+        return None
+
+    monkeypatch.setattr("app.services.schedule_runner.asyncio.sleep", _fast_sleep)
+
+    processed = await schedule_runner._process_due_batch()
+    assert processed == 1
+
+    execution = get_db()["action_executions"].find_one({"_id": execution_oid})
+    assert execution is not None
+    assert execution["status"] == "APPLIED"
+    assert cms.faq_state[("page", "101")]["summary"] == "Scheduled FAQ"
+    assert cms.faq_state[("page", "101")]["faq_candidates"][0]["question"] == "Q1"

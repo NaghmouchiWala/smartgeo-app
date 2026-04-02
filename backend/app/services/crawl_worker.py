@@ -59,7 +59,8 @@ from app.services.embedding_service import compute_embedding, embedding_model_na
 from app.services.extractors.html_seo import extract_features
 from app.services.features import upsert_features
 from app.services.geo_analyzer import compute_geo_signals
-from app.services.geo_action_generator import generate_geo_actions
+from app.services.geo_action_generator import generate_geo_actions, get_faq_action_candidate
+from app.services.geo_llm_actions import generate_faq_schema_recommendation
 from app.services.geo_store import (
     append_geo_signals_history,
     append_nlp_signals_history,
@@ -111,6 +112,20 @@ def _prompt_test_timeout_seconds() -> float:
 PROMPT_TEST_TIMEOUT_SECONDS = _prompt_test_timeout_seconds()
 
 
+def _faq_generation_timeout_seconds() -> float:
+    raw = os.getenv("CRAWL_FAQ_GENERATION_TIMEOUT_SECONDS", "30").strip()
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning("Invalid CRAWL_FAQ_GENERATION_TIMEOUT_SECONDS=%r, using default 30s", raw)
+        return 30.0
+    return max(5.0, value)
+
+
+FAQ_GENERATION_TIMEOUT_SECONDS = _faq_generation_timeout_seconds()
+MAX_FAQ_LLM_ACTIONS_PER_CRAWL = 10
+
+
 def _nlp_stage_timeout_seconds() -> float:
     raw = os.getenv("CRAWL_NLP_STAGE_TIMEOUT_SECONDS", "45").strip()
     try:
@@ -145,6 +160,7 @@ class JobRuntime:
     forced_status: str | None = None
     forced_reason: str | None = None
     prompt_tested: int = 0  # reserved prompt-test slots for current crawl job
+    faq_generated: int = 0  # reserved FAQ LLM generation slots for current crawl job
 
 
 def _is_quick_scan(config: dict[str, Any]) -> bool:
@@ -173,6 +189,7 @@ def _empty_nlp_signals() -> dict[str, Any]:
         "sentence_count": 0,
         "avg_sentence_length": 0.0,
         "language": "unknown",
+        "clean_text_excerpt": "",
     }
 
 
@@ -212,6 +229,38 @@ async def _claim_prompt_test_slot(*, runtime: JobRuntime, runtime_lock: asyncio.
             return False
         runtime.prompt_tested += 1
         return True
+
+
+async def _claim_faq_generation_slot(*, runtime: JobRuntime, runtime_lock: asyncio.Lock) -> bool:
+    async with runtime_lock:
+        if MAX_FAQ_LLM_ACTIONS_PER_CRAWL > 0 and runtime.faq_generated >= MAX_FAQ_LLM_ACTIONS_PER_CRAWL:
+            return False
+        runtime.faq_generated += 1
+        return True
+
+
+def _topic_names(topics: Any) -> list[str]:
+    names: list[str] = []
+    for item in topics or []:
+        if isinstance(item, dict):
+            topic = str(item.get("topic") or "").strip()
+        else:
+            topic = str(item or "").strip()
+        if topic:
+            names.append(topic)
+    return names
+
+
+def _entity_names(entities: Any) -> list[str]:
+    names: list[str] = []
+    for item in entities or []:
+        if isinstance(item, dict):
+            entity = str(item.get("text") or "").strip()
+        else:
+            entity = str(item or "").strip()
+        if entity:
+            names.append(entity)
+    return names
 
 
 async def start_crawl_worker() -> None:
@@ -963,6 +1012,13 @@ async def _url_worker_loop(
         geo_action_ids: list[str] = []
         if not quick_scan:
             try:
+                faq_candidate = get_faq_action_candidate(
+                    geo_signals=geo_signals,
+                    features=extracted,
+                    nlp_signals=nlp_signals,
+                    clean_text=clean_text,
+                    page_url=doc["url_normalized"],
+                )
                 geo_actions_started_at = time.perf_counter()
                 geo_actions = await asyncio.to_thread(
                     generate_geo_actions,
@@ -970,6 +1026,7 @@ async def _url_worker_loop(
                     features=extracted,
                     nlp_signals=nlp_signals,
                     clean_text=clean_text,
+                    page_url=doc["url_normalized"],
                 )
                 _log_stage_duration(
                     stage="geo_actions",
@@ -977,6 +1034,47 @@ async def _url_worker_loop(
                     url_key=url_key,
                     started_at=geo_actions_started_at,
                 )
+                if faq_candidate and await _claim_faq_generation_slot(runtime=runtime, runtime_lock=runtime_lock):
+                    try:
+                        faq_recommendation = await asyncio.wait_for(
+                            generate_faq_schema_recommendation(
+                                title=str(extracted.get("title") or ""),
+                                h1=str(extracted.get("h1") or ""),
+                                html_lang=str(extracted.get("html_lang") or nlp_signals.get("language") or ""),
+                                intent=str(nlp_signals.get("intent") or "other"),
+                                topics=_topic_names(nlp_signals.get("topics")),
+                                entities=_entity_names(nlp_signals.get("entities")),
+                                clean_text_excerpt=str(nlp_signals.get("clean_text_excerpt") or ""),
+                                page_url=doc["url_normalized"],
+                            ),
+                            timeout=FAQ_GENERATION_TIMEOUT_SECONDS,
+                        )
+                        if faq_recommendation:
+                            geo_actions.append(
+                                {
+                                    **faq_candidate,
+                                    "payload": faq_recommendation["payload"],
+                                    "debug_context": {
+                                        **(faq_candidate.get("debug_context") or {}),
+                                        **(faq_recommendation.get("debug_context") or {}),
+                                        "answer_first_score": float(geo_signals.get("answer_first_score") or 0.0),
+                                    },
+                                }
+                            )
+                    except asyncio.TimeoutError:
+                        logger.warning(
+                            "FAQ schema generation timed out job_id=%s url_key=%s timeout=%.1fs",
+                            job_id,
+                            url_key,
+                            FAQ_GENERATION_TIMEOUT_SECONDS,
+                        )
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(
+                            "FAQ schema generation fail-open job_id=%s url_key=%s error=%r",
+                            job_id,
+                            url_key,
+                            exc,
+                        )
                 if geo_actions:
                     geo_action_ids = upsert_action_proposals(
                         page_id=page_id,

@@ -59,6 +59,11 @@ export interface CmsStatusResponse {
   capabilities?: string[]
   last_sync_at?: string
   sync_error?: string
+  companion_installed?: boolean
+  companion_compatible?: boolean
+  companion_version?: string
+  companion_capabilities?: string[]
+  companion_error?: string
 }
 
 export interface CmsConnectPayload {

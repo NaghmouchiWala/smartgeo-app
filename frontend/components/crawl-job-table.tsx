@@ -74,12 +74,14 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
               <tbody>
                 {jobs.map((job) => {
                   const fetched = job.stats.fetched_ok ?? 0
+                  const discovered = job.stats.discovered_total ?? 0
                   const maxUrls = job.config.max_urls_total
                   const isCancelling =
                     !!job.cancel_requested_at && (job.status === "RUNNING" || job.status === "QUEUED")
                   const displayStatus = isCancelling ? "CANCELLING" : job.status
-                  const hasProgress = (job.status === "RUNNING" || job.status === "QUEUED") && maxUrls && maxUrls > 0
-                  const progressPercent = hasProgress ? Math.min((fetched / maxUrls) * 100, 100) : 0
+                  const progressDenominator = discovered > 0 ? discovered : (maxUrls && maxUrls > 0 ? maxUrls : 0)
+                  const hasProgress = (job.status === "RUNNING" || job.status === "QUEUED") && progressDenominator > 0
+                  const progressPercent = hasProgress ? Math.min((fetched / progressDenominator) * 100, 100) : 0
                   
                   return (
                     <Fragment key={job.id}>
@@ -133,7 +135,7 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
                             <div className="flex items-center gap-3">
                               <Progress value={progressPercent} className="flex-1 h-2" />
                               <span className="text-xs text-muted-foreground whitespace-nowrap font-data tabular-nums">
-                                {fetched.toLocaleString()} / {maxUrls.toLocaleString()} URLs
+                                {fetched.toLocaleString()} / {progressDenominator.toLocaleString()} URLs
                               </span>
                             </div>
                           </td>

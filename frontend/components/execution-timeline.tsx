@@ -155,6 +155,13 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0 }: Exe
                         </div>
                       )}
 
+                      {!event.error_detail && event.warning_detail && (
+                        <div className="text-xs text-amber-800 bg-amber-100 dark:text-amber-300 dark:bg-amber-950/30 p-2 rounded mt-2 flex items-start gap-1">
+                          <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
+                          <span>{event.warning_detail}</span>
+                        </div>
+                      )}
+
                       {isApplied && (
                         <div className="mt-3 flex justify-end">
                           <Button 

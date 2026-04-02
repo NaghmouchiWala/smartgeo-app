@@ -126,7 +126,16 @@ async def test_crawl_worker_produces_nlp_and_geo_signals(monkeypatch, test_env):
         }
 
     monkeypatch.setattr("app.services.crawl_worker.run_prompt_tests", _fake_prompt_tests)
-    monkeypatch.setattr("app.services.crawl_worker.extract_nlp_signals", lambda *args, **kwargs: _fake_nlp_payload())
+    monkeypatch.setattr(
+        "app.services.crawl_worker.extract_nlp_signals",
+        lambda *args, **kwargs: {
+            **_fake_nlp_payload(),
+            "intent": "guide",
+            "word_count": 460,
+            "topics": [{"topic": "seo", "count": 10}],
+            "clean_text_excerpt": "Grounded excerpt for FAQ generation. SEO guidance improves structure and answer quality.",
+        },
+    )
     monkeypatch.setattr("app.services.crawl_worker.compute_embedding", lambda *args, **kwargs: [0.1, 0.2, 0.3])
     monkeypatch.setattr(
         "app.services.crawl_worker.run_audit",
@@ -448,31 +457,62 @@ async def test_crawl_worker_generates_geo_actions_bridge(monkeypatch, test_env):
     )
     monkeypatch.setattr(
         "app.services.crawl_worker.generate_geo_actions",
-        lambda **kwargs: [
-            {
-                "type": "ADD_FAQ_SCHEMA",
-                "target": {"scope": "page"},
-                "payload": {
-                    "current": "No FAQPage JSON-LD detected.",
-                    "proposed": "Add FAQPage JSON-LD covering the top 3-5 recurring questions.",
-                },
-                "rationale": "Low GEO score should generate a deterministic geo action in the bridge test.",
-                "source": "geo_analyzer",
-                "source_rule": {
-                    "id": "geo_faq_schema",
-                    "severity": "HIGH",
-                    "ease_of_fix": "MEDIUM",
-                    "score_key": "answer_first_score",
-                    "threshold": 0.30,
-                },
-                "geo_score_context": {
-                    "score_key": "answer_first_score",
-                    "score_value": 0.1,
-                    "threshold": 0.30,
-                    "geo_total": 22,
-                },
-            }
-        ],
+        lambda **kwargs: [],
+    )
+    monkeypatch.setattr(
+        "app.services.crawl_worker.get_faq_action_candidate",
+        lambda **kwargs: {
+            "type": "ADD_FAQ_SCHEMA",
+            "target": {"scope": "page"},
+            "rationale": "Low GEO score should generate a deterministic geo action in the bridge test.",
+            "source": "geo_analyzer",
+            "source_rule": {
+                "id": "geo_faq_schema",
+                "severity": "HIGH",
+                "ease_of_fix": "MEDIUM",
+                "score_key": "answer_first_score",
+                "threshold": 0.30,
+            },
+            "geo_score_context": {
+                "score_key": "answer_first_score",
+                "score_value": 0.1,
+                "threshold": 0.30,
+                "geo_total": 22,
+            },
+            "debug_context": {"intent": "guide", "word_count": 460},
+        },
+    )
+    async def _fake_faq_recommendation(**kwargs):
+        _ = kwargs
+        return {
+            "payload": {
+                "manual_only": True,
+                "support_mode": "manual_only",
+                "summary": "3 FAQ candidates generated from page content. Manual review required.",
+                "faq_candidates": [
+                    {
+                        "question": "What improves answer quality?",
+                        "answer": "Clear structure and grounding improve answer quality for AI systems.",
+                        "evidence_excerpt": "SEO guidance improves structure and answer quality.",
+                    },
+                    {
+                        "question": "Why add FAQ schema?",
+                        "answer": "FAQ schema can help AI systems extract answers more reliably from the page.",
+                        "evidence_excerpt": "Grounded excerpt for FAQ generation.",
+                    },
+                    {
+                        "question": "What should be reviewed manually?",
+                        "answer": "FAQ drafts should be checked before adding schema markup to a client site.",
+                        "evidence_excerpt": "Grounded excerpt for FAQ generation.",
+                    },
+                ],
+                "jsonld": {"@context": "https://schema.org", "@type": "FAQPage", "mainEntity": []},
+            },
+            "debug_context": {"generation_model": "qwen3:8b"},
+        }
+    monkeypatch.setattr(
+        "app.services.crawl_worker.generate_faq_schema_recommendation",
+        _fake_faq_recommendation,
     )
     monkeypatch.setattr(
         "app.services.crawl_worker.run_audit",
@@ -510,6 +550,8 @@ async def test_crawl_worker_generates_geo_actions_bridge(monkeypatch, test_env):
     geo_action = db["actions"].find_one({"project_id": project_id, "source": "geo_analyzer"})
     assert geo_action is not None
     assert geo_action.get("geo_score_context", {}).get("geo_total") == 22
+    assert geo_action["payload"]["support_mode"] == "manual_only"
+    assert len(geo_action["payload"]["faq_candidates"]) == 3
 
 
 @pytest.mark.anyio
@@ -664,3 +706,4 @@ async def test_crawl_worker_embedding_timeout_fails_open(monkeypatch, test_env):
     nlp_doc = db["nlp_signals_latest"].find_one({"project_id": project_id})
     assert nlp_doc is not None
     assert nlp_doc["embedding_model"] == "fallback-hash-timeout"
+    assert "clean_text_excerpt" in nlp_doc

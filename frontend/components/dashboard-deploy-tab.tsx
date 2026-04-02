@@ -49,6 +49,12 @@ interface Action {
     count?: number
     display_count?: number
     summary?: string
+    faq_candidates?: Array<{
+      question?: string
+      answer?: string
+      evidence_excerpt?: string
+    }>
+    jsonld?: Record<string, unknown>
   }
 }
 
@@ -135,13 +141,42 @@ export function DashboardDeployTab({
   }, [loadApproved, refreshTrigger])
 
   const isCmsConnected = cmsStatus?.status === "CONNECTED"
+  const faqCompanionReady = Boolean(
+    isCmsConnected
+      && cmsStatus?.cms_type === "wordpress"
+      && cmsStatus?.companion_installed
+      && cmsStatus?.companion_compatible
+      && (cmsStatus?.companion_capabilities || []).includes("companion_faq_render")
+      && (cmsStatus?.companion_capabilities || []).includes("companion_jsonld_render"),
+  )
+
+  const hasDeployableFaqPayload = useCallback((action: Action) => {
+    const faqCandidates = action.payload?.faq_candidates
+    const jsonld = action.payload?.jsonld
+    return Array.isArray(faqCandidates)
+      && faqCandidates.length >= 3
+      && faqCandidates.length <= 5
+      && typeof jsonld === "object"
+      && jsonld !== null
+      && Object.keys(jsonld).length > 0
+  }, [])
+
+  const isActionDeployable = useCallback(
+    (action: Action) => {
+      if (action.type === "ADD_FAQ_SCHEMA") {
+        return faqCompanionReady && hasDeployableFaqPayload(action)
+      }
+      return action.payload?.support_mode !== "manual_only"
+    },
+    [faqCompanionReady, hasDeployableFaqPayload],
+  )
   const deployableActions = useMemo(
-    () => approvedActions.filter((action) => action.payload?.support_mode !== "manual_only"),
-    [approvedActions],
+    () => approvedActions.filter((action) => isActionDeployable(action)),
+    [approvedActions, isActionDeployable],
   )
   const manualOnlyActions = useMemo(
-    () => approvedActions.filter((action) => action.payload?.support_mode === "manual_only"),
-    [approvedActions],
+    () => approvedActions.filter((action) => !isActionDeployable(action)),
+    [approvedActions, isActionDeployable],
   )
 
   const platformLabel = useMemo(() => {
@@ -323,6 +358,11 @@ export function DashboardDeployTab({
                 />
               ) : (
                 <div className="space-y-4">
+                  {approvedActions.some((action) => action.type === "ADD_FAQ_SCHEMA") && !faqCompanionReady && (
+                    <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                      FAQ actions are approved, but they stay manual-only until a compatible SmartGEO Companion is installed.
+                    </div>
+                  )}
                   {deployableActions.length > 0 ? (
                     <div className="space-y-2">
                       {deployableActions.map((action) => (

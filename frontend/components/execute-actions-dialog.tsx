@@ -210,6 +210,29 @@ export function ExecuteActionsDialog({
                               </div>
                             </div>
                           </div>
+                        ) : result.faq_preview ? (
+                          <div className="mt-4 space-y-3">
+                            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider">SmartGEO Companion FAQ Preview</div>
+                            <div className="rounded-md border border-border bg-muted/20 p-3 text-xs text-muted-foreground">
+                              Current state: {result.faq_preview.current_enabled ? "Visible FAQ already enabled" : "No FAQ block rendered yet"}
+                            </div>
+                            <div className="space-y-2">
+                              {(result.faq_preview.proposed_items || []).map((item, idx) => (
+                                <div key={`${result.action_id}-faq-${idx}`} className="rounded-md border border-emerald-500/20 bg-emerald-500/5 p-3">
+                                  <div className="text-xs font-semibold text-emerald-700">Q{idx + 1}. {item.question || "Question"}</div>
+                                  <div className="mt-1 text-sm text-foreground">{item.answer || "No answer"}</div>
+                                  {item.evidence_excerpt && (
+                                    <div className="mt-2 text-xs text-muted-foreground">Evidence: {item.evidence_excerpt}</div>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                            {result.faq_preview.jsonld && (
+                              <pre className="bg-muted/50 border p-3 rounded-md text-xs overflow-x-auto whitespace-pre-wrap font-mono">
+                                {JSON.stringify(result.faq_preview.jsonld, null, 2)}
+                              </pre>
+                            )}
+                          </div>
                         ) : result.diff_preview ? (
                           <div className="mt-4">
                             <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider mb-2">Changes</div>

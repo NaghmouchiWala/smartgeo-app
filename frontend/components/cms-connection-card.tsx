@@ -20,10 +20,10 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
-import { connectCms, disconnectCms, getCmsStatus, syncCms } from "@/lib/connections-api"
+import { connectCms, disconnectCms, downloadCmsCompanion, getCmsStatus, refreshCmsCompanion, syncCms } from "@/lib/connections-api"
 import type { CmsStatus, CmsType } from "@/lib/connections-types"
 import { CmsMappingsTable } from "@/components/cms-mappings-table"
-import { Eye, EyeOff, Info, Loader2, XCircle } from "lucide-react"
+import { Download, Eye, EyeOff, Info, Loader2, RefreshCcw, XCircle } from "lucide-react"
 
 interface CmsConnectionCardProps {
   projectId: string
@@ -35,6 +35,11 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
   const [status, setStatus] = useState<CmsStatus>("NOT_CONNECTED")
   const [cmsType, setCmsType] = useState<CmsType>("wordpress")
   const [capabilities, setCapabilities] = useState<string[]>([])
+  const [companionInstalled, setCompanionInstalled] = useState(false)
+  const [companionCompatible, setCompanionCompatible] = useState(false)
+  const [companionVersion, setCompanionVersion] = useState<string | undefined>()
+  const [companionCapabilities, setCompanionCapabilities] = useState<string[]>([])
+  const [companionError, setCompanionError] = useState<string | undefined>()
   const [lastSyncAt, setLastSyncAt] = useState<string | undefined>()
   const [syncError, setSyncError] = useState<string | undefined>()
   const [connecting, setConnecting] = useState(false)
@@ -50,6 +55,8 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
   const [languageId, setLanguageId] = useState("")
   const [shopId, setShopId] = useState("")
   const [showSecret, setShowSecret] = useState(false)
+  const [refreshingCompanion, setRefreshingCompanion] = useState(false)
+  const [downloadingCompanion, setDownloadingCompanion] = useState(false)
 
   const cmsLabel = cmsType === "shopify" ? "Shopify" : cmsType === "prestashop" ? "PrestaShop" : "WordPress"
 
@@ -58,17 +65,70 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
     const response = await getCmsStatus(projectId)
     if (response.error) {
       setStatus("NOT_CONNECTED")
+      setCapabilities([])
+      setCompanionInstalled(false)
+      setCompanionCompatible(false)
+      setCompanionVersion(undefined)
+      setCompanionCapabilities([])
+      setCompanionError(undefined)
+      setLastSyncAt(undefined)
+      setSyncError(undefined)
     } else if (response.data) {
       setStatus(response.data.status)
       if (response.data.cms_type) {
         setCmsType(response.data.cms_type)
       }
       setCapabilities(response.data.capabilities || [])
+      setCompanionInstalled(Boolean(response.data.companion_installed))
+      setCompanionCompatible(Boolean(response.data.companion_compatible))
+      setCompanionVersion(response.data.companion_version)
+      setCompanionCapabilities(response.data.companion_capabilities || [])
+      setCompanionError(response.data.companion_error)
       setLastSyncAt(response.data.last_sync_at)
       setSyncError(response.data.sync_error)
     }
     setLoading(false)
   }, [projectId])
+
+  const handleRefreshCompanion = async () => {
+    setRefreshingCompanion(true)
+    const response = await refreshCmsCompanion(projectId)
+    if (response.error || !response.data) {
+      toast({
+        title: "SmartGEO Companion refresh failed",
+        description: response.error || "Unknown error",
+        variant: "destructive",
+      })
+    } else {
+      toast({
+        title: "SmartGEO Companion status updated",
+        description: response.data.companion_installed
+          ? "SmartGEO Companion detected successfully."
+          : "SmartGEO Companion is not installed on this site yet.",
+      })
+      await loadStatus()
+    }
+    setRefreshingCompanion(false)
+  }
+
+  const handleDownloadCompanion = async () => {
+    setDownloadingCompanion(true)
+    try {
+      await downloadCmsCompanion(projectId)
+      toast({
+        title: "SmartGEO Companion downloaded",
+        description: "Install the ZIP in WordPress, then click Re-check Companion.",
+      })
+    } catch (error) {
+      toast({
+        title: "Download failed",
+        description: error instanceof Error ? error.message : "Unknown error",
+        variant: "destructive",
+      })
+    } finally {
+      setDownloadingCompanion(false)
+    }
+  }
 
   useEffect(() => {
     void loadStatus()
@@ -420,6 +480,87 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                     <Alert variant="destructive">
                       <AlertDescription>{syncError}</AlertDescription>
                     </Alert>
+                  )}
+
+                  {cmsType === "wordpress" && (
+                    <div className="rounded-xl border border-border/60 bg-muted/20 p-4 space-y-4">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold">SmartGEO Companion</span>
+                            {companionInstalled ? (
+                              <Badge
+                                variant="outline"
+                                className={
+                                  companionCompatible
+                                    ? "border-green-200 bg-green-50 text-green-700"
+                                    : "border-amber-200 bg-amber-50 text-amber-700"
+                                }
+                              >
+                                {companionCompatible ? "Installed" : "Needs attention"}
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="border-slate-200 bg-slate-50 text-slate-700">
+                                Not installed
+                              </Badge>
+                            )}
+                          </div>
+                          <p className="text-sm text-muted-foreground">
+                            Enables FAQ auto-apply on WordPress without editing <code>post_content</code>.
+                          </p>
+                          {companionVersion && (
+                            <p className="text-xs text-muted-foreground">Version {companionVersion}</p>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="gap-2"
+                            onClick={() => void handleDownloadCompanion()}
+                            disabled={downloadingCompanion}
+                          >
+                            {downloadingCompanion ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+                            Download ZIP
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="gap-2"
+                            onClick={() => void handleRefreshCompanion()}
+                            disabled={refreshingCompanion}
+                          >
+                            {refreshingCompanion ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCcw className="h-4 w-4" />}
+                            Re-check Companion
+                          </Button>
+                        </div>
+                      </div>
+
+                      {companionError && (
+                        <Alert variant="destructive">
+                          <AlertDescription>{companionError}</AlertDescription>
+                        </Alert>
+                      )}
+
+                      {companionCapabilities.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {companionCapabilities.map((capability) => (
+                            <Badge key={capability} variant="secondary" className="text-xs">
+                              {capability}
+                            </Badge>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="rounded-lg border border-dashed border-border bg-background/60 p-3 text-xs text-muted-foreground space-y-1">
+                        <p>Install steps:</p>
+                        <p>1. Download the ZIP.</p>
+                        <p>2. Upload it in WordPress under Plugins &gt; Add New &gt; Upload Plugin.</p>
+                        <p>3. Activate the plugin, then click Re-check Companion here.</p>
+                      </div>
+                    </div>
                   )}
 
                   <div className="flex flex-wrap gap-2">

@@ -46,6 +46,12 @@ interface Action {
       suggested_alt?: string | null
       image_index?: number
     }>
+    faq_candidates?: Array<{
+      question?: string
+      answer?: string
+      evidence_excerpt?: string
+    }>
+    jsonld?: Record<string, unknown>
   }
 }
 
@@ -85,18 +91,15 @@ export function DashboardActionDrawer({
   const altTextItems = action.payload?.items ?? []
   const isAltTextRecommendation = action.type === "ADD_ALT_TEXT" && altTextItems.length > 0
   const hiddenAltItems = Math.max((action.payload?.count ?? altTextItems.length) - altTextItems.length, 0)
+  const faqCandidates = action.payload?.faq_candidates ?? []
+  const isFaqSchemaRecommendation =
+    action.type === "ADD_FAQ_SCHEMA" && faqCandidates.length > 0 && !!action.payload?.jsonld
 
   return (
     <>
-      {/* Overlay */}
-      <div
-        className="fixed inset-0 bg-black/50 z-40 transition-opacity"
-        onClick={onClose}
-      />
+      <div className="fixed inset-0 bg-black/50 z-40 transition-opacity" onClick={onClose} />
 
-      {/* Drawer */}
       <div className="fixed right-0 top-0 bottom-0 w-full max-w-lg bg-background border-l border-border shadow-lg z-50 overflow-y-auto animate-slide-in-right">
-        {/* Header */}
         <div className="sticky top-0 bg-background border-b border-border p-6 flex items-center justify-between">
           <div>
             <h2 className="text-xl font-bold">Action Details</h2>
@@ -111,15 +114,11 @@ export function DashboardActionDrawer({
           </button>
         </div>
 
-        {/* Content */}
         <div className="p-6 space-y-6">
-          {/* Status and Priority */}
           <div className="grid grid-cols-2 gap-4">
             <Card>
               <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-medium text-muted-foreground uppercase">
-                  Status
-                </CardTitle>
+                <CardTitle className="text-xs font-medium text-muted-foreground uppercase">Status</CardTitle>
               </CardHeader>
               <CardContent>
                 <StatusBadge status={action.status} />
@@ -128,9 +127,7 @@ export function DashboardActionDrawer({
 
             <Card>
               <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-medium text-muted-foreground uppercase">
-                  Priority Score
-                </CardTitle>
+                <CardTitle className="text-xs font-medium text-muted-foreground uppercase">Priority Score</CardTitle>
               </CardHeader>
               <CardContent>
                 <div className="text-2xl font-bold font-data">{action.priority_score}</div>
@@ -138,37 +135,26 @@ export function DashboardActionDrawer({
             </Card>
           </div>
 
-          {/* URL */}
           <div>
             <label className="text-sm font-medium text-muted-foreground uppercase">URL</label>
-            <p className="mt-2 p-3 bg-muted rounded-lg font-mono text-sm break-all">
-              {action.url}
-            </p>
+            <p className="mt-2 p-3 bg-muted rounded-lg font-mono text-sm break-all">{action.url}</p>
           </div>
 
-          {/* Page ID */}
           <div>
             <label className="text-sm font-medium text-muted-foreground uppercase">Page ID</label>
-            <p className="mt-2 p-3 bg-muted rounded-lg font-mono text-sm text-muted-foreground">
-              {action.page_id}
-            </p>
+            <p className="mt-2 p-3 bg-muted rounded-lg font-mono text-sm text-muted-foreground">{action.page_id}</p>
           </div>
 
-          {/* GSC Metrics */}
           {action.gsc_metrics && (
             <div>
-              <label className="text-sm font-medium text-muted-foreground uppercase">
-                GSC Metrics
-              </label>
+              <label className="text-sm font-medium text-muted-foreground uppercase">GSC Metrics</label>
               <div className="mt-2 grid grid-cols-3 gap-2">
                 <Card>
                   <CardHeader className="pb-2">
                     <CardTitle className="text-xs text-muted-foreground">Clicks</CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <div className="text-lg font-bold font-data">
-                      {action.gsc_metrics.clicks ?? "\u2014"}
-                    </div>
+                    <div className="text-lg font-bold font-data">{action.gsc_metrics.clicks ?? "\u2014"}</div>
                   </CardContent>
                 </Card>
                 <Card>
@@ -176,9 +162,7 @@ export function DashboardActionDrawer({
                     <CardTitle className="text-xs text-muted-foreground">Impressions</CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <div className="text-lg font-bold font-data">
-                      {action.gsc_metrics.impressions ?? "\u2014"}
-                    </div>
+                    <div className="text-lg font-bold font-data">{action.gsc_metrics.impressions ?? "\u2014"}</div>
                   </CardContent>
                 </Card>
                 <Card>
@@ -187,9 +171,7 @@ export function DashboardActionDrawer({
                   </CardHeader>
                   <CardContent>
                     <div className="text-lg font-bold font-data">
-                      {typeof action.gsc_metrics.position === "number"
-                        ? action.gsc_metrics.position.toFixed(1)
-                        : "\u2014"}
+                      {typeof action.gsc_metrics.position === "number" ? action.gsc_metrics.position.toFixed(1) : "\u2014"}
                     </div>
                   </CardContent>
                 </Card>
@@ -197,19 +179,13 @@ export function DashboardActionDrawer({
             </div>
           )}
 
-          {/* Rationale */}
           {action.rationale && (
             <div>
-              <label className="text-sm font-medium text-muted-foreground uppercase">
-                Rationale
-              </label>
-              <p className="mt-2 p-3 bg-muted rounded-lg text-sm leading-relaxed">
-                {action.rationale}
-              </p>
+              <label className="text-sm font-medium text-muted-foreground uppercase">Rationale</label>
+              <p className="mt-2 p-3 bg-muted rounded-lg text-sm leading-relaxed">{action.rationale}</p>
             </div>
           )}
 
-          {/* GEO context */}
           {action.source === "geo_analyzer" && action.geo_score_context ? (
             <div>
               <label className="text-sm font-medium text-muted-foreground uppercase">GEO Context</label>
@@ -218,8 +194,8 @@ export function DashboardActionDrawer({
                   Driver: <span className="font-mono">{action.geo_score_context.score_key}</span>
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Current: <span className="font-data tabular-nums">{Math.round((action.geo_score_context.score_value ?? 0) * 100)}%</span>
-                  {" "}· Threshold: <span className="font-data tabular-nums">{Math.round((action.geo_score_context.threshold ?? 0) * 100)}%</span>
+                  Current: <span className="font-data tabular-nums">{Math.round((action.geo_score_context.score_value ?? 0) * 100)}%</span>{" "}
+                  - Threshold: <span className="font-data tabular-nums">{Math.round((action.geo_score_context.threshold ?? 0) * 100)}%</span>
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
                   GEO Total: <span className="font-data tabular-nums">{action.geo_score_context.geo_total ?? 0}/100</span>
@@ -238,9 +214,7 @@ export function DashboardActionDrawer({
                     {action.payload.manual_only ? "Manual fix required" : "Auto-apply available on supported CMS"}
                   </span>
                 </div>
-                {action.payload.summary ? (
-                  <p className="text-sm text-muted-foreground leading-relaxed">{action.payload.summary}</p>
-                ) : null}
+                {action.payload.summary ? <p className="text-sm text-muted-foreground leading-relaxed">{action.payload.summary}</p> : null}
                 <div className="space-y-2">
                   {altTextItems.map((item, index) => (
                     <div key={`${item.image_index ?? index}-${item.img_src ?? index}`} className="rounded-md border border-border bg-background p-3">
@@ -249,13 +223,9 @@ export function DashboardActionDrawer({
                           Image #{typeof item.image_index === "number" ? item.image_index + 1 : index + 1}
                         </p>
                         {item.suggested_alt ? (
-                          <span className="text-[10px] font-semibold uppercase tracking-wide text-green-600">
-                            Suggestion available
-                          </span>
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-green-600">Suggestion available</span>
                         ) : (
-                          <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-600">
-                            Manual wording needed
-                          </span>
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-600">Manual wording needed</span>
                         )}
                       </div>
                       <div className="mt-2 space-y-1 text-xs leading-relaxed">
@@ -264,22 +234,50 @@ export function DashboardActionDrawer({
                         <p><span className="font-medium text-muted-foreground">Current alt:</span> {item.img_alt || "Empty"}</p>
                         {item.anchor_text ? <p><span className="font-medium text-muted-foreground">Anchor text:</span> {item.anchor_text}</p> : null}
                         {item.context_text ? <p><span className="font-medium text-muted-foreground">Context:</span> {item.context_text}</p> : null}
-                        {item.suggested_alt ? (
-                          <p><span className="font-medium text-muted-foreground">Suggested alt:</span> {item.suggested_alt}</p>
-                        ) : null}
+                        {item.suggested_alt ? <p><span className="font-medium text-muted-foreground">Suggested alt:</span> {item.suggested_alt}</p> : null}
                       </div>
                     </div>
                   ))}
                 </div>
-                {hiddenAltItems > 0 ? (
-                  <p className="text-xs text-muted-foreground">Et {hiddenAltItems} autre{hiddenAltItems > 1 ? "s" : ""} image{hiddenAltItems > 1 ? "s" : ""} concernée{hiddenAltItems > 1 ? "s" : ""}.</p>
+                {hiddenAltItems > 0 ? <p className="text-xs text-muted-foreground">And {hiddenAltItems} more affected image{hiddenAltItems > 1 ? "s" : ""}.</p> : null}
+              </div>
+            </div>
+          ) : null}
+
+          {isFaqSchemaRecommendation && action.payload ? (
+            <div className="space-y-3">
+              <label className="text-sm font-medium text-muted-foreground uppercase">FAQ Draft</label>
+              <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge status="PROPOSED" />
+                  <span className="text-xs text-muted-foreground">Manual fix required</span>
+                </div>
+                {action.payload.summary ? <p className="text-sm text-muted-foreground leading-relaxed">{action.payload.summary}</p> : null}
+                <div className="space-y-2">
+                  {faqCandidates.map((item, index) => (
+                    <div key={`${index}-${item.question ?? "faq"}`} className="rounded-md border border-border bg-background p-3">
+                      <p className="text-xs font-medium uppercase text-muted-foreground">FAQ #{index + 1}</p>
+                      <div className="mt-2 space-y-2 text-xs leading-relaxed">
+                        <p><span className="font-medium text-muted-foreground">Question:</span> {item.question}</p>
+                        <p><span className="font-medium text-muted-foreground">Answer:</span> {item.answer}</p>
+                        {item.evidence_excerpt ? <p><span className="font-medium text-muted-foreground">Evidence:</span> {item.evidence_excerpt}</p> : null}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {action.payload.jsonld ? (
+                  <div className="space-y-2">
+                    <p className="text-xs font-medium uppercase text-muted-foreground">FAQPage JSON-LD</p>
+                    <pre className="overflow-x-auto rounded-md border border-border bg-background p-3 text-xs leading-relaxed text-green-700 dark:text-green-400">
+                      {JSON.stringify(action.payload.jsonld, null, 2)}
+                    </pre>
+                  </div>
                 ) : null}
               </div>
             </div>
           ) : null}
 
-          {/* Current vs Proposed */}
-          {action.payload && !isAltTextRecommendation && (action.payload.current || action.payload.proposed) && (
+          {action.payload && !isAltTextRecommendation && !isFaqSchemaRecommendation && (action.payload.current || action.payload.proposed) && (
             <div className="space-y-3">
               <label className="text-sm font-medium text-muted-foreground uppercase">Changes</label>
               {action.payload.current && action.payload.proposed ? (
@@ -319,7 +317,6 @@ export function DashboardActionDrawer({
             </div>
           )}
 
-          {/* Timestamps */}
           <div className="grid grid-cols-2 gap-4 text-xs text-muted-foreground">
             <div>
               <p className="font-medium uppercase mb-1">Created</p>
@@ -331,32 +328,20 @@ export function DashboardActionDrawer({
             </div>
           </div>
 
-          {/* Actions */}
           <div className="flex gap-3 pt-4 border-t border-border">
             {action.status === "PROPOSED" && (
               <>
-                <Button
-                  onClick={() => onApprove?.(action.id)}
-                  className="flex-1"
-                  disabled={!onApprove || isProcessing}
-                >
+                <Button onClick={() => onApprove?.(action.id)} className="flex-1" disabled={!onApprove || isProcessing}>
                   {isProcessing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                   Approve
                 </Button>
-                <Button
-                  onClick={() => onReject?.(action.id)}
-                  variant="outline"
-                  className="flex-1"
-                  disabled={!onReject || isProcessing}
-                >
+                <Button onClick={() => onReject?.(action.id)} variant="outline" className="flex-1" disabled={!onReject || isProcessing}>
                   Reject
                 </Button>
               </>
             )}
             {action.status !== "PROPOSED" && (
-              <p className="text-xs text-muted-foreground py-2">
-                Action is {action.status.toLowerCase()}
-              </p>
+              <p className="text-xs text-muted-foreground py-2">Action is {action.status.toLowerCase()}</p>
             )}
           </div>
         </div>
