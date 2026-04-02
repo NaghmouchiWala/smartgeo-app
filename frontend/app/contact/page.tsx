@@ -5,8 +5,8 @@ import { Footer } from "@/components/footer"
 import { ContactPageContent } from "@/components/contact-page-content"
 
 export const metadata: Metadata = {
-  title: "Contact | 1Click SEO",
-  description: "Contact our sales team or request a demo of 1Click SEO. See how AI agents automate SEO and GEO for your organization.",
+  title: "Contact | SmartGEO",
+  description: "Contact our sales team or request a demo of SmartGEO. See how AI agents automate SEO and GEO for your organization.",
 }
 
 export default function ContactPage() {

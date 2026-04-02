@@ -140,7 +140,7 @@ export function DashboardMockup() {
                 <div className="w-3 h-3 rounded-full bg-yellow-400" />
                 <div className="w-3 h-3 rounded-full bg-green-400" />
               </div>
-              <span className="text-sm font-medium text-foreground">1Click SEO Dashboard</span>
+              <span className="text-sm font-medium text-foreground">SmartGEO Dashboard</span>
             </div>
             <div className="flex items-center gap-2">
               <Badge variant="secondary" className="text-xs">

@@ -160,7 +160,7 @@ export default function SignupPage() {
         <Card className="border-border/50 shadow-lg">
           <CardHeader className="space-y-2">
             <CardTitle className="text-2xl font-bold">Create your account</CardTitle>
-            <CardDescription>Join 1Click SEO to get started</CardDescription>
+            <CardDescription>Join SmartGEO to get started</CardDescription>
           </CardHeader>
 
           <CardContent>

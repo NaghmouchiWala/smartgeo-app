@@ -1,5 +1,5 @@
 """
-Plan-based rate limits configuration for 1Click SEO SaaS.
+Plan-based rate limits configuration for SmartGEO SaaS.
 These limits protect the API from abuse and enforce tier restrictions.
 """
 

@@ -16,7 +16,7 @@ const faqs = [
   {
     question: "Do you apply changes automatically?",
     answer:
-      "No. 1Click SEO never applies changes without your explicit approval. Every recommendation passes through a validation queue where you can review, approve, or reject each action. You maintain full control over what gets deployed to your site.",
+      "No. SmartGEO never applies changes without your explicit approval. Every recommendation passes through a validation queue where you can review, approve, or reject each action. You maintain full control over what gets deployed to your site.",
   },
   {
     question: "Which CMS platforms are supported?",
@@ -31,7 +31,7 @@ const faqs = [
   {
     question: "Is this based on generative AI?",
     answer:
-      "1Click SEO combines deterministic rules and lightweight NLP with controlled AI-assisted GEO proxy evaluations. We do not auto-generate or auto-publish content, and every recommendation remains explainable, reviewable, and approval-based.",
+      "SmartGEO combines deterministic rules and lightweight NLP with controlled AI-assisted GEO proxy evaluations. We do not auto-generate or auto-publish content, and every recommendation remains explainable, reviewable, and approval-based.",
   },
 ]
 
@@ -44,7 +44,7 @@ export function FAQSection() {
             Frequently asked questions
           </h2>
           <p className="text-lg text-muted-foreground">
-            Everything you need to know about 1Click SEO.
+            Everything you need to know about SmartGEO.
           </p>
         </div>
 

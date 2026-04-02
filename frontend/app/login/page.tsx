@@ -92,7 +92,7 @@ export default function LoginPage() {
 
         <Card className="border-border/50 shadow-lg">
           <CardHeader className="space-y-2">
-            <CardTitle className="text-2xl font-bold">Sign in to 1Click SEO</CardTitle>
+            <CardTitle className="text-2xl font-bold">Sign in to SmartGEO</CardTitle>
             <CardDescription>Access your SEO automation dashboard</CardDescription>
           </CardHeader>
 

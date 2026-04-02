@@ -16,14 +16,14 @@ export function BrandLogo({
   iconClassName,
   textClassName,
   showText = false,
-  label = "Click SEO",
+  label = "SmartGEO",
 }: BrandLogoProps) {
   return (
-    <div className={cn("flex items-center gap-2", className)}>
+    <div className={cn("flex items-center gap-3", className)}>
       <div className={cn("relative h-10 w-40 shrink-0", iconClassName)}>
         <Image
-          src="/Logo.svg"
-          alt="1Click SEO logo"
+          src="/gemini-svg.svg"
+          alt="SmartGEO logo"
           fill
           sizes="160px"
           className="object-contain object-center"

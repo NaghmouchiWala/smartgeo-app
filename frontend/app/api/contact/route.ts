@@ -85,7 +85,7 @@ export async function POST(req: Request) {
 
     const json = await req.json()
     const payload = requestSchema.parse(json)
-    const subject = `[1Click SEO] ${payload.lead_type.toUpperCase()} - ${payload.companyName}`
+    const subject = `[SmartGEO] ${payload.lead_type.toUpperCase()} - ${payload.companyName}`
 
     const resendResponse = await fetch(RESEND_API_URL, {
       method: "POST",

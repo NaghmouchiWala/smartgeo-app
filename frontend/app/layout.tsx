@@ -11,7 +11,7 @@ const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono"
 const firaCode = Fira_Code({ subsets: ["latin"], variable: "--font-fira" });
 
 export const metadata: Metadata = {
-  title: "1Click SEO - Turn SEO Insights Into Revenue",
+  title: "SmartGEO - Turn SEO Insights Into Revenue",
   description: 'Enterprise SEO platform that audits large catalogs, prioritizes fixes by projected revenue, and applies changes only after human approval.',
   generator: 'v0.app',
   icons: {

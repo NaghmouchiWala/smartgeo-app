@@ -85,7 +85,7 @@ export function DashboardSidebar({
       {/* Logo */}
       <div className="p-6 border-b border-border">
         <Link href="/" className="flex items-center justify-center pl-3">
-          <BrandLogo iconClassName="h-12 w-[180px]" />
+          <BrandLogo iconClassName="h-12 w-[170px]" />
         </Link>
       </div>
 

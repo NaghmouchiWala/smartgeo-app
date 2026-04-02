@@ -145,7 +145,7 @@ async def lifespan(app: FastAPI):
     close_client()
 
 
-app = FastAPI(title="1Click SEO API", lifespan=lifespan)
+app = FastAPI(title="SmartGEO API", lifespan=lifespan)
 
 _allowed_origins_env = os.getenv("ALLOWED_ORIGINS", "")
 if _allowed_origins_env:

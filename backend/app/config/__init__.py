@@ -1,4 +1,4 @@
-"""Config package for 1Click SEO."""
+"""Config package for SmartGEO."""
 
 from app.config.limits import PLAN_LIMITS, DEFAULT_PLAN, get_limit
 

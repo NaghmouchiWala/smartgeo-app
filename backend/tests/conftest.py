@@ -25,7 +25,7 @@ def test_env() -> Iterator[dict[str, str]]:
     - Uses a unique DB per test session.
     - Disables Redis rate limiting by pointing to an invalid port (ENV=development => fail-open).
     """
-    db_name = f"seo_optimizer_test_{uuid.uuid4().hex}"
+    db_name = f"smartgeo_test_{uuid.uuid4().hex}"
 
     env = {
         "ENV": "development",

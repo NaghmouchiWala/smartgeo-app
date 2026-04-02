@@ -1,4 +1,4 @@
-# 1Click SEO
+# SmartGEO
 
 AI-assisted SEO and GEO automation platform for auditing websites, prioritizing improvements, generating actions, and applying approved changes through CMS integrations.
 
@@ -12,7 +12,7 @@ The codebase has moved far beyond the original Sprint 4/5 scope. This README ref
 
 ## What the product does
 
-1Click SEO helps a user:
+SmartGEO helps a user:
 
 - create projects and onboard websites
 - run site scans and crawl jobs

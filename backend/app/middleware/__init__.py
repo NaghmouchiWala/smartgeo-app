@@ -1,4 +1,4 @@
-"""Middleware package for 1Click SEO."""
+"""Middleware package for SmartGEO."""
 
 from app.middleware.rate_limit import (
     # Core functions

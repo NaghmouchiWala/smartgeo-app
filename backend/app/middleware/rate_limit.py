@@ -1,5 +1,5 @@
 """
-Redis-based Rate Limiting for 1Click SEO SaaS.
+Redis-based Rate Limiting for SmartGEO SaaS.
 
 Production-ready implementation using Redis INCR + EXPIRE pattern.
 Supports multiple instances and survives restarts.
