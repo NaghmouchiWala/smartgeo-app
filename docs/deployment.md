@@ -1,72 +1,250 @@
-# Guide de déploiement (Sprint 4)
+# SmartGEO Deployment Guide
 
-Ce guide couvre la préparation “prod-grade” du backend FastAPI, de MongoDB (replica set 1-node pour transactions) et de Redis (rate limiting).
+Updated for the current repository state in April 2026.
 
-## Objectifs Sprint 4 (prod-first)
+This document covers the deployment shape that actually exists in the repo today:
 
-- MongoDB en **replica set** pour activer les **transactions** (atomicité “latest + history”).
-- Redis disponible pour le **rate limiting** (endpoints coûteux).
-- Variables d’environnement “production” (secrets, CORS strict, etc.).
-- SSRF protection active en production sur le bootstrap (fetch URL).
+- local development with MongoDB and Redis from Docker Compose
+- backend and frontend started separately
+- optional early hosted deployment on platforms such as Render and Vercel
+- an infra-only Docker profile for internal-network deployments
 
----
+## 1. What the repository ships today
 
-## Checklist variables d’environnement (production)
+The repo includes:
 
-Backend (`backend/.env`) :
-- `ENV=production`
-- `JWT_SECRET_KEY=<secret fort>` (min 32+ chars aléatoires)
-- `ALLOWED_ORIGINS=https://ton-domaine.com` (liste séparée par des virgules)
-- `MONGO_URI=mongodb://<user>:<pass>@<host>:27017/?authSource=admin&replicaSet=rs0`
-- `MONGO_DB=<nom_db_prod>`
-- `REDIS_URL=redis://redis:6379/0` (si backend en Docker) ou `redis://127.0.0.1:6379/0` (si backend sur l’host)
+- `docker-compose.yml` for local MongoDB + Redis
+- `docker-compose.prod.yml` for infra-only MongoDB + Redis on an internal Docker network
+- no first-party backend Dockerfile in the repo
+- no first-party frontend container image in the repo
 
-Notes :
-- En `ENV=production`, le backend applique des contrôles plus stricts (ex: SSRF).
-- Le header `X-Request-Id` est renvoyé même en cas d’erreur, ce qui aide énormément pour diagnostiquer.
+In practice, the common working modes are:
 
----
+1. local development: Docker for Mongo + Redis, backend on the host, frontend on the host
+2. hosted early production: backend on a Python host, frontend on Vercel or equivalent, managed Mongo/Redis
+3. custom container deployment: add your own backend and frontend Dockerfiles around the existing infra files
 
-## Infra Docker : Mongo + Redis
+## 2. Local development deployment
 
-### Option A (recommandée Sprint 4) : backend sur la machine (host)
+### Start infrastructure
 
-Utilise `docker-compose.yml` pour lancer Mongo + Redis avec ports bind en `127.0.0.1` (accessible uniquement en local).
+From the repository root:
 
-1. Lancer l’infra :
-   - `docker compose up -d`
-2. Backend (`backend/.env`) :
-   - `MONGO_URI=mongodb://root:rootpassword@localhost:27017/?authSource=admin&replicaSet=rs0`
-   - `REDIS_URL=redis://localhost:6379/0`
+```powershell
+docker compose up -d
+```
 
-### Option B (prod-like Docker) : infra interne + backend en container
+This starts:
 
-`docker-compose.prod.yml` lance **uniquement l’infra** (Mongo + Redis) sur un réseau `internal: true` (donc **inaccessible depuis l’host**).
+- MongoDB on `127.0.0.1:27017`
+- Redis on `127.0.0.1:6379`
 
-Tu as 2 choix cohérents :
-- Ajouter un service `backend` dans `docker-compose.prod.yml` (nécessite un `Dockerfile` backend).
-- Ou garder `docker-compose.prod.yml` “infra-only” et lancer le backend dans le même réseau Docker via un compose additionnel (à ajouter plus tard).
+The local Mongo setup initializes a single-node replica set `rs0`.
 
----
+### Backend setup
 
-## MongoDB replica set (transactions)
+```powershell
+cd backend
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+playwright install chromium
+python -m spacy download fr_core_news_md
+copy .env.example .env
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
 
-Le projet utilise des transactions MongoDB pour écrire “latest + history” de manière atomique.
+Recommended local backend values:
 
-Pré-requis :
-- MongoDB doit être en **replica set** (même en single-node).
+```env
+MONGO_URI=mongodb://root:rootpassword@localhost:27017/?authSource=admin&replicaSet=rs0
+MONGO_DB=seo_optimizer
+REDIS_URL=redis://127.0.0.1:6379/0
+FRONTEND_BASE_URL=http://localhost:3000
+ENV=development
+```
 
-En local :
-- `docker-compose.yml` démarre MongoDB en replica set `rs0`.
+`127.0.0.1` is preferred over `localhost` for Redis on Windows to avoid IPv6 and Docker Desktop resolution issues.
 
-Vérification :
-- `GET /health` doit renvoyer `"mongo": "ok"`.
+### Frontend setup
 
----
+```powershell
+cd frontend
+pnpm install
+pnpm dev
+```
 
-## Smoke check après déploiement
+Optional frontend env:
 
-1. `GET /health` → `mongo=ok`, `redis=ok`
-2. Flow complet :
-   - signup → create project → bootstrap → extract → audit → actions prioritized
-3. DevTools Network : vérifier `X-Request-Id` sur réponses `200`, `401/403`, `422` et `OPTIONS`.
+```env
+NEXT_PUBLIC_LANDING_ONLY=false
+RESEND_API_KEY=
+CONTACT_TO_EMAIL=
+CONTACT_FROM_EMAIL=onboarding@resend.dev
+```
+
+The frontend runs on `http://localhost:3000`.
+
+## 3. Backend environment checklist
+
+Important backend variables:
+
+### Required
+
+- `MONGO_URI`
+- `MONGO_DB`
+- `JWT_SECRET_KEY`
+- `ENV`
+- `FRONTEND_BASE_URL`
+
+### Strongly recommended
+
+- `REDIS_URL`
+- `ALLOWED_ORIGINS`
+- `TOKEN_ENCRYPTION_KEY`
+
+### Google OAuth
+
+- `GOOGLE_CLIENT_ID`
+- `GOOGLE_CLIENT_SECRET`
+- `GOOGLE_REDIRECT_URI`
+
+### Crawl tuning
+
+- `CRAWL_FETCH_TIMEOUT_SECONDS`
+- `CRAWL_ROBOTS_TIMEOUT_SECONDS`
+- `CRAWL_POLITENESS_DELAY_MS`
+- `CRAWL_HTTP_MAX_CONNECTIONS`
+- `CRAWL_HTTP_MAX_KEEPALIVE_CONNECTIONS`
+- `CRAWL_HTTP_RETRY_STATUSES`
+- `CRAWL_CIRCUIT_BREAKER_ENABLED`
+
+### GEO and AI
+
+- `LLM_PROVIDER`
+- `OLLAMA_BASE_URL`
+- `OLLAMA_MODEL`
+- `SPACY_MODEL`
+- `EMBEDDING_PROVIDER`
+- `EMBEDDING_MODEL`
+- `MAX_PROMPT_TEST_PAGES`
+
+### CMS limits
+
+- `CMS_WP_RATE_LIMIT_RPM`
+
+## 4. Frontend environment checklist
+
+Important frontend variables:
+
+- `NEXT_PUBLIC_LANDING_ONLY`
+- `RESEND_API_KEY`
+- `CONTACT_TO_EMAIL`
+- `CONTACT_FROM_EMAIL`
+- `NEXT_PUBLIC_API_BASE_URL` when the backend is not on `http://127.0.0.1:8000`
+
+## 5. Startup behavior to account for
+
+When the backend boots, it does more than start HTTP routes. It can also:
+
+- ensure indexes
+- clean zombie executions
+- fail stale crawl jobs
+- initialize Redis
+- start the crawl worker
+- start the schedule runner
+
+This matters in deployment because:
+
+- a valid queued crawl job may start shortly after boot
+- scheduled executions may resume after restart
+- Redis being down does not fully stop the app, but it reduces protections and resilience
+
+Health check:
+
+```text
+GET /health
+```
+
+Expected success shape:
+
+- `status=ok`
+- `mongo=ok`
+- `redis=ok` or a known degraded state
+
+## 6. Infra-only Docker profile
+
+`docker-compose.prod.yml` intentionally starts only:
+
+- MongoDB
+- Redis
+
+Both run on an internal Docker network.
+
+Use this profile when:
+
+- you already run backend and frontend elsewhere
+- you want infra containers isolated from the host
+- you are composing additional services in another stack
+
+Because the repo does not include a backend Dockerfile, you must supply your own service definition if you want a full containerized deployment from this repository.
+
+## 7. Early hosted deployment profile
+
+A practical early-production profile is:
+
+- backend on Render or another Python host
+- frontend on Vercel
+- managed MongoDB
+- managed Redis
+
+Recommended early-production defaults:
+
+```env
+ENV=production
+ALLOWED_ORIGINS=https://your-frontend-domain
+FRONTEND_BASE_URL=https://your-frontend-domain
+LLM_PROVIDER=none
+EMBEDDING_PROVIDER=none
+CRAWL_WORKER_ENABLED=1
+CRAWL_FETCH_TIMEOUT_SECONDS=12
+CRAWL_ROBOTS_TIMEOUT_SECONDS=3
+CRAWL_POLITENESS_DELAY_MS=250
+CRAWL_HTTP_MAX_CONNECTIONS=20
+CRAWL_HTTP_MAX_KEEPALIVE_CONNECTIONS=8
+MAX_PROMPT_TEST_PAGES=20
+CMS_WP_RATE_LIMIT_RPM=30
+```
+
+This profile prioritizes uptime and predictable memory usage over maximum crawl depth or model quality.
+
+## 8. Production caveats
+
+Current repo reality:
+
+- the frontend auth model still uses `localStorage`, not secure cookies
+- CMS execution support exists, but it is CMS-specific and not uniform across all action types
+- WordPress support is currently the most mature execution path
+- some GEO flows are still recommendation-first rather than auto-apply
+
+Do not market the current platform as universal multi-CMS auto-apply.
+
+## 9. Smoke test checklist
+
+After deployment, validate at least:
+
+1. `GET /health`
+2. signup -> login -> create project
+3. onboarding quick scan
+4. crawl job creation and status polling
+5. dashboard load for the selected project
+6. Google OAuth round trip if enabled
+7. CMS connect -> sync -> mappings -> preview
+8. dry-run -> apply or schedule -> rollback on a supported CMS path
+
+## 10. Related docs
+
+- `README.md`
+- `docs/architecture.md`
+- `docs/production-early-and-scale.md`
+- `docs/NEXT_STEPS.md`

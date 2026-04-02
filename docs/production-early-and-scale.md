@@ -1,118 +1,159 @@
-# Production Early (Free Tier) -> Scale Plan
+# Early Production and Scale Plan
 
-This document summarizes the current platform state in early production mode (Render free tier + Vercel), known limits, and the concrete path to scale on stronger infrastructure.
+Updated for the current repository state in April 2026.
 
----
+This document describes a realistic early-production profile for SmartGEO and the path to scale it further.
 
-## 1) What is already implemented
+## 1. What is already implemented in the codebase
 
 ### Backend
-- FastAPI deployed on Render.
-- MongoDB Atlas connected on `seo_optimizer_prod`.
-- Redis Render connected (rate limiting + job coordination).
-- Sprint 6/7 endpoints active:
-  - Crawl jobs + onboarding quick-scan.
-  - GEO (`/geo/overview`, `/geo/pages`, `/geo/opportunities`, page detail).
-  - Connections:
-    - Google Search Console OAuth + status/properties/connect/sync/disconnect.
-    - WordPress CMS read-only + mappings + preview.
-- Embeddings robustness hardened:
-  - hash fallback when provider is disabled or model unavailable.
-  - runtime guard on `model.encode(...)`.
+
+- FastAPI API with JWT auth and multi-tenant project isolation
+- onboarding quick scan
+- crawl jobs with queue, worker, cancel flow, error tracking, and URL discovery views
+- layered fetch pipeline: `httpx`, `curl_cffi`, Playwright fallback
+- SEO extraction, audits, action payload generation, and priority scoring
+- GEO stack: NLP signals, embeddings, prompt testing, GEO scoring, GEO action generation
+- Google Search Console OAuth, property connect, sync, and status endpoints
+- CMS connections for WordPress, Shopify, and PrestaShop
+- execution engine with dry-run, apply, schedule, rollback, and timeline
 
 ### Frontend
-- Landing page and dashboard deployable on Vercel.
-- New dashboard sections: AI Visibility, Site Scan, Connections, Deploy.
-- Connections UI wired to backend (GSC + WordPress CMS).
-- `Contact Sales` and `Request Demo` pages added.
-- Dashboard wording simplified (business-facing, less technical).
 
----
+- landing page plus auth, onboarding, dashboard, and contact page
+- dashboard sections for AI Visibility, Site Scan, Connections, and Publish
+- project switcher and project-scoped dashboard data loading
+- GSC and CMS connection UI
+- execution dialogs for dry-run, apply, schedule, rollback, and history
 
-## 2) Current limits (early mode / free tier)
+### Integrations outside the web app
 
-- Render free tier has **512 MB RAM** -> heavy crawls may trigger restart.
-- Some ecommerce sites return `403`/WAF challenges (Cloudflare, bot protection).
-- Full NLP/GEO stack (spaCy + sentence-transformers + LLM) is too expensive on low memory.
-- Crawl performance is intentionally throttled for stability.
-- Some dashboard views still rely on projected or mock-like data.
-- Deploy tab is mainly product simulation (no real CMS auto-apply yet).
+- browser collector extension for difficult-to-fetch pages
+- WordPress Companion for FAQ rendering and matching JSON-LD on supported WordPress resources
 
----
+## 2. What is still limited in early production
 
-## 3) Recommended stable preset for free tier
+- low-memory hosts can struggle when crawl, parsing, embeddings, and prompt testing overlap
+- some ecommerce or protected domains still return `403`, WAF challenges, or anti-bot responses
+- not every CMS/action combination is executable yet
+- WordPress is the most mature CMS path today
+- some GEO actions are still recommendation-first instead of auto-apply
+- frontend auth is still `localStorage`-based rather than cookie/session hardened
 
-Keep these backend variables on Render:
+Important product accuracy notes:
 
-- `WEB_CONCURRENCY=1`
-- `CRAWL_WORKER_ENABLED=1`
-- `LLM_PROVIDER=none`
-- `EMBEDDING_PROVIDER=none`
-- `CRAWL_FETCH_TIMEOUT_SECONDS=12`
-- `CRAWL_ROBOTS_TIMEOUT_SECONDS=3`
-- `CRAWL_POLITENESS_DELAY_MS=250`
-- `CRAWL_HTTP_MAX_CONNECTIONS=20`
-- `CRAWL_HTTP_MAX_KEEPALIVE_CONNECTIONS=8`
-- `CRAWL_HTTP_RETRY_STATUSES=403,429,503`
-- `MAX_PROMPT_TEST_PAGES=20`
-- `CMS_WP_RATE_LIMIT_RPM=30`
+- `ADD_FAQ_SCHEMA` is recommendation-capable across sites, but auto-apply is currently WordPress Companion-first
+- `ADD_ALT_TEXT` execution is WordPress and WooCommerce-first, not universal
+- the Publish tab is real, but support is intentionally narrower than a full universal deploy system
 
-Goal: maximize uptime and avoid OOM/restarts.
+## 3. Recommended stable preset for small hosted deployments
 
----
+Use a conservative profile first:
 
-## 4) Scale roadmap (stronger server)
+```env
+ENV=production
+WEB_CONCURRENCY=1
+CRAWL_WORKER_ENABLED=1
+LLM_PROVIDER=none
+EMBEDDING_PROVIDER=none
+CRAWL_FETCH_TIMEOUT_SECONDS=12
+CRAWL_ROBOTS_TIMEOUT_SECONDS=3
+CRAWL_POLITENESS_DELAY_MS=250
+CRAWL_HTTP_MAX_CONNECTIONS=20
+CRAWL_HTTP_MAX_KEEPALIVE_CONNECTIONS=8
+CRAWL_HTTP_RETRY_STATUSES=403,429,503
+MAX_PROMPT_TEST_PAGES=20
+CMS_WP_RATE_LIMIT_RPM=30
+```
 
-### Phase A - Infrastructure
-- Move backend to instance >= 2 GB RAM.
-- Split API and crawl worker into separate services.
-- Keep dedicated Redis.
-- Upgrade Mongo Atlas tier (connections + performance).
-- Add monitoring (latency, memory, errors, job backlog).
+Goal:
 
-### Phase B - Crawl execution
-- Keep strict scan budgets (max URLs, depth, discovery budget).
-- Improve crawl observability:
-  - memory logs per step,
-  - fetch error logs by domain/source.
-- Tune concurrency by customer plan (free/pro/enterprise).
+- maximize uptime
+- avoid memory spikes
+- keep the crawl worker responsive
+- preserve the product demo and validation flow
 
-### Phase C - Full NLP/GEO
-- Re-enable:
+## 4. Suggested early-production hosting shape
+
+A practical setup is:
+
+- frontend on Vercel or equivalent
+- backend on a Python host such as Render, Railway, Fly.io, or a VM
+- managed MongoDB
+- managed Redis
+
+Recommended operational split as load grows:
+
+1. API process
+2. crawl worker process
+3. schedule runner process
+
+Today the repo starts worker and scheduler from the API process. That is acceptable for early deployments, but it is not the long-term scale shape.
+
+## 5. Scale roadmap
+
+### Phase A: infra hardening
+
+- move to instances with at least 2 GB RAM
+- separate API, crawl worker, and scheduler
+- keep dedicated Redis
+- upgrade Mongo tier for connection count and performance
+- add structured monitoring for latency, memory, queue depth, and execution failures
+
+### Phase B: crawl throughput
+
+- keep strict crawl budgets by plan
+- improve observability for fetch source, error class, and protected-host behavior
+- tune concurrency per customer tier instead of globally
+- isolate the heaviest domains and retry patterns
+
+### Phase C: full GEO quality
+
+- re-enable embeddings with a real model:
   - `EMBEDDING_PROVIDER=auto`
-  - final embedding model.
-- Pre-install NLP models (no runtime download).
-- Keep fallback paths to prevent runtime crashes.
+  - `EMBEDDING_MODEL=all-MiniLM-L6-v2` or another validated model
+- keep LLM fallback paths for environments where inference is unavailable
+- preinstall NLP and browser dependencies instead of downloading at runtime
 
-### Phase D - Product
-- Replace remaining mock/projected values with real data (GSC/DB).
-- Add GA4 integration if revenue/conversion tracking is priority.
-- Implement real CMS deploy flow (apply + rollback + audit trail) in dedicated sprint.
+### Phase D: product completeness
 
----
+- replace remaining derived or partial dashboard values with fully sourced live data where needed
+- extend execution coverage beyond the current WordPress-first strengths
+- add richer capability reporting per CMS and per action type
+- harden auth toward cookie/session-based production security
 
-## 5) Pre-scale checklist
+## 6. Pre-scale validation checklist
 
-1. `GET /health` returns `mongo=ok` and `redis=ok`.
-2. Full onboarding tested on multiple domains.
-3. Manual crawl tested without instance restart.
-4. Google OAuth tested end-to-end (authorize -> callback -> sync).
-5. WordPress CMS tested (connect -> sync -> mappings -> preview).
-6. Logs checked: no repeated 429 loops, no OOM, no fatal repeating errors.
+Before increasing traffic or opening wider access, validate:
 
----
+1. `GET /health` returns stable Mongo and Redis status
+2. onboarding works on multiple domains
+3. crawl jobs complete without host restarts
+4. Google OAuth works end to end
+5. CMS connect -> sync -> mappings -> preview works on supported providers
+6. dry-run -> apply or schedule -> rollback works on a real supported CMS path
+7. logs show no repeated 429 loops, repeated OOM behavior, or fatal retry storms
 
-## 6) Risks to monitor
+## 7. Risks to monitor
 
-- OOM when crawl + parsing + NLP run together on low memory.
-- High 403 rate on protected domains.
-- URL normalization mismatches between crawl output and GSC data.
-- UX regressions when frontend expects data not fully wired in backend.
+- OOM when crawl, NLP, embeddings, and prompt testing overlap
+- high 403 and WAF rates on protected domains
+- URL normalization mismatches between crawl output and GSC data
+- product messaging drifting beyond actual execution support
+- frontend/backend contract drift in dashboard tabs
 
----
+## 8. Summary
 
-## 7) Execution summary
+Current best description of the platform:
 
-- **Now**: stable early production mode, optimized for demos and validation.
-- **Next**: split API/worker + increase RAM + re-enable full NLP/GEO + remove remaining mocks.
-- **Expected outcome**: robust and scalable SaaS foundation for multi-tenant usage.
+- solid early-production foundation
+- strongest on WordPress execution paths
+- real crawl, GEO, connection, and execution workflows already present
+- not yet a fully uniform multi-CMS execution platform
+
+Recommended next move:
+
+- split runtime responsibilities
+- add monitoring
+- scale memory and infra
+- extend execution support with the same conservative product accuracy reflected in `docs/NEXT_STEPS.md`

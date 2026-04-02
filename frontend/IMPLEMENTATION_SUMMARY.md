@@ -1,206 +1,254 @@
-# Real Authentication & Project Management - Implementation Summary
+# Frontend Implementation Summary
 
-## What Was Implemented
+Updated for the current repository state in April 2026.
 
-A complete real authentication and per-user project management system has been implemented. Users can now sign up, log in, create websites (projects), and see dashboard data scoped to their selected project.
+## Overview
 
-## Quick Start
+The frontend is now much broader than the original auth-only milestone. It is a full SmartGEO web app built with:
 
-### For Frontend Development
-1. Run the Next.js app: `npm run dev`
-2. Backend should be running at `http://127.0.0.1:8000` or set `NEXT_PUBLIC_API_BASE_URL`
-3. Visit http://localhost:3000/signup to create an account
-4. Login and add your first website
-5. Dashboard will show analytics for that project only
+- Next.js 16
+- React 19
+- TypeScript
+- Tailwind CSS 4
+- Radix UI primitives
+- Recharts
 
-### For Backend Integration
-Make sure these endpoints exist and work:
+The app is mostly client-side and talks directly to the FastAPI backend through typed fetch helpers in `frontend/lib/`.
 
-**Auth Endpoints**:
-- `POST /auth/signup` → `{ access_token, user }`
-- `POST /auth/login` → `{ access_token, user }`
+## Main routes
 
-**Project Endpoints**:
-- `POST /projects` → `{ id, name, base_url }`
+- `/`
+- `/login`
+- `/signup`
+- `/onboarding`
+- `/dashboard`
+- `/contact`
 
-**Data Endpoints** (all accept `?project_id=...` parameter):
-- `GET /actions/prioritized?project_id=...`
-- All other dashboard endpoints
+Global layout and styling entrypoints:
 
-## Files Created (3 new)
+- `frontend/app/layout.tsx`
+- `frontend/app/globals.css`
 
-| File | Purpose |
-|------|---------|
-| `/lib/auth.ts` | Client-side token/user/project management helpers |
-| `/app/signup/page.tsx` | User registration with backend integration |
-| `/app/onboarding/page.tsx` | Project/website creation page |
+## Session model
 
-## Files Updated (8 modified)
+The current frontend auth model is still simple and local:
 
-| File | Changes |
-|------|---------|
-| `/lib/api-client.ts` | Auto-inject Authorization header with JWT token |
-| `/app/login/page.tsx` | Real backend login (was demo, now calls `/auth/login`) |
-| `/app/dashboard/page.tsx` | Auth guards + pass projectId to all tabs |
-| `/components/dashboard-overview-tab.tsx` | Accept projectId prop + include in API calls |
-| `/components/dashboard-actions-tab.tsx` | Accept projectId prop + include in API calls |
-| `/components/dashboard-audit-tab.tsx` | Accept projectId prop + include in API calls |
-| `/components/dashboard-insights-tab.tsx` | Accept projectId prop + include in API calls |
-| `/components/header.tsx` | Already had login/trial links (no changes needed) |
+- token stored in `seo_token`
+- user stored in `seo_user`
+- selected project stored in `seo_project_id`
 
-## Key Features
+These helpers live in:
 
-✅ **Real Sign Up** → Creates account on backend  
-✅ **Real Login** → JWT token issued and stored locally  
-✅ **Project Creation** → Create multiple websites/projects  
-✅ **Project-Aware Dashboard** → Data filtered by project_id  
-✅ **Auth Guards** → Can't access dashboard without token + project  
-✅ **Auto-Redirect** → Smart routing based on auth state  
-✅ **Logout** → Clears all local data  
+- `frontend/lib/auth.ts`
 
-## Data Flow
+This works well for local development and early product iteration, but it is not yet the final hardened production session model.
 
+## API layer
+
+All main backend calls go through:
+
+- `frontend/lib/api-client.ts`
+
+This wrapper:
+
+- prefixes requests with `NEXT_PUBLIC_API_BASE_URL` when provided
+- injects the JWT bearer token
+- handles timeouts
+- can auto-logout on `401`
+
+Domain-specific API helpers:
+
+- `frontend/lib/crawl-api.ts`
+- `frontend/lib/geo-api.ts`
+- `frontend/lib/connections-api.ts`
+- `frontend/lib/executions-api.ts`
+
+## Product flows implemented in the frontend
+
+### Auth and onboarding
+
+- signup calls `/auth/signup`
+- login calls `/auth/login`
+- onboarding creates a project with `/projects`
+- onboarding triggers quick scan with `/projects/{project_id}/quick-scan`
+- onboarding polls `/projects/{project_id}/onboarding-status`
+
+Important files:
+
+- `frontend/app/login/page.tsx`
+- `frontend/app/signup/page.tsx`
+- `frontend/app/onboarding/page.tsx`
+- `frontend/components/onboarding-steps.tsx`
+- `frontend/components/quick-scan-progress.tsx`
+
+### Dashboard shell
+
+The real center of the frontend is:
+
+- `frontend/components/dashboard-content.tsx`
+
+It is responsible for:
+
+- auth and selected-project checks
+- project loading and switching
+- tab routing through the `tab` query param
+- single-action approve and reject flows
+- batch approve and reject flows
+- opening the action detail drawer
+
+Sidebar and project switching:
+
+- `frontend/components/dashboard-sidebar.tsx`
+- `frontend/components/project-switcher.tsx`
+
+## Dashboard sections
+
+### Summary
+
+- `frontend/components/dashboard-overview-tab.tsx`
+
+Uses project-scoped stats and prioritized actions to render the top-level health and opportunity view.
+
+### Recommendations
+
+- `frontend/components/dashboard-actions-tab.tsx`
+- `frontend/components/dashboard-action-drawer.tsx`
+
+Supports filtering, search, grouping, pagination, and batch operations on recommended actions.
+
+### Site Issues
+
+- `frontend/components/dashboard-audit-tab.tsx`
+
+Combines audit summary and action context to highlight issue severity and impact.
+
+### Performance
+
+- `frontend/components/dashboard-insights-tab.tsx`
+
+Shows traffic and visibility metrics, top pages, and click-through opportunities.
+
+### AI Visibility
+
+- `frontend/components/geo-overview-tab.tsx`
+- `frontend/components/geo-page-detail.tsx`
+- `frontend/components/geo-opportunities-table.tsx`
+- `frontend/components/geo-radar-chart.tsx`
+
+Shows GEO overview metrics, page details, and AI-focused opportunities.
+
+### Pages
+
+- `frontend/components/dashboard-pages-tab.tsx`
+
+Rebuilds page-level summaries by combining pages, audits, and scoped actions on the client.
+
+### Site Scan
+
+- `frontend/components/dashboard-crawl-tab.tsx`
+- `frontend/components/crawl-start-scan-form.tsx`
+- `frontend/components/crawl-job-table.tsx`
+- `frontend/components/crawl-job-drawer.tsx`
+- `frontend/components/crawl-urls-tab.tsx`
+- `frontend/components/crawl-errors-tab.tsx`
+
+Supports scan creation, job listing, detail views, discovered URLs, and crawl errors.
+
+### Connections
+
+- `frontend/components/dashboard-connections-tab.tsx`
+- `frontend/components/gsc-connection-card.tsx`
+- `frontend/components/cms-connection-card.tsx`
+- `frontend/components/cms-mappings-table.tsx`
+- `frontend/components/cms-preview-drawer.tsx`
+
+Supports Google Search Console and CMS connection workflows.
+
+### Publish
+
+- `frontend/components/dashboard-deploy-tab.tsx`
+- `frontend/components/execute-actions-dialog.tsx`
+- `frontend/components/execution-timeline.tsx`
+- `frontend/components/rollback-dialog.tsx`
+- `frontend/components/schedule-dialog.tsx`
+- `frontend/components/impact-estimate-card.tsx`
+
+Supports dry-run, impact estimate, apply now, schedule, rollback, and execution history for supported action/CMS paths.
+
+## Marketing and public pages
+
+Landing page sections:
+
+- `frontend/components/header.tsx`
+- `frontend/components/hero-section.tsx`
+- `frontend/components/search-everywhere-section.tsx`
+- `frontend/components/proof-section.tsx`
+- `frontend/components/how-it-works-section.tsx`
+- `frontend/components/dashboard-mockup.tsx`
+- `frontend/components/ai-section.tsx`
+- `frontend/components/integrations-section.tsx`
+- `frontend/components/pricing-section.tsx`
+- `frontend/components/faq-section.tsx`
+- `frontend/components/footer.tsx`
+
+Contact page:
+
+- `frontend/app/contact/page.tsx`
+- `frontend/components/contact-page-content.tsx`
+- `frontend/components/contact-form.tsx`
+- `frontend/app/api/contact/route.ts`
+
+## Feature flags and routing notes
+
+`frontend/proxy.ts` supports a simple landing-only mode:
+
+- when `NEXT_PUBLIC_LANDING_ONLY=true`, non-public routes are redirected to `/`
+- this is useful for demo or marketing-only deployments
+
+## Current architectural characteristics
+
+The frontend intentionally favors simplicity:
+
+- no React Query or SWR global cache layer
+- no centralized client state library
+- fetches are usually done per tab with `useEffect`
+- several dashboard views derive aggregates client-side from backend data
+
+This keeps the code easy to follow, but it also means:
+
+- some data loading logic is duplicated across tabs
+- cross-tab caching is minimal
+- the frontend depends heavily on stable backend response contracts
+
+## Current limitations
+
+- auth is still `localStorage`-based
+- some dashboard values are still partly derived on the client
+- not every CMS/action combination is executable yet
+- WordPress remains the most mature execution path
+
+## Quality checks
+
+Use these from the repository root:
+
+```powershell
+pnpm -C frontend lint
+pnpm -C frontend build
 ```
-User Signs Up
-    ↓
-Backend creates user, issues JWT
-    ↓
-Token + user stored in localStorage
-    ↓
-Redirect to /onboarding
-    ↓
-User creates project (website)
-    ↓
-project_id stored in localStorage
-    ↓
-Redirect to /dashboard
-    ↓
-Dashboard requests /actions/prioritized?project_id=xxx
-    ↓
-User sees only their project's data
-```
 
-## Minimal Code Changes
+## Most important files to read first
 
-All changes follow the "incremental" principle:
-
-- ✅ Only updated what was necessary
-- ✅ Kept existing UI/layout as-is
-- ✅ No redesigns or large refactors
-- ✅ Used existing components and patterns
-- ✅ Backward compatible (existing API helper still works)
-
-## Testing Checklist
-
-- [ ] Can sign up with new email
-- [ ] Can log in with created credentials
-- [ ] Redirected to onboarding after login
-- [ ] Can create a project/website
-- [ ] Redirected to dashboard after project creation
-- [ ] Dashboard shows project-specific data
-- [ ] Logout clears all data and goes to login
-- [ ] Can't access dashboard without token
-- [ ] Can't access dashboard without project
-
-## Known Limitations & Future Work
-
-- No "Change Website" button yet (can manually edit `seo_project_id` in DevTools or add to Settings page)
-- No multi-project switcher UI (logic is in place, just needs UI)
-- No password reset flow
-- No email verification
-- Tokens stored in localStorage (consider upgrading to secure cookies for production)
-
-## Integration Checklist
-
-Before going live, ensure backend has:
-
-- [ ] User table with name, email, password (hashed)
-- [ ] Projects table with user_id, name, base_url
-- [ ] Auth endpoints returning JWT tokens
-- [ ] All data endpoints accept and filter by project_id
-- [ ] Row-level security or permission checks on backend
-- [ ] API documentation for all endpoints
-
-## File-by-File Summary
-
-### New Files
-
-**`/lib/auth.ts` (81 lines)**
-- Simple client-side helpers for token/user/project management
-- No external dependencies, just localStorage
-- Safe guards for SSR (checks if window exists)
-
-**`/app/signup/page.tsx` (new)**
-- Clean form with validation
-- Calls `POST /auth/signup`
-- Stores token and user
-- Redirects to onboarding
-
-**`/app/onboarding/page.tsx` (217 lines)**
-- Website name + URL form
-- URL validation and normalization
-- Calls `POST /projects`
-- Stores project_id
-- Shows current user + logout option
-- Redirects to dashboard
-
-### Modified Files
-
-**`/lib/api-client.ts` (+15 lines)**
-- Added `getToken()` call in fetch function
-- Auto-includes Authorization header
-- No breaking changes to existing API
-
-**`/app/login/page.tsx` (refactored)**
-- Removed demo mode logic
-- Added real backend call to `/auth/login`
-- Auto-redirect if already authenticated
-- Fixed error handling
-
-**`/app/dashboard/page.tsx` (refactored)**
-- Added auth + project guards
-- Passes projectId to all tab components
-- Uses auth helper instead of localStorage directly
-- Added handleChangeWebsite function
-
-**Dashboard Tabs (4 files)**
-- Each accepts `projectId` prop
-- Includes `project_id` in all API calls
-- Added projectId to useEffect dependencies
-- No other logic changes
-
-## File Locations Quick Reference
-
-```
-/
-├── lib/
-│   ├── auth.ts                           [NEW]
-│   └── api-client.ts                     [UPDATED]
-├── app/
-│   ├── signup/
-│   │   └── page.tsx                      [NEW]
-│   ├── login/
-│   │   └── page.tsx                      [UPDATED]
-│   ├── onboarding/
-│   │   └── page.tsx                      [NEW]
-│   └── dashboard/
-│       └── page.tsx                      [UPDATED]
-├── components/
-│   ├── header.tsx                        [NO CHANGE - already has login links]
-│   ├── dashboard-overview-tab.tsx        [UPDATED]
-│   ├── dashboard-actions-tab.tsx         [UPDATED]
-│   ├── dashboard-audit-tab.tsx           [UPDATED]
-│   └── dashboard-insights-tab.tsx        [UPDATED]
-├── AUTHENTICATION_GUIDE.md               [NEW]
-└── IMPLEMENTATION_SUMMARY.md             [NEW]
-```
-
-## Next Steps
-
-1. **Backend Integration**: Ensure all 3 auth endpoints work
-2. **Testing**: Test signup → login → onboarding → dashboard flow
-3. **UI Enhancements**: Add "Change Website" button (route to `/onboarding`)
-4. **Settings Page**: Add account/project management
-5. **Production**: Upgrade to secure cookies, add password reset, etc.
-
-All code is ready to go - just connect to a working backend!
+- `frontend/app/layout.tsx`
+- `frontend/app/dashboard/page.tsx`
+- `frontend/app/onboarding/page.tsx`
+- `frontend/components/dashboard-content.tsx`
+- `frontend/components/dashboard-sidebar.tsx`
+- `frontend/components/dashboard-overview-tab.tsx`
+- `frontend/components/dashboard-actions-tab.tsx`
+- `frontend/components/dashboard-pages-tab.tsx`
+- `frontend/components/dashboard-crawl-tab.tsx`
+- `frontend/components/geo-overview-tab.tsx`
+- `frontend/components/dashboard-connections-tab.tsx`
+- `frontend/components/dashboard-deploy-tab.tsx`
+- `frontend/lib/api-client.ts`
+- `frontend/lib/auth.ts`

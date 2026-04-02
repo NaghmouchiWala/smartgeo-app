@@ -1,446 +1,351 @@
-﻿# Architecture du systeme 1Click SEO
-
-## Vue d'ensemble
-Plateforme SaaS multi-tenant d'automatisation SEO avec approche progressive par sprints. Architecture full-stack moderne avec sÃ©paration backend/frontend et isolation complÃ¨te des projets utilisateur.
-
-**Statut actuel:** Sprint 5 termine - Application production-ready avec auth, multi-tenant, crawl jobs N-pages et dashboard.
-
----
-
-## ðŸ—ï¸ Architecture Globale
-
-```
-â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-â”‚                    Frontend (Next.js)                        â”‚
-â”‚  â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”  â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”  â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”  â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”  â”‚
-â”‚  â”‚  Landing â”‚  â”‚   Auth   â”‚  â”‚ Onboardingâ”‚  â”‚ Dashboardâ”‚  â”‚
-â”‚  â”‚   Page   â”‚  â”‚Pages (JWT)â”‚  â”‚ Bootstrap â”‚  â”‚ 4 Tabs   â”‚  â”‚
-â”‚  â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜  â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜  â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜  â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜  â”‚
-â”‚         â”‚              â”‚              â”‚              â”‚       â”‚
-â”‚         â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜       â”‚
-â”‚                           â”‚                                   â”‚
-â”‚                    localStorage Auth                          â”‚
-â”‚                    (token, user, project_id)                  â”‚
-â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
-                            â”‚ HTTP REST API
-â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-â”‚              Backend (FastAPI + Python 3.12)                 â”‚
-â”‚  â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”   â”‚
-â”‚  â”‚              API Routes (JWT Protected)               â”‚   â”‚
-â”‚  â”‚  /auth  /projects  /pages  /actions  /audit  /gsc  /crawl-jobs   â”‚   â”‚
-â”‚  â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜   â”‚
-â”‚                            â”‚                                  â”‚
-â”‚  â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”   â”‚
-â”‚  â”‚                  Services Layer                       â”‚   â”‚
-â”‚  â”‚  â€¢ auth.py (JWT + bcrypt)                            â”‚   â”‚
-â”‚  â”‚  â€¢ projects.py (multi-tenant CRUD)                   â”‚   â”‚
-â”‚  â”‚  â€¢ pages.py (ingestion + DuplicateUrlError)          â”‚   â”‚
-â”‚  â”‚  â€¢ extractors/html_seo.py (30+ features)             â”‚   â”‚
-â”‚  â”‚  â€¢ audit_engine.py (14+ rules)                       â”‚   â”‚
-â”‚  â”‚  â€¢ audit_rules.py (issue detection)                  â”‚   â”‚
-â”‚  â”‚  â€¢ priority_scorer.py (ROI scoring)                  â”‚   â”‚
-â”‚  â”‚  â€¢ actions.py (workflow PROPOSED/APPROVED/REJECTED/APPLIED) â”‚   â”‚
-â”‚  â”‚  â€¢ gsc.py (metrics storage)                          â”‚   â”‚
-â”‚  â”‚  â€¢ utils.py (URL normalization)                      â”‚   â”‚
-â”‚  â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜   â”‚
-â”‚                            â”‚                                  â”‚
-â”‚  â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”   â”‚
-â”‚  â”‚                  Models Layer                         â”‚   â”‚
-â”‚  â”‚  â€¢ page.py (Page + debug fields)                     â”‚   â”‚
-â”‚  â”‚  â€¢ schemas.py (Pydantic validators)                  â”‚   â”‚
-â”‚  â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¬â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜   â”‚
-â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”¼â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
-                             â”‚
-â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”´â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
-â”‚                MongoDB 7 (Docker)                          â”‚
-â”‚  Collections:                                              â”‚
-â”‚  â€¢ users (auth, ownership)                                 â”‚
-â”‚  â€¢ projects (multi-tenant, base_url, owner_user_id)       â”‚
-â”‚  â€¢ pages (html, url, normalized, project_id)              â”‚
-â”‚  â€¢ page_features (extracted SEO signals)                  â”‚
-â”‚  â€¢ page_audits (score, issues, score_breakdown)           â”‚
-â”‚  â€¢ actions (type, payload, priority_score)                â”‚
-â”‚  â€¢ gsc_metrics_latest (current metrics)                   â”‚
-â”‚  â€¢ gsc_metrics_history (time series)                      â”‚
-â”‚                                                            â”‚
-â”‚  Indexes (multi-tenant safe):                             â”‚
-â”‚  â€¢ ux_pages_project_id_url (compound unique)              â”‚
-â”‚  â€¢ ix_pages_project_id_created_at_desc                    â”‚
-â”‚  â€¢ ix_actions_project_status_updated_at_desc       â”‚
-â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
-```
-
----
-
-## ðŸ“¦ Collections MongoDB (etat actuel Sprint 5)
-
-### users
-```json
-{
-  "_id": ObjectId,
-  "email": "user@example.com",
-  "name": "John Doe",
-  "hashed_password": "bcrypt_hash",
-  "created_at": ISODate,
-  "updated_at": ISODate
-}
-```
-
-### projects
-```json
-{
-  "_id": ObjectId,
-  "name": "My E-commerce Site",
-  "base_url": "https://example.com",
-  "owner_user_id": ObjectId (ref users),
-  "created_at": ISODate,
-  "updated_at": ISODate
-}
-```
-
-> Clarification nomenclature: ce document decrit l'etat actuel (Sprint 5). Le plan Sprints 6-9 peut introduire un naming cible `_latest/_history` pour certaines collections, avec migration retro-compatible.
-
-### pages
-```json
-{
-  "_id": ObjectId,
-  "project_id": ObjectId (ref projects),
-  "url": "https://example.com/page",          // normalized
-  "url_requested": "https://example.com/page", // raw input
-  "url_fetched": "https://example.com/page",   // after redirects
-  "html": "<!DOCTYPE html>...",
-  "content_type": "text/html",
-  "content_length": 12345,
-  "created_at": ISODate,
-  "updated_at": ISODate
-}
-```
-**Index:** `ux_pages_project_id_url` (unique compound)
-
-### page_features
-```json
-{
-  "_id": ObjectId,
-  "page_id": ObjectId (ref pages),
-  "url": "https://example.com/page",
-  "title": "Page Title",
-  "title_length": 25,
-  "meta_description": "...",
-  "h1": "Main Heading",
-  "h1_count": 1,
-  "images_total": 10,
-  "images_missing_alt": 2,
-  "word_count": 850,
-  "canonical": "https://example.com/page",
-  "jsonld_types": ["Product", "Organization"],
-  ...  // 30+ features
-}
-```
-
-### page_audits
-```json
-{
-  "_id": ObjectId,
-  "page_id": ObjectId (ref pages),
-  "url": "https://example.com/page",
-  "score": 82,
-  "score_breakdown": {
-    "base": 100,
-    "counted_by_severity": {"HIGH": 1, "MEDIUM": 0, "LOW": 1},
-    "penalty_total": 18
-  },
-  "issues": [
-    {
-      "code": "ADD_H1",
-      "severity": "HIGH",
-      "message": "Missing H1 heading",
-      "evidence": {...},
-      "fix_hint": "Add a single H1..."
-    }
-  ],
-  "actions": [...],  // voir actions
-  "engine_version": "1.0",
-  "created_at": ISODate
-}
-```
-
-### actions
-```json
-{
-  "_id": ObjectId,
-  "project_id": ObjectId (ref projects),
-  "page_id": ObjectId (ref pages),
-  "url": "https://example.com/page",
-  "type": "UPDATE_TITLE",
-  "status": "PROPOSED",  // PROPOSED | APPROVED | REJECTED | APPLIED
-  "payload": {
-    "current": "Old Title",
-    "proposed": "Better Title with Keywords"
-  },
-  "rationale": "Title is too short...",
-  "priority_score": 42.5,  // ROI-oriented (0-100)
-  "priority_raw": 4.25,
-  "gsc_metrics": {
-    "clicks": 150,
-    "impressions": 2500,
-    "position": 8.5
-  },
-  "created_at": ISODate,
-  "updated_at": ISODate
-}
-```
-**Index:** `ix_actions_project_status_updated_at_desc` (compound for sorted queries)
-
-### gsc_metrics_latest
-```json
-{
-  "_id": ObjectId,
-  "page_id": ObjectId (ref pages),
-  "url": "https://example.com/page",
-  "clicks": 150,
-  "impressions": 2500,
-  "ctr": 0.06,
-  "position": 8.5,
-  "metrics_date": ISODate("2026-01-30"),
-  "updated_at": ISODate
-}
-```
-
----
-
-## ðŸ”„ Pipeline SEO (Sprint 0-5)
-
-### 1. Ingestion
-**Endpoints:**
-- `POST /projects/{id}/bootstrap` â€” Fetch homepage + audit automatique
-- `POST /pages` â€” Ingestion manuelle d'URL
-
-**Process:**
-1. Fetch HTML avec httpx (User-Agent custom)
-2. Normalize URL (lowercase, remove default ports, handle IPv6)
-3. Store avec `(project_id, url)` unique constraint
-4. Track `url_requested`, `url_fetched`, `url` (normalized)
-
-### 2. Feature Extraction
-**Service:** `extractors/html_seo.py`
-
-**Signaux extraits (30+):**
-- Meta: title, description, charset, viewport, canonical, robots
-- Headings: h1, h2, h3 counts + content
-- Images: total count, missing alt ratio
-- Links: internal/external counts
-- JSON-LD: types, contexts, items count
-- OG/Twitter tags counts
-- Word count (de-noised)
-
-### 3. Audit Engine
-**Service:** `audit_engine.py` + `audit_rules.py`
-
-**RÃ¨gles implÃ©mentÃ©es (14+):**
-- Title: missing, too short (<15), too long (>60)
-- Meta description: missing, too short (<50), too long (>160)
-- H1: missing, multiple
-- Canonical: missing
-- Images: missing alt (ratio-based severity)
-- HTML lang: missing
-- Viewport: missing
-- Robots: noindex detection
-
-**Scoring:**
-- Base: 100
-- Penalties: HIGH=-15, MEDIUM=-7, LOW=-3
-- Caps per severity pour stabilitÃ©
-- Clamp [0, 100]
-
-### 4. Action Generation
-**Service:** `action_payloads.py`
-
-**Action types:**
-- UPDATE_TITLE
-- UPDATE_META_DESCRIPTION
-- ADD_H1
-- ADD_ALT_TEXT
-- SET_CANONICAL
-- SET_HTML_LANG
-- SET_VIEWPORT
-
-**Payload enrichment:**
-- DÃ©terministe (pas d'AI pour l'instant)
-- BasÃ© sur features extraites
-- Includes current/proposed values
-
-### 5. Priority Scoring
-**Service:** `priority_scorer.py`
-
-**Formule (avec GSC data):**
-```
-priority = normalize_0_100(
-  (log(clicks+1) + 0.5Ã—log(impressions+1)) Ã— opportunity Ã— severity Ã— ease
-)
-```
-
-**Fallback (sans GSC):**
-- HIGH severity â†’ 42.5 (range 35-50)
-- MEDIUM severity â†’ 27.5 (range 20-35)
-- LOW severity â†’ 15.0 (range 10-20)
-- ModulÃ© par ease_of_fix
-
-**Opportunity factor:**
-- Peaks at position 4-15 (quick wins zone)
-- Gaussian curve centered on position 8
-
----
-
-## ðŸ” Authentication & Multi-Tenant (Sprint 4-5)
-
-### JWT Flow
-1. **Signup:** POST /auth/signup â†’ bcrypt password + store user
-2. **Login:** POST /auth/login â†’ validate + JWT token (exp: 7 days)
-3. **Protected routes:** Middleware validates JWT + extracts user_id
-4. **Frontend:** localStorage (`seo_token`, `seo_user`, `seo_project_id`)
-
-### Multi-Tenant Isolation
-- Tous les endpoints filtrent par `project_id`
-- Indexes incluent `project_id` pour performance
-- Owner check: `project.owner_user_id == current_user.id`
-
----
-
-## ðŸŽ¨ Frontend (Sprint 4-5)
-
-**Stack:** Next.js 16 (App Router), React, TypeScript, TailwindCSS, shadcn/ui
-
-**Pages:**
-- `/` â€” Landing page avec hero, FAQ, pricing, how it works
-- `/login` â€” Connexion JWT
-- `/signup` â€” Inscription
-- `/onboarding` â€” CrÃ©ation projet + bootstrap automatique
-- `/dashboard` â€” tabs Overview, Actions, Audit, Insights, Crawl, Pages
-
-**Dashboard Tabs:**
-1. **Overview:** KPIs, priority distribution chart, actions by type, top 10 actions
-2. **Actions:** Liste filtrÃ©e (status), bulk operations, action drawer
-3. **Audit:** Issues par severity, breakdown par type
-4. **Insights:** Opportunites et signaux GSC agreges
-5. **Crawl:** Create/list/detail/cancel des crawl jobs + progression
-6. **Pages:** Vue pages (etat en cours d'enrichissement)
-
----
-
-## ðŸ› ï¸ URL Normalization
-
-**StratÃ©gie:** Conservative (prÃ©serve les diffÃ©rences significatives)
-
-**RÃ¨gles:**
-- Lowercase scheme + host
-- Remove default ports (`:80` pour http, `:443` pour https)
-- Remove trailing dot in hostname
-- Handle IPv6 brackets `[::1]`
-- Preserve explicit `http://`
-- Preserve query params, path case, userinfo
-
-**Semantic contract:**
-- `url` â†’ normalized (index key)
-- `url_requested` â†’ raw user input
-- `url_fetched` â†’ raw after HTTP redirects
-
----
-
-## Sprints Futurs
-
-### Sprint 6: NLP + GEO foundation
-- Signaux NLP (entites, topics, intent)
-- GEO metrics (answer-first, entities coverage, sourceability)
-- Prompt test harness offline
-- Priorisation GEO + SEO combinee
-
-### Sprint 7: External Connections (GSC OAuth + CMS Read)
-- Connexion OAuth Google Search Console
-- Connexions CMS en lecture (WordPress, Shopify, Prestashop)
-- Sync incremental des donnees de performance
-- Preview diff avant application
-
-### Sprint 8: Apply controle + rollback
-- Execution des actions APPROVED via connecteurs CMS
-- Journal d'execution + statuts
-- Rollback best-effort avec snapshot
-
-### Sprint 9: Scale / Ops / Billing
-- Quotas usage par plan
-- SLO/observabilite
-- Alerting et garde-fous couts
-
----
-
-## ðŸ“Š Performance & Scalability
-
-**Current capacity:**
-- Single-page bootstrap: ~3-5s (fetch + extract + audit)
-- Dashboard load: ~400ms (with cache)
-- Concurrent users: 50+ (single FastAPI worker)
-
-**Future optimizations:**
-- Horizontal scaling (multiple workers)
-- Redis cache pour features
-- CDN pour frontend static assets
-- Database read replicas
-
----
-
-## ðŸ”’ Security
-
-**Implemented (Sprint 4-5):**
-- âœ… Bcrypt password hashing (cost=12)
-- âœ… JWT with expiration (7 days)
-- âœ… Multi-tenant isolation (all queries filtered)
-- âœ… Input validation (Pydantic)
-- âœ… ObjectId validation
-
-**Future:**
-- OAuth Google Search Console
-- Token encryption + rotation
-- CMS apply/rollback audit log
-- Policy cookies HttpOnly (session mode)
-
----
-
-## ðŸ“ˆ Monitoring & Observability
-
-**Current:**
-- Python logging to stdout
-- MongoDB query logs
-
-**Future (Sprint 6+):**
-- Sentry pour error tracking
-- Prometheus + Grafana metrics
-- OpenTelemetry tracing
-- Uptime monitoring
-
----
-
-## ðŸš€ Deployment
-
-**Development:**
-- MongoDB via Docker Compose
-- Backend: uvicorn avec hot reload
-- Frontend: Next.js dev server
-
-**Production (future):**
-- Backend: Gunicorn + uvicorn workers
-- Frontend: Vercel ou self-hosted
-- MongoDB: MongoDB Atlas
-- Reverse proxy: Nginx
-- SSL: Let's Encrypt
-
----
-
-## ðŸ“š Documentation
-
-- [README.md](../README.md) â€” Installation & features overview
-- [Authentication Guide](../frontend/AUTHENTICATION_GUIDE.md) â€” JWT implementation
-- [Implementation Summary](../frontend/IMPLEMENTATION_SUMMARY.md) â€” Sprint 4 recap
-
----
-
-**Derniere mise a jour:** Fevrier 2026 (Sprint 5)
+# SmartGEO Architecture
 
+Updated for the current repository state in April 2026.
+
+## Overview
+
+SmartGEO is a multi-tenant SEO and GEO automation platform built around:
+
+- a FastAPI backend in `backend/`
+- a Next.js frontend in `frontend/`
+- MongoDB for product data and execution history
+- Redis for rate limiting and crawl resilience
+- optional external integrations such as Google Search Console and CMS providers
+
+The product flow is no longer limited to the old Sprint 4/5 scope. The running code now covers onboarding, crawl jobs, SEO extraction, audits, GEO signals, CMS connections, and controlled execution workflows.
+
+## System Layout
+
+### Frontend
+
+Main frontend entrypoints:
+
+- `frontend/app/layout.tsx`
+- `frontend/app/page.tsx`
+- `frontend/app/dashboard/page.tsx`
+- `frontend/components/dashboard-content.tsx`
+
+The frontend is mostly client-side and stores session state in `localStorage`:
+
+- `seo_token`
+- `seo_user`
+- `seo_project_id`
+
+Key product routes:
+
+- `/`
+- `/login`
+- `/signup`
+- `/onboarding`
+- `/dashboard`
+- `/contact`
+
+The dashboard shell orchestrates these sections:
+
+- Summary
+- Recommendations
+- Site Issues
+- Performance
+- AI Visibility
+- Pages
+- Site Scan
+- Connections
+- Publish
+
+### Backend
+
+Main backend entrypoint:
+
+- `backend/app/main.py`
+
+At startup the backend:
+
+- loads environment variables
+- ensures Mongo indexes
+- cleans zombie executions
+- cleans stale crawl jobs
+- initializes Redis if available
+- starts the crawl worker in an isolated thread
+- starts the schedule runner
+
+Primary API modules:
+
+- `backend/app/api/auth.py`
+- `backend/app/api/projects.py`
+- `backend/app/api/onboarding.py`
+- `backend/app/api/pages.py`
+- `backend/app/api/features.py`
+- `backend/app/api/audit.py`
+- `backend/app/api/actions.py`
+- `backend/app/api/dashboard.py`
+- `backend/app/api/crawl_jobs.py`
+- `backend/app/api/geo.py`
+- `backend/app/api/google_auth.py`
+- `backend/app/api/gsc.py`
+- `backend/app/api/cms.py`
+- `backend/app/api/executions.py`
+- `backend/app/api/collector.py`
+
+### Data and Infra
+
+- MongoDB 7 stores users, projects, pages, features, audits, actions, crawl jobs, GEO signals, connections, and execution history.
+- Redis backs rate limiting and the crawl circuit breaker, with local fallbacks when unavailable.
+- Local infrastructure lives in `docker-compose.yml`.
+- An internal-network variant for infra-only deployments lives in `docker-compose.prod.yml`.
+
+## Product Flows
+
+### 1. Auth and project isolation
+
+Auth is JWT-based:
+
+- `POST /auth/signup`
+- `POST /auth/login`
+- `GET /auth/me`
+
+Project ownership is enforced server-side. Most product data flows are scoped by `project_id`, and access is checked through project ownership before returning data.
+
+Relevant files:
+
+- `backend/app/services/auth.py`
+- `backend/app/services/projects.py`
+- `backend/app/api/deps.py`
+
+### 2. Onboarding and quick scan
+
+The onboarding flow creates a project, stores the selected `project_id` on the frontend, then starts a quick scan:
+
+- `POST /projects`
+- `POST /projects/{project_id}/quick-scan`
+- `GET /projects/{project_id}/onboarding-status`
+
+Quick scan is intentionally optimized for fast UX. It does not run the full heavy GEO pipeline on every page.
+
+Relevant files:
+
+- `frontend/app/onboarding/page.tsx`
+- `backend/app/api/onboarding.py`
+- `backend/app/services/onboarding.py`
+
+### 3. Crawl pipeline
+
+Deep crawl runs through a queue and worker model:
+
+- job creation and status in `backend/app/api/crawl_jobs.py`
+- job orchestration in `backend/app/services/crawl_jobs.py`
+- queue persistence in `backend/app/services/crawl_queue.py`
+- worker loop in `backend/app/services/crawl_worker.py`
+
+Fetch strategy is layered:
+
+1. `httpx`
+2. `curl_cffi` fallback
+3. Playwright JS-render fallback
+
+Relevant files:
+
+- `backend/app/services/crawl_fetcher.py`
+- `backend/app/services/_curl_fetcher.py`
+- `backend/app/services/_playwright_fetcher.py`
+- `backend/app/services/crawl_circuit_breaker.py`
+
+### 4. SEO extraction, audits, and recommendations
+
+For crawled pages, the platform can:
+
+- persist page snapshots
+- extract technical SEO signals
+- compute audit issues and scores
+- generate action payloads
+- score and prioritize recommendations
+
+Relevant files:
+
+- `backend/app/services/pages.py`
+- `backend/app/services/extractors/html_seo.py`
+- `backend/app/services/audit_rules.py`
+- `backend/app/services/audit_engine.py`
+- `backend/app/services/action_payloads.py`
+- `backend/app/services/actions.py`
+- `backend/app/services/priority_scorer.py`
+
+### 5. GEO and NLP pipeline
+
+The GEO stack extends the classic SEO flow with:
+
+- NLP analysis
+- embeddings
+- prompt testing
+- GEO scoring
+- GEO action generation
+
+Relevant files:
+
+- `backend/app/services/nlp_analyzer.py`
+- `backend/app/services/embedding_service.py`
+- `backend/app/services/prompt_tester.py`
+- `backend/app/services/geo_analyzer.py`
+- `backend/app/services/geo_store.py`
+- `backend/app/services/geo_action_generator.py`
+- `backend/app/services/geo_llm_actions.py`
+
+### 6. Connections and execution
+
+External connection surfaces:
+
+- Google Search Console OAuth and sync
+- CMS connections for WordPress, Shopify, and PrestaShop
+- CMS page mappings and previews
+
+Execution workflow:
+
+- dry-run
+- impact estimate
+- apply now
+- schedule
+- rollback
+- timeline/history
+
+Relevant files:
+
+- `backend/app/api/google_auth.py`
+- `backend/app/services/google_oauth.py`
+- `backend/app/services/gsc_sync.py`
+- `backend/app/api/cms.py`
+- `backend/app/services/cms_factory.py`
+- `backend/app/services/cms_wordpress.py`
+- `backend/app/services/cms_shopify.py`
+- `backend/app/services/cms_prestashop.py`
+- `backend/app/services/cms_preview.py`
+- `backend/app/api/executions.py`
+- `backend/app/services/execution_engine.py`
+- `backend/app/services/schedule_runner.py`
+
+## Data Model
+
+The most important collections are defined and indexed from:
+
+- `backend/app/services/indexes.py`
+
+Core collections:
+
+- `users`
+- `projects`
+- `pages`
+- `page_features`
+- `page_features_history`
+- `page_audits`
+- `page_audits_history`
+- `actions`
+- `crawl_jobs`
+- `crawl_job_urls`
+- `gsc_metrics_latest`
+- `gsc_metrics_history`
+- `nlp_signals_latest`
+- `nlp_signals_history`
+- `geo_signals_latest`
+- `geo_signals_history`
+- `google_connections`
+- `cms_connections`
+- `cms_page_mappings`
+- `action_executions`
+
+The codebase uses a `latest + history` approach for several domains so the dashboard can read the latest state while execution and audit flows preserve history.
+
+## Frontend Structure
+
+The dashboard does not rely on a heavy global client data layer. Instead it uses:
+
+- `frontend/lib/api-client.ts` for authenticated fetches
+- thin typed API helpers in `frontend/lib/*.ts`
+- per-tab `useEffect` and local component state
+
+Important frontend modules:
+
+- `frontend/lib/auth.ts`
+- `frontend/lib/api-client.ts`
+- `frontend/lib/crawl-api.ts`
+- `frontend/lib/geo-api.ts`
+- `frontend/lib/connections-api.ts`
+- `frontend/lib/executions-api.ts`
+
+Important dashboard components:
+
+- `frontend/components/dashboard-sidebar.tsx`
+- `frontend/components/dashboard-overview-tab.tsx`
+- `frontend/components/dashboard-actions-tab.tsx`
+- `frontend/components/dashboard-audit-tab.tsx`
+- `frontend/components/dashboard-insights-tab.tsx`
+- `frontend/components/dashboard-pages-tab.tsx`
+- `frontend/components/dashboard-crawl-tab.tsx`
+- `frontend/components/geo-overview-tab.tsx`
+- `frontend/components/dashboard-connections-tab.tsx`
+- `frontend/components/dashboard-deploy-tab.tsx`
+
+## Integrations Outside the Core Web App
+
+### Browser collector extension
+
+The repository includes a browser-side collector to capture HTML in cases where server-side crawling is blocked by WAF or anti-bot layers.
+
+Relevant files:
+
+- `extension/background.js`
+- `extension/popup.js`
+- `backend/app/api/collector.py`
+- `backend/app/services/collector_service.py`
+
+### WordPress Companion
+
+The WordPress companion plugin is used for SmartGEO-managed FAQ rendering and matching JSON-LD injection on supported WordPress resources.
+
+Relevant files:
+
+- `wordpress-companion/smartgeo-companion.php`
+- `wordpress-companion/README.md`
+
+## Security and Guardrails
+
+Implemented safeguards include:
+
+- JWT authentication
+- project ownership checks
+- ObjectId validation
+- SSRF protection
+- Redis-backed rate limiting with fallbacks
+- crawl circuit breaker
+- token encryption for third-party credentials
+- request IDs for tracing
+
+Relevant files:
+
+- `backend/app/middleware/rate_limit.py`
+- `backend/app/middleware/request_id.py`
+- `backend/app/services/ssrf.py`
+- `backend/app/services/token_encryption.py`
+- `backend/app/services/url_policy.py`
+
+## Current Maturity Notes
+
+The codebase is beyond the old sprint-only documentation, but execution support is still uneven across CMS and action types.
+
+Current reality:
+
+- `ADD_FAQ_SCHEMA` recommendation is multi-site, but auto-apply is currently WordPress Companion-first.
+- `ADD_ALT_TEXT` execution exists for WordPress and WooCommerce-like media flows, but it is not universal across all CMSs.
+- Several GEO content actions still behave as recommendation-first workflows.
+- The frontend auth model is still `localStorage`-based, not cookie/session hardened.
+
+For the latest product maturity snapshot, see:
+
+- `docs/NEXT_STEPS.md`
+- `README.md`
+
+## Source of Truth
+
+When docs and code disagree, trust this order:
+
+1. running code in `backend/` and `frontend/`
+2. backend tests in `backend/tests/`
+3. `README.md`
+4. secondary docs in `docs/`
