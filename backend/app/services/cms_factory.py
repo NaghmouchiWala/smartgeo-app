@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.cms_demo import DemoWordPressClient
 from app.services.cms_protocol import CmsClientProtocol
 from app.services.cms_prestashop import PrestaShopClient
 from app.services.cms_shopify import ShopifyClient
@@ -42,6 +43,12 @@ def build_cms_client_from_credentials(
 ) -> CmsClientProtocol:
     base_url = str(connection.get("base_url") or "")
     cms_type = str(connection.get("cms_type") or "wordpress")
+    auth_method = str(connection.get("auth_method") or "")
+    if cms_type == "wordpress" and auth_method == "demo_seed":
+        return DemoWordPressClient(
+            project_id=str(connection.get("project_id") or ""),
+            base_url=base_url,
+        )
     return build_cms_client(
         cms_type=cms_type,
         base_url=base_url,

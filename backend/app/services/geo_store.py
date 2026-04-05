@@ -34,11 +34,137 @@ def _geo_history(db: Optional[Database] = None):
     return _db(db)["geo_signals_history"]
 
 
+def _actions(db: Optional[Database] = None):
+    return _db(db)["actions"]
+
+
 def _effective_geo_query(project_id: str) -> dict[str, Any]:
     return {
         "project_id": project_id,
         "prompt_test.skip_reason": {"$ne": "QUICK_SCAN"},
     }
+
+
+_BLOCKER_LABELS = {
+    "answer_first_score": "Direct answer quality",
+    "citation_readiness_score": "AI citation potential",
+    "entity_coverage_score": "Topical authority",
+    "freshness_score": "Content freshness",
+    "structure_score": "Content clarity",
+}
+
+
+def _score_pairs(doc: dict[str, Any]) -> list[tuple[str, float]]:
+    return [
+        ("answer_first_score", float(doc.get("answer_first_score", 0.0))),
+        ("citation_readiness_score", float(doc.get("citation_readiness_score", 0.0))),
+        ("entity_coverage_score", float(doc.get("entity_coverage_score", 0.0))),
+        ("freshness_score", float(doc.get("freshness_score", 0.0))),
+        ("structure_score", float(doc.get("structure_score", 0.0))),
+    ]
+
+
+def _top_blockers(doc: dict[str, Any], *, limit: int = 2) -> list[str]:
+    ranked = sorted(_score_pairs(doc), key=lambda item: item[1])
+    return [_BLOCKER_LABELS[key] for key, _ in ranked[:limit]]
+
+
+def _main_blocker(doc: dict[str, Any]) -> str | None:
+    blockers = _top_blockers(doc, limit=1)
+    return blockers[0] if blockers else None
+
+
+def _recommended_focus(doc: dict[str, Any]) -> str:
+    weakest_key, weakest_score = min(_score_pairs(doc), key=lambda item: item[1])
+    if weakest_key == "answer_first_score":
+        return (
+            f"Lead with a concise answer block near the top of the page. "
+            f"Direct answer quality is currently weak ({int(round(weakest_score * 100))}/100)."
+        )
+    if weakest_key == "citation_readiness_score":
+        return (
+            f"Add source-backed claims and trusted references. "
+            f"AI citation potential is currently weak ({int(round(weakest_score * 100))}/100)."
+        )
+    if weakest_key == "entity_coverage_score":
+        return (
+            f"Expand coverage of the core entities and related concepts this page should own. "
+            f"Topical authority is currently limited ({int(round(weakest_score * 100))}/100)."
+        )
+    if weakest_key == "freshness_score":
+        return (
+            f"Refresh outdated sections and reinforce recency signals. "
+            f"Content freshness is currently weak ({int(round(weakest_score * 100))}/100)."
+        )
+    return (
+        f"Improve headings, formatting, and scannability to make the page easier for AI systems to extract. "
+        f"Content clarity is currently limited ({int(round(weakest_score * 100))}/100)."
+    )
+
+
+def _quick_win_reason(*, geo_total: int, seo_score: int, impressions: int, doc: dict[str, Any]) -> str:
+    blocker = _main_blocker(doc) or "AI visibility"
+    impressions_text = f"{impressions:,} impressions" if impressions > 0 else "existing search demand"
+    return (
+        f"Strong SEO foundations ({seo_score}/100) but weak AI visibility ({geo_total}/100). "
+        f"The main drag is {blocker.lower()}, so this page can improve quickly without rebuilding it from scratch. "
+        f"It also already shows {impressions_text}."
+    )
+
+
+def _is_quick_win_candidate(*, seo_score: int) -> bool:
+    return seo_score >= 60
+
+
+def _load_geo_actions_by_page_ids(
+    *,
+    project_id: str,
+    page_ids: list[str],
+    db: Optional[Database] = None,
+) -> dict[str, list[dict[str, Any]]]:
+    if not page_ids:
+        return {}
+
+    rows = list(
+        _actions(db).find(
+            {
+                "project_id": project_id,
+                "page_id": {"$in": page_ids},
+                "source": "geo_analyzer",
+            },
+            {
+                "_id": 1,
+                "page_id": 1,
+                "type": 1,
+                "status": 1,
+                "rationale": 1,
+                "payload.current": 1,
+                "payload.proposed": 1,
+                "source_rule.score_key": 1,
+                "geo_score_context.score_value": 1,
+                "updated_at": 1,
+            },
+        ).sort("updated_at", DESCENDING)
+    )
+
+    by_page: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        page_id = str(row.get("page_id") or "")
+        if not page_id:
+            continue
+        by_page.setdefault(page_id, []).append(
+            {
+                "id": str(row.get("_id")),
+                "type": str(row.get("type") or ""),
+                "status": str(row.get("status") or "PROPOSED"),
+                "rationale": str(row.get("rationale") or ""),
+                "current": ((row.get("payload") or {}).get("current") if isinstance(row.get("payload"), dict) else None),
+                "proposed": ((row.get("payload") or {}).get("proposed") if isinstance(row.get("payload"), dict) else None),
+                "score_key": (((row.get("source_rule") or {}).get("score_key")) if isinstance(row.get("source_rule"), dict) else None),
+                "score_value": (((row.get("geo_score_context") or {}).get("score_value")) if isinstance(row.get("geo_score_context"), dict) else None),
+            }
+        )
+    return by_page
 
 
 def upsert_nlp_signals_latest(
@@ -266,6 +392,21 @@ def list_geo_pages(
     rows = list(col.find(query).sort(sort_field, direction).skip(offset).limit(limit))
     page_ids = [row.get("page_id") for row in rows if row.get("page_id")]
     intent_map = {doc["page_id"]: doc.get("intent", "other") for doc in nlp_col.find({"project_id": project_id, "page_id": {"$in": page_ids}}, {"page_id": 1, "intent": 1})}
+    audits_map = {
+        doc.get("page_id"): int(round(float(doc.get("score", 0))))
+        for doc in _db(db)["page_audits"].find(
+            {"project_id": project_id, "page_id": {"$in": page_ids}},
+            {"page_id": 1, "score": 1},
+        )
+    }
+    gsc_map = {
+        doc.get("page_id"): int(float(doc.get("impressions") or 0))
+        for doc in _db(db)["gsc_metrics_latest"].find(
+            {"project_id": project_id, "page_id": {"$in": page_ids}},
+            {"page_id": 1, "impressions": 1},
+        )
+    }
+    geo_actions_map = _load_geo_actions_by_page_ids(project_id=project_id, page_ids=page_ids, db=db)
 
     items = [
         {
@@ -278,6 +419,13 @@ def list_geo_pages(
             "entity_coverage_score": float(row.get("entity_coverage_score", 0.0)),
             "freshness_score": float(row.get("freshness_score", 0.0)),
             "structure_score": float(row.get("structure_score", 0.0)),
+            "seo_score": audits_map.get(row.get("page_id")),
+            "impressions": gsc_map.get(row.get("page_id"), 0),
+            "main_blocker": _main_blocker(row),
+            "top_blockers": _top_blockers(row),
+            "recommended_focus": _recommended_focus(row),
+            "geo_actions_count": len(geo_actions_map.get(str(row.get("page_id")), [])),
+            "geo_action_types": [item.get("type", "") for item in geo_actions_map.get(str(row.get("page_id")), [])[:3]],
             "updated_at": row.get("updated_at"),
         }
         for row in rows
@@ -295,18 +443,39 @@ def get_geo_page_detail(*, project_id: str, page_id: str, db: Optional[Database]
     if geo_doc is None:
         return None
     nlp_doc = _nlp_latest(db).find_one({"project_id": project_id, "page_id": page_id}) or {}
+    audit_doc = _db(db)["page_audits"].find_one({"project_id": project_id, "page_id": page_id}, {"score": 1}) or {}
+    gsc_doc = _db(db)["gsc_metrics_latest"].find_one({"project_id": project_id, "page_id": page_id}, {"impressions": 1}) or {}
+    geo_actions = _load_geo_actions_by_page_ids(project_id=project_id, page_ids=[page_id], db=db).get(page_id, [])
+    geo_total = int(geo_doc.get("geo_total_score", 0))
+    seo_score = int(round(float(audit_doc.get("score", 0)))) if audit_doc else 0
+    impressions = int(float(gsc_doc.get("impressions") or 0))
 
     return {
         "page_id": page_id,
         "project_id": project_id,
         "url": geo_doc.get("url", ""),
         "intent": nlp_doc.get("intent", "other"),
-        "geo_total_score": int(geo_doc.get("geo_total_score", 0)),
+        "geo_total_score": geo_total,
         "answer_first_score": float(geo_doc.get("answer_first_score", 0.0)),
         "citation_readiness_score": float(geo_doc.get("citation_readiness_score", 0.0)),
         "entity_coverage_score": float(geo_doc.get("entity_coverage_score", 0.0)),
         "freshness_score": float(geo_doc.get("freshness_score", 0.0)),
         "structure_score": float(geo_doc.get("structure_score", 0.0)),
+        "seo_score": seo_score,
+        "impressions": impressions,
+        "main_blocker": _main_blocker(geo_doc),
+        "top_blockers": _top_blockers(geo_doc, limit=3),
+        "recommended_focus": _recommended_focus(geo_doc),
+        "quick_win_reason": (
+            _quick_win_reason(
+                geo_total=geo_total,
+                seo_score=seo_score,
+                impressions=impressions,
+                doc=geo_doc,
+            )
+            if _is_quick_win_candidate(seo_score=seo_score)
+            else None
+        ),
         "prompt_test": geo_doc.get("prompt_test") or {},
         "nlp_signals": {
             "entities": nlp_doc.get("entities", []),
@@ -319,6 +488,9 @@ def get_geo_page_detail(*, project_id: str, page_id: str, db: Optional[Database]
             "language": nlp_doc.get("language", "unknown"),
             "embedding_model": nlp_doc.get("embedding_model"),
         },
+        "geo_actions_count": len(geo_actions),
+        "geo_action_types": [item.get("type", "") for item in geo_actions[:4]],
+        "geo_actions": geo_actions[:5],
         "updated_at": geo_doc.get("updated_at"),
     }
 
@@ -359,6 +531,7 @@ def list_geo_opportunities(
             {"page_id": 1, "intent": 1},
         )
     }
+    geo_actions_map = _load_geo_actions_by_page_ids(project_id=project_id, page_ids=page_ids, db=db)
 
     candidates = []
     for geo_doc in geo_docs:
@@ -370,12 +543,8 @@ def list_geo_opportunities(
         if seo_score < 60:
             continue
         opportunity_score = (100 - geo_total) + min(impressions / 1000.0, 20.0) + max(0, seo_score - 60) / 4.0
-        if geo_total < 40:
-            focus = "Improve answer-first structure and supporting evidence."
-        elif geo_total < 60:
-            focus = "Improve citations and entity/topic coverage."
-        else:
-            focus = "Improve freshness and structured formatting."
+        focus = _recommended_focus(geo_doc)
+        actions = geo_actions_map.get(str(page_id), [])
 
         candidates.append(
             {
@@ -387,6 +556,16 @@ def list_geo_opportunities(
                 "impressions": impressions,
                 "opportunity_score": round(opportunity_score, 2),
                 "recommended_focus": focus,
+                "main_blocker": _main_blocker(geo_doc),
+                "top_blockers": _top_blockers(geo_doc),
+                "geo_actions_count": len(actions),
+                "geo_action_types": [item.get("type", "") for item in actions[:3]],
+                "quick_win_reason": _quick_win_reason(
+                    geo_total=geo_total,
+                    seo_score=seo_score,
+                    impressions=impressions,
+                    doc=geo_doc,
+                ),
             }
         )
 

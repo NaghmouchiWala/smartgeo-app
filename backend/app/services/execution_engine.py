@@ -29,6 +29,13 @@ STATUS_ROLLED_BACK = "ROLLED_BACK"
 STATUS_ROLLBACK_CONFLICT = "ROLLBACK_CONFLICT"
 STATUS_SKIPPED_UNSUPPORTED = "SKIPPED_UNSUPPORTED"
 
+REMOTE_APPLY_RECONCILE_MESSAGE = (
+    "Remote CMS update may have succeeded; review the live CMS state before retrying or repairing locally."
+)
+REMOTE_ROLLBACK_RECONCILE_MESSAGE = (
+    "Remote rollback may have succeeded; review the live CMS state before retrying or marking this execution repaired."
+)
+
 RESULT_SKIPPED_NOT_APPROVED = "SKIPPED_NOT_APPROVED"
 RESULT_SKIPPED_ALREADY_CLAIMED = "SKIPPED_ALREADY_CLAIMED"
 RESULT_SKIPPED_IDEMPOTENT = "SKIPPED_IDEMPOTENT"
@@ -278,10 +285,49 @@ class ExecutionEngine:
             "updated_at": now,
         }
 
-    def _insert_execution(self, doc: dict[str, Any]) -> dict[str, Any]:
-        result = self._col_executions().insert_one(doc)
-        doc["id"] = str(result.inserted_id)
-        return doc
+    def _insert_execution(self, doc: dict[str, Any], *, raise_on_duplicate: bool = False) -> dict[str, Any]:
+        try:
+            result = self._col_executions().insert_one(doc)
+            doc["id"] = str(result.inserted_id)
+            return doc
+        except DuplicateKeyError:
+            existing = self._col_executions().find_one(
+                {
+                    "project_id": self.project_id,
+                    "execution_key": str(doc.get("execution_key") or ""),
+                }
+            )
+            if not existing:
+                raise
+            existing_doc = _with_id(existing) or {}
+            if raise_on_duplicate:
+                raise
+            if bool(doc.get("dry_run")):
+                return existing_doc
+
+            # Only true retries after a failed apply should reuse and update the
+            # existing execution row. Terminal states like APPLIED / ROLLED_BACK
+            # must keep their history intact.
+            existing_status = str(existing.get("status") or "")
+            if existing_status != STATUS_APPLY_FAILED:
+                raise
+
+            existing_id = existing.get("_id")
+            if existing_id is None:
+                raise
+
+            updated_doc = dict(doc)
+            updated_doc["attempts"] = int(existing.get("attempts") or 1) + 1
+            updated_doc["created_at"] = existing.get("created_at") or doc.get("created_at")
+            updated_doc["updated_at"] = _utc_now()
+            updated_doc.pop("id", None)
+            updated_doc.pop("_id", None)
+
+            self._col_executions().update_one({"_id": existing_id}, {"$set": updated_doc})
+            refreshed = self._col_executions().find_one({"_id": existing_id})
+            if not refreshed:
+                raise
+            return _with_id(refreshed) or {}
 
     def _fetch_action_for_project(self, action_id: str) -> dict[str, Any] | None:
         oid = validate_object_id(action_id, "action_id")
@@ -308,6 +354,38 @@ class ExecutionEngine:
         if missing:
             return f"SmartGEO Companion is missing FAQ capabilities: {', '.join(sorted(missing))}"
         return None
+
+    def _mark_apply_reconcile_needed(self, execution_id: str | None, error_text: str) -> None:
+        if not execution_id:
+            return
+        try:
+            self._col_executions().update_one(
+                {"_id": validate_object_id(execution_id, "execution_id")},
+                {
+                    "$set": {
+                        "status": STATUS_APPLY_FAILED,
+                        "error_detail": f"{REMOTE_APPLY_RECONCILE_MESSAGE} Original error: {error_text}",
+                        "updated_at": _utc_now(),
+                    }
+                },
+            )
+        except Exception:
+            pass
+
+    def _mark_rollback_reconcile_needed(self, execution_id: str, error_text: str) -> None:
+        try:
+            self._col_executions().update_one(
+                {"_id": validate_object_id(execution_id, "execution_id")},
+                {
+                    "$set": {
+                        "status": STATUS_ROLLBACK_CONFLICT,
+                        "rollback_conflict_reason": f"{REMOTE_ROLLBACK_RECONCILE_MESSAGE} Original error: {error_text}",
+                        "updated_at": _utc_now(),
+                    }
+                },
+            )
+        except Exception:
+            pass
 
     async def _resolve_alt_text_targets(
         self,
@@ -721,6 +799,7 @@ class ExecutionEngine:
 
             if field == "faq_schema":
                 inserted_execution_id: str | None = None
+                remote_apply_succeeded = False
                 try:
                     now = _utc_now()
                     claim = self._col_actions().find_one_and_update(
@@ -811,7 +890,13 @@ class ExecutionEngine:
                             "summary": str(current_state.get("summary") or ""),
                             "remote_updated_at": current_state.get("updated_at"),
                         },
-                        after_snapshot={},
+                        after_snapshot={
+                            "enabled": True,
+                            "faq_candidates": list(faq_payload["faq_candidates"]),
+                            "jsonld": faq_payload["jsonld"],
+                            "summary": faq_payload["summary"],
+                            "remote_updated_at": None,
+                        },
                     )
                     inserted = self._insert_execution(applying_doc)
                     inserted_execution_id = inserted["id"]
@@ -831,6 +916,8 @@ class ExecutionEngine:
                             },
                         },
                     )
+                    remote_apply_succeeded = True
+                    applied_now = _utc_now()
 
                     self._col_executions().update_one(
                         {"_id": validate_object_id(inserted_execution_id, "execution_id")},
@@ -844,8 +931,8 @@ class ExecutionEngine:
                                     "summary": str(after_state.get("summary") or ""),
                                     "remote_updated_at": after_state.get("updated_at"),
                                 },
-                                "applied_at": _utc_now(),
-                                "updated_at": _utc_now(),
+                                "applied_at": applied_now,
+                                "updated_at": applied_now,
                             }
                         },
                     )
@@ -860,8 +947,8 @@ class ExecutionEngine:
                         {
                             "$set": {
                                 "status": STATUS_APPLIED,
-                                "applied_at": _utc_now(),
-                                "updated_at": _utc_now(),
+                                "applied_at": applied_now,
+                                "updated_at": applied_now,
                             },
                             "$unset": {
                                 "execution_claim_key": "",
@@ -881,16 +968,19 @@ class ExecutionEngine:
                 except Exception as exc:  # noqa: BLE001
                     error_text = str(exc)
                     if inserted_execution_id:
-                        self._col_executions().update_one(
-                            {"_id": validate_object_id(inserted_execution_id, "execution_id")},
-                            {
-                                "$set": {
-                                    "status": STATUS_APPLY_FAILED,
-                                    "error_detail": error_text,
-                                    "updated_at": _utc_now(),
-                                }
-                            },
-                        )
+                        if remote_apply_succeeded:
+                            self._mark_apply_reconcile_needed(inserted_execution_id, error_text)
+                        else:
+                            self._col_executions().update_one(
+                                {"_id": validate_object_id(inserted_execution_id, "execution_id")},
+                                {
+                                    "$set": {
+                                        "status": STATUS_APPLY_FAILED,
+                                        "error_detail": error_text,
+                                        "updated_at": _utc_now(),
+                                    }
+                                },
+                            )
                     else:
                         failed_doc = self._build_execution_doc(
                             action=action,
@@ -933,6 +1023,7 @@ class ExecutionEngine:
 
             if field == "alt_text":
                 inserted_execution_id: str | None = None
+                remote_apply_succeeded = False
                 try:
                     now = _utc_now()
                     claim = self._col_actions().find_one_and_update(
@@ -1009,7 +1100,15 @@ class ExecutionEngine:
                         dry_run=False,
                         execution_key=execution_key,
                         before_snapshot={"targets": resolved_targets},
-                        after_snapshot={},
+                        after_snapshot={
+                            "targets": [
+                                {
+                                    **target,
+                                    "current_alt": _normalize_alt_text_value(target.get("proposed_alt")),
+                                }
+                                for target in resolved_targets
+                            ]
+                        },
                     )
                     inserted = self._insert_execution(applying_doc)
                     inserted_execution_id = inserted["id"]
@@ -1026,6 +1125,8 @@ class ExecutionEngine:
                                 "current_alt": _normalize_alt_text_value(media_after.get("alt_text")),
                             }
                         )
+                    remote_apply_succeeded = True
+                    applied_now = _utc_now()
 
                     self._col_executions().update_one(
                         {"_id": validate_object_id(inserted_execution_id, "execution_id")},
@@ -1033,8 +1134,8 @@ class ExecutionEngine:
                             "$set": {
                                 "status": STATUS_APPLIED,
                                 "after_snapshot": {"targets": after_targets},
-                                "applied_at": _utc_now(),
-                                "updated_at": _utc_now(),
+                                "applied_at": applied_now,
+                                "updated_at": applied_now,
                                 "warning_detail": "\n".join(warnings) if warnings else None,
                                 "error_detail": None,
                             }
@@ -1051,8 +1152,8 @@ class ExecutionEngine:
                         {
                             "$set": {
                                 "status": STATUS_APPLIED,
-                                "applied_at": _utc_now(),
-                                "updated_at": _utc_now(),
+                                "applied_at": applied_now,
+                                "updated_at": applied_now,
                             },
                             "$unset": {
                                 "execution_claim_key": "",
@@ -1073,16 +1174,19 @@ class ExecutionEngine:
                 except Exception as exc:  # noqa: BLE001
                     error_text = str(exc)
                     if inserted_execution_id:
-                        self._col_executions().update_one(
-                            {"_id": validate_object_id(inserted_execution_id, "execution_id")},
-                            {
-                                "$set": {
-                                    "status": STATUS_APPLY_FAILED,
-                                    "error_detail": error_text,
-                                    "updated_at": _utc_now(),
-                                }
-                            },
-                        )
+                        if remote_apply_succeeded:
+                            self._mark_apply_reconcile_needed(inserted_execution_id, error_text)
+                        else:
+                            self._col_executions().update_one(
+                                {"_id": validate_object_id(inserted_execution_id, "execution_id")},
+                                {
+                                    "$set": {
+                                        "status": STATUS_APPLY_FAILED,
+                                        "error_detail": error_text,
+                                        "updated_at": _utc_now(),
+                                    }
+                                },
+                            )
                     else:
                         failed_doc = self._build_execution_doc(
                             action=action,
@@ -1154,6 +1258,7 @@ class ExecutionEngine:
                 continue
 
             inserted_execution_id: str | None = None
+            remote_apply_succeeded = False
             try:
                 mapping = self._load_mapping(str(action.get("page_id") or ""))
                 if mapping is None:
@@ -1177,7 +1282,10 @@ class ExecutionEngine:
                         "remote_updated_at": before_remote,
                         "etag": None,
                     },
-                    after_snapshot={},
+                    after_snapshot={
+                        "value": proposed_value,
+                        "remote_updated_at": None,
+                    },
                 )
                 inserted = self._insert_execution(applying_doc)
                 inserted_execution_id = inserted["id"]
@@ -1189,12 +1297,15 @@ class ExecutionEngine:
                         resource_id=resource_id,
                         proposed_value=proposed_value,
                     )
+                    remote_apply_succeeded = True
                 else:
                     await self.cms_client.update_resource(resource_type, resource_id, {field: proposed_value})
+                    remote_apply_succeeded = True
                     resource_after = await self.cms_client.get_resource(resource_type, resource_id)
 
                 after_value = _extract_current_field_value(resource_after, field)
                 after_remote = _extract_resource_updated_at(resource_after)
+                applied_now = _utc_now()
 
                 self._col_executions().update_one(
                     {"_id": validate_object_id(inserted_execution_id, "execution_id")},
@@ -1205,8 +1316,8 @@ class ExecutionEngine:
                                 "value": after_value,
                                 "remote_updated_at": after_remote,
                             },
-                            "applied_at": _utc_now(),
-                            "updated_at": _utc_now(),
+                            "applied_at": applied_now,
+                            "updated_at": applied_now,
                             "warning_detail": warning,
                             "error_detail": None,
                         }
@@ -1223,8 +1334,8 @@ class ExecutionEngine:
                     {
                         "$set": {
                             "status": STATUS_APPLIED,
-                            "applied_at": _utc_now(),
-                            "updated_at": _utc_now(),
+                            "applied_at": applied_now,
+                            "updated_at": applied_now,
                         },
                         "$unset": {
                             "execution_claim_key": "",
@@ -1244,16 +1355,19 @@ class ExecutionEngine:
             except Exception as exc:  # noqa: BLE001
                 error_text = str(exc)
                 if inserted_execution_id:
-                    self._col_executions().update_one(
-                        {"_id": validate_object_id(inserted_execution_id, "execution_id")},
-                        {
-                            "$set": {
-                                "status": STATUS_APPLY_FAILED,
-                                "error_detail": error_text,
-                                "updated_at": _utc_now(),
-                            }
-                        },
-                    )
+                    if remote_apply_succeeded:
+                        self._mark_apply_reconcile_needed(inserted_execution_id, error_text)
+                    else:
+                        self._col_executions().update_one(
+                            {"_id": validate_object_id(inserted_execution_id, "execution_id")},
+                            {
+                                "$set": {
+                                    "status": STATUS_APPLY_FAILED,
+                                    "error_detail": error_text,
+                                    "updated_at": _utc_now(),
+                                }
+                            },
+                        )
                 else:
                     failed_doc = self._build_execution_doc(
                         action=action,
@@ -1297,8 +1411,9 @@ class ExecutionEngine:
 
     async def rollback(self, execution_id: str, *, force: bool = False) -> dict[str, Any]:
         oid = validate_object_id(execution_id, "execution_id")
+        allowed_statuses = [STATUS_APPLIED, STATUS_ROLLBACK_CONFLICT] if force else [STATUS_APPLIED]
         execution = self._col_executions().find_one(
-            {"_id": oid, "project_id": self.project_id, "status": STATUS_APPLIED}
+            {"_id": oid, "project_id": self.project_id, "status": {"$in": allowed_statuses}}
         )
         if execution is None:
             raise ValueError("Execution not found or not in APPLIED status")
@@ -1315,6 +1430,7 @@ class ExecutionEngine:
             support_error = self._faq_companion_support_error()
             if support_error:
                 raise ValueError(support_error)
+            remote_rollback_succeeded = False
 
             before_state = execution.get("before_snapshot") or {}
             after_state = execution.get("after_snapshot") or {}
@@ -1357,37 +1473,44 @@ class ExecutionEngine:
                 )
             else:
                 await self.cms_client.delete_companion_faq(resource_type, resource_id)
-
-            self._col_executions().update_one(
-                {"_id": oid},
-                {
-                    "$set": {
-                        "status": STATUS_ROLLED_BACK,
-                        "rolled_back_at": _utc_now(),
-                        "updated_at": _utc_now(),
-                    }
-                },
-            )
-
-            if action_id:
-                self._col_actions().update_one(
-                    {
-                        "_id": validate_object_id(action_id, "action_id"),
-                        "project_id": self.project_id,
-                        "status": STATUS_APPLIED,
-                    },
+            remote_rollback_succeeded = True
+            try:
+                self._col_executions().update_one(
+                    {"_id": oid},
                     {
                         "$set": {
-                            "status": STATUS_APPROVED,
+                            "status": STATUS_ROLLED_BACK,
+                            "rolled_back_at": _utc_now(),
                             "updated_at": _utc_now(),
-                        },
-                        "$unset": {
-                            "applied_at": "",
-                            "execution_claim_key": "",
-                            "execution_claimed_at": "",
-                        },
+                        }
                     },
                 )
+
+                if action_id:
+                    self._col_actions().update_one(
+                        {
+                            "_id": validate_object_id(action_id, "action_id"),
+                            "project_id": self.project_id,
+                            "status": STATUS_APPLIED,
+                        },
+                        {
+                            "$set": {
+                                "status": STATUS_APPROVED,
+                                "updated_at": _utc_now(),
+                            },
+                            "$unset": {
+                                "applied_at": "",
+                                "execution_claim_key": "",
+                                "execution_claimed_at": "",
+                            },
+                        },
+                    )
+            except Exception as exc:  # noqa: BLE001
+                if remote_rollback_succeeded:
+                    reason = f"{REMOTE_ROLLBACK_RECONCILE_MESSAGE} Original error: {exc}"
+                    self._mark_rollback_reconcile_needed(execution_id, str(exc))
+                    return {"execution_id": execution_id, "status": STATUS_ROLLBACK_CONFLICT, "error": reason}
+                raise
 
             return {"execution_id": execution_id, "status": STATUS_ROLLED_BACK, "error": None}
 
@@ -1396,6 +1519,7 @@ class ExecutionEngine:
             after_targets = (execution.get("after_snapshot") or {}).get("targets") or []
             if not _supports_alt_text_execution(self.cms_client):
                 raise ValueError("CMS client does not support media alt text updates")
+            remote_rollback_succeeded = False
 
             current_targets: list[dict[str, Any]] = []
             for target in before_targets:
@@ -1439,37 +1563,44 @@ class ExecutionEngine:
                     continue
                 before_alt = _normalize_alt_text_value((target or {}).get("current_alt"))
                 await self.cms_client.update_media_alt_text(int(media_id), before_alt)
-
-            self._col_executions().update_one(
-                {"_id": oid},
-                {
-                    "$set": {
-                        "status": STATUS_ROLLED_BACK,
-                        "rolled_back_at": _utc_now(),
-                        "updated_at": _utc_now(),
-                    }
-                },
-            )
-
-            if action_id:
-                self._col_actions().update_one(
-                    {
-                        "_id": validate_object_id(action_id, "action_id"),
-                        "project_id": self.project_id,
-                        "status": STATUS_APPLIED,
-                    },
+            remote_rollback_succeeded = True
+            try:
+                self._col_executions().update_one(
+                    {"_id": oid},
                     {
                         "$set": {
-                            "status": STATUS_APPROVED,
+                            "status": STATUS_ROLLED_BACK,
+                            "rolled_back_at": _utc_now(),
                             "updated_at": _utc_now(),
-                        },
-                        "$unset": {
-                            "applied_at": "",
-                            "execution_claim_key": "",
-                            "execution_claimed_at": "",
-                        },
+                        }
                     },
                 )
+
+                if action_id:
+                    self._col_actions().update_one(
+                        {
+                            "_id": validate_object_id(action_id, "action_id"),
+                            "project_id": self.project_id,
+                            "status": STATUS_APPLIED,
+                        },
+                        {
+                            "$set": {
+                                "status": STATUS_APPROVED,
+                                "updated_at": _utc_now(),
+                            },
+                            "$unset": {
+                                "applied_at": "",
+                                "execution_claim_key": "",
+                                "execution_claimed_at": "",
+                            },
+                        },
+                    )
+            except Exception as exc:  # noqa: BLE001
+                if remote_rollback_succeeded:
+                    reason = f"{REMOTE_ROLLBACK_RECONCILE_MESSAGE} Original error: {exc}"
+                    self._mark_rollback_reconcile_needed(execution_id, str(exc))
+                    return {"execution_id": execution_id, "status": STATUS_ROLLBACK_CONFLICT, "error": reason}
+                raise
 
             return {"execution_id": execution_id, "status": STATUS_ROLLED_BACK, "error": None}
 
@@ -1502,37 +1633,41 @@ class ExecutionEngine:
             )
         else:
             await self.cms_client.update_resource(resource_type, resource_id, {field: before_value})
-
-        self._col_executions().update_one(
-            {"_id": oid},
-            {
-                "$set": {
-                    "status": STATUS_ROLLED_BACK,
-                    "rolled_back_at": _utc_now(),
-                    "updated_at": _utc_now(),
-                }
-            },
-        )
-
-        if action_id:
-            self._col_actions().update_one(
-                {
-                    "_id": validate_object_id(action_id, "action_id"),
-                    "project_id": self.project_id,
-                    "status": STATUS_APPLIED,
-                },
+        try:
+            self._col_executions().update_one(
+                {"_id": oid},
                 {
                     "$set": {
-                        "status": STATUS_APPROVED,
+                        "status": STATUS_ROLLED_BACK,
+                        "rolled_back_at": _utc_now(),
                         "updated_at": _utc_now(),
-                    },
-                    "$unset": {
-                        "applied_at": "",
-                        "execution_claim_key": "",
-                        "execution_claimed_at": "",
-                    },
+                    }
                 },
             )
+
+            if action_id:
+                self._col_actions().update_one(
+                    {
+                        "_id": validate_object_id(action_id, "action_id"),
+                        "project_id": self.project_id,
+                        "status": STATUS_APPLIED,
+                    },
+                    {
+                        "$set": {
+                            "status": STATUS_APPROVED,
+                            "updated_at": _utc_now(),
+                        },
+                        "$unset": {
+                            "applied_at": "",
+                            "execution_claim_key": "",
+                            "execution_claimed_at": "",
+                        },
+                    },
+                )
+        except Exception as exc:  # noqa: BLE001
+            reason = f"{REMOTE_ROLLBACK_RECONCILE_MESSAGE} Original error: {exc}"
+            self._mark_rollback_reconcile_needed(execution_id, str(exc))
+            return {"execution_id": execution_id, "status": STATUS_ROLLBACK_CONFLICT, "error": reason}
 
         return {"execution_id": execution_id, "status": STATUS_ROLLED_BACK, "error": None}
 
@@ -1628,7 +1763,7 @@ class ExecutionEngine:
                 doc["scheduled_payload"] = scheduled_payload
 
             try:
-                inserted = self._insert_execution(doc)
+                inserted = self._insert_execution(doc, raise_on_duplicate=True)
             except DuplicateKeyError:
                 existing = self._col_executions().find_one(
                     {"project_id": self.project_id, "execution_key": schedule_key}
@@ -1829,6 +1964,7 @@ class ExecutionEngine:
     def cleanup_zombie_executions(*, db: Optional[Database] = None, timeout_minutes: int = 5) -> int:
         database = db if db is not None else get_db()
         col = database[COLLECTION_EXECUTIONS]
+        actions_col = database[COLLECTION_ACTIONS]
         cutoff = _utc_now() - timedelta(minutes=timeout_minutes)
         result = col.update_many(
             {
@@ -1838,12 +1974,57 @@ class ExecutionEngine:
             {
                 "$set": {
                     "status": STATUS_APPLY_FAILED,
-                    "error_detail": "Zombie execution timeout",
+                    "error_detail": f"Interrupted execution timeout. {REMOTE_APPLY_RECONCILE_MESSAGE}",
                     "updated_at": _utc_now(),
                 }
             },
         )
-        return int(result.modified_count)
+        cleared_claims = 0
+        stale_claims = list(
+            actions_col.find(
+                {
+                    "status": STATUS_APPROVED,
+                    "execution_claim_key": {"$exists": True, "$ne": None},
+                },
+                {
+                    "_id": 1,
+                    "execution_claim_key": 1,
+                },
+            )
+        )
+        for action in stale_claims:
+            claim_key = str(action.get("execution_claim_key") or "").strip()
+            if not claim_key:
+                continue
+
+            execution = col.find_one(
+                {"execution_key": claim_key},
+                {"status": 1, "started_at": 1, "updated_at": 1},
+                sort=[("updated_at", DESCENDING)],
+            )
+            if execution is not None:
+                status = str(execution.get("status") or "")
+                started_at = parse_datetime_optional(execution.get("started_at"))
+                if status == STATUS_APPLYING and started_at and started_at >= cutoff:
+                    continue
+
+            update = actions_col.update_one(
+                {
+                    "_id": action["_id"],
+                    "status": STATUS_APPROVED,
+                    "execution_claim_key": claim_key,
+                },
+                {
+                    "$unset": {
+                        "execution_claim_key": "",
+                        "execution_claimed_at": "",
+                    },
+                    "$set": {"updated_at": _utc_now()},
+                },
+            )
+            cleared_claims += int(update.modified_count)
+
+        return int(result.modified_count) + cleared_claims
 
     @staticmethod
     def pick_due_scheduled(*, db: Optional[Database] = None, limit: int = 20) -> list[dict[str, Any]]:

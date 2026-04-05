@@ -121,6 +121,7 @@ final class SmartGEO_Companion {
     public static function handle_get_faq($request) {
         $post_id = absint($request->get_param('resource_id'));
         $state = self::get_faq_state($post_id);
+        $state['renderable'] = self::is_renderable_faq_state($state);
         return rest_ensure_response($state);
     }
 
@@ -243,14 +244,30 @@ final class SmartGEO_Companion {
         }
         $faq_candidates = is_array($data['faq_candidates'] ?? null) ? $data['faq_candidates'] : array();
         $jsonld = is_array($data['jsonld'] ?? null) ? $data['jsonld'] : null;
+        $raw_source = get_post_meta($post_id, self::FAQ_SOURCE_META, true);
+        $source = is_string($raw_source) && $raw_source !== '' ? json_decode($raw_source, true) : null;
+        if (!is_array($source)) {
+            $source = null;
+        }
         return array(
             'enabled' => $enabled,
             'summary' => sanitize_text_field((string) ($data['summary'] ?? '')),
             'faq_candidates' => $faq_candidates,
             'jsonld' => $jsonld,
             'updated_at' => get_post_meta($post_id, self::FAQ_UPDATED_AT_META, true) ?: null,
-            'source' => get_post_meta($post_id, self::FAQ_SOURCE_META, true) ?: null,
+            'source' => $source,
         );
+    }
+
+    private static function is_renderable_faq_state($state) {
+        if (!is_array($state) || empty($state['enabled'])) {
+            return false;
+        }
+        $faq_candidates = is_array($state['faq_candidates'] ?? null) ? $state['faq_candidates'] : array();
+        if (count($faq_candidates) < 3 || count($faq_candidates) > 5) {
+            return false;
+        }
+        return is_array($state['jsonld'] ?? null) && !empty($state['jsonld']);
     }
 
     private static function should_render_for_request($post) {
@@ -271,13 +288,7 @@ final class SmartGEO_Companion {
 
     private static function get_renderable_faq($post_id) {
         $state = self::get_faq_state($post_id);
-        if (!$state['enabled']) {
-            return null;
-        }
-        if (empty($state['faq_candidates']) || count($state['faq_candidates']) < 3 || count($state['faq_candidates']) > 5) {
-            return null;
-        }
-        if (empty($state['jsonld'])) {
+        if (!self::is_renderable_faq_state($state)) {
             return null;
         }
         return $state;

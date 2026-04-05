@@ -114,6 +114,23 @@ class _FakeCmsClient:
         return copy.deepcopy(state)
 
 
+class _PostUpdateReadFailureCmsClient(_FakeCmsClient):
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail_after_update_read = False
+
+    async def get_resource(self, resource_type: str, resource_id: str) -> dict:
+        if self.fail_after_update_read:
+            self.fail_after_update_read = False
+            raise RuntimeError("CMS read-after-write failed")
+        return await super().get_resource(resource_type, resource_id)
+
+    async def update_resource(self, resource_type: str, resource_id: str, payload: dict) -> dict:
+        result = await super().update_resource(resource_type, resource_id, payload)
+        self.fail_after_update_read = True
+        return result
+
+
 @pytest.fixture(autouse=True)
 def _clean_execution_collections(test_env):
     close_client()
@@ -243,6 +260,59 @@ async def test_execute_cms_error_marks_apply_failed():
 
 
 @pytest.mark.anyio
+async def test_execute_retry_reuses_existing_execution_key_after_failure():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id)
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+
+    db = get_db()
+    try:
+        db["action_executions"].create_index("execution_key", unique=True, name="ux_action_executions_execution_key")
+    except Exception:
+        pass
+
+    cms = _FakeCmsClient()
+    cms.add_resource(resource_type="page", resource_id="101", title="Old Title")
+    cms.fail_next_update = True
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
+
+    first = await engine.execute([action_id])
+    assert first["results"][0]["status"] == STATUS_APPLY_FAILED
+    first_execution_id = first["results"][0]["execution_id"]
+
+    second = await engine.execute([action_id])
+    assert second["results"][0]["status"] == STATUS_APPLIED
+    assert second["results"][0]["execution_id"] == first_execution_id
+
+    assert db["action_executions"].count_documents({"action_id": action_id}) == 1
+    execution = db["action_executions"].find_one({"_id": ObjectId(first_execution_id)})
+    assert execution["status"] == STATUS_APPLIED
+    assert execution["attempts"] == 2
+
+
+@pytest.mark.anyio
+async def test_execute_marks_reconcile_needed_when_remote_apply_succeeds_but_local_finalize_fails():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id)
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+
+    cms = _PostUpdateReadFailureCmsClient()
+    cms.add_resource(resource_type="page", resource_id="101", title="Old Title")
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
+
+    payload = await engine.execute([action_id])
+    assert payload["results"][0]["status"] == STATUS_APPLY_FAILED
+
+    db = get_db()
+    execution = db["action_executions"].find_one({"action_id": action_id})
+    assert execution["status"] == STATUS_APPLY_FAILED
+    assert "Remote CMS update may have succeeded" in str(execution.get("error_detail") or "")
+    assert (execution.get("after_snapshot") or {}).get("value") == "Better Title"
+
+
+@pytest.mark.anyio
 async def test_rollback_success():
     project_id = str(ObjectId())
     page_id = str(ObjectId())
@@ -299,6 +369,9 @@ async def test_force_rollback_bypasses_conflict():
     apply_payload = await engine.execute([action_id])
     execution_id = apply_payload["results"][0]["execution_id"]
     cms.resources[("page", "101")]["title"] = {"rendered": "Changed elsewhere"}
+
+    conflict_payload = await engine.rollback(execution_id, force=False)
+    assert conflict_payload["status"] == STATUS_ROLLBACK_CONFLICT
 
     rollback_payload = await engine.rollback(execution_id, force=True)
     assert rollback_payload["status"] == STATUS_ROLLED_BACK
@@ -781,7 +854,46 @@ def test_cleanup_zombie_executions_marks_stale_records():
     assert changed == 1
     stale = list(db["action_executions"].find({"project_id": project_id}).sort("started_at", 1))
     assert stale[0]["status"] == STATUS_APPLY_FAILED
+    assert "Remote CMS update may have succeeded" in str(stale[0].get("error_detail") or "")
     assert stale[1]["status"] == "APPLYING"
+
+
+def test_cleanup_zombie_executions_clears_orphan_action_claims():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id)
+    claim_key = "orphan-claim-key"
+    now = datetime.now(timezone.utc)
+    db = get_db()
+
+    db["actions"].update_one(
+        {"_id": ObjectId(action_id)},
+        {
+            "$set": {
+                "execution_claim_key": claim_key,
+                "execution_claimed_at": now - timedelta(minutes=10),
+            }
+        },
+    )
+    db["action_executions"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "action_id": action_id,
+            "execution_key": claim_key,
+            "status": STATUS_DRY_RUN_OK,
+            "dry_run": True,
+            "created_at": now - timedelta(minutes=10),
+            "updated_at": now - timedelta(minutes=10),
+        }
+    )
+
+    changed = ExecutionEngine.cleanup_zombie_executions(timeout_minutes=5)
+    assert changed == 1
+
+    action = db["actions"].find_one({"_id": ObjectId(action_id)})
+    assert "execution_claim_key" not in action
+    assert "execution_claimed_at" not in action
 
 
 @pytest.mark.anyio

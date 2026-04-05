@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 from urllib.parse import urlparse, unquote
 
@@ -117,6 +118,21 @@ class WordPressClient:
         except (TypeError, ValueError) as exc:
             raise ValueError(f"Invalid WordPress resource id: {resource_id!r}") from exc
 
+    @staticmethod
+    def _normalize_companion_source(value: Any) -> dict[str, Any] | str | None:
+        if isinstance(value, dict):
+            return value
+        if isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return None
+            try:
+                decoded = json.loads(text)
+            except json.JSONDecodeError:
+                return text
+            return decoded if isinstance(decoded, dict) else text
+        return None
+
     async def get_companion_faq(self, resource_type: str, resource_id: str) -> dict[str, Any]:
         try:
             payload = await self._companion_request(
@@ -133,7 +149,7 @@ class WordPressClient:
             "jsonld": payload.get("jsonld"),
             "summary": str(payload.get("summary") or ""),
             "updated_at": payload.get("updated_at"),
-            "source": str(payload.get("source") or ""),
+            "source": self._normalize_companion_source(payload.get("source")),
         }
 
     async def upsert_companion_faq(self, resource_type: str, resource_id: str, payload: dict[str, Any]) -> dict[str, Any]:

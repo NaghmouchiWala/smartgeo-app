@@ -48,6 +48,13 @@ class GeoPageItem(BaseModel):
     entity_coverage_score: float = Field(default=0.0, ge=0.0, le=1.0)
     freshness_score: float = Field(default=0.0, ge=0.0, le=1.0)
     structure_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    seo_score: int | None = Field(default=None, ge=0, le=100)
+    impressions: int | None = Field(default=None, ge=0)
+    main_blocker: str | None = None
+    top_blockers: list[str] = Field(default_factory=list)
+    recommended_focus: str | None = None
+    geo_actions_count: int = 0
+    geo_action_types: list[str] = Field(default_factory=list)
     updated_at: datetime | None = None
 
 
@@ -69,8 +76,17 @@ class GeoPageDetailResponse(BaseModel):
     entity_coverage_score: float = Field(default=0.0, ge=0.0, le=1.0)
     freshness_score: float = Field(default=0.0, ge=0.0, le=1.0)
     structure_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    seo_score: int | None = Field(default=None, ge=0, le=100)
+    impressions: int | None = Field(default=None, ge=0)
+    main_blocker: str | None = None
+    top_blockers: list[str] = Field(default_factory=list)
+    recommended_focus: str | None = None
+    quick_win_reason: str | None = None
     prompt_test: dict[str, Any] = Field(default_factory=dict)
     nlp_signals: dict[str, Any] = Field(default_factory=dict)
+    geo_actions_count: int = 0
+    geo_action_types: list[str] = Field(default_factory=list)
+    geo_actions: list[dict[str, Any]] = Field(default_factory=list)
     updated_at: datetime | None = None
 
 
@@ -83,6 +99,11 @@ class GeoOpportunityItem(BaseModel):
     impressions: int = Field(default=0, ge=0)
     opportunity_score: float = Field(default=0.0, ge=0.0)
     recommended_focus: str = ""
+    main_blocker: str | None = None
+    top_blockers: list[str] = Field(default_factory=list)
+    geo_actions_count: int = 0
+    geo_action_types: list[str] = Field(default_factory=list)
+    quick_win_reason: str | None = None
 
 
 class GeoOpportunitiesResponse(BaseModel):

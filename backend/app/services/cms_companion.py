@@ -23,6 +23,8 @@ def _parse_semver(value: str | None) -> tuple[int, int, int]:
     parts = text.split(".")[:3]
     normalized: list[int] = []
     for part in parts:
+        # Accept lightweight suffixes such as "0.1.0-beta" by comparing only
+        # the numeric portions. This is compatibility gating, not full semver.
         digits = "".join(ch for ch in part if ch.isdigit())
         normalized.append(int(digits or "0"))
     while len(normalized) < 3:

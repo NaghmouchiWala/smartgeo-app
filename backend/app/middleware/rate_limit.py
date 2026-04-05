@@ -10,6 +10,7 @@ Three essential limits:
 3. API Global - per user
 """
 
+import ipaddress
 import os
 from typing import Optional
 from functools import lru_cache
@@ -49,6 +50,58 @@ def get_redis_url() -> str:
 _redis_client: Optional[redis.Redis] = None
 
 
+@lru_cache()
+def _trust_proxy_headers() -> bool:
+    raw = os.getenv("TRUST_PROXY_HEADERS", "").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+@lru_cache()
+def _trusted_proxy_networks() -> tuple[ipaddress._BaseNetwork, ...]:
+    raw = os.getenv("TRUSTED_PROXY_IPS", "").strip()
+    values = [item.strip() for item in raw.split(",") if item.strip()]
+    if not values and _trust_proxy_headers():
+        values = ["127.0.0.1/32", "::1/128"]
+
+    networks: list[ipaddress._BaseNetwork] = []
+    for value in values:
+        try:
+            networks.append(ipaddress.ip_network(value, strict=False))
+        except ValueError:
+            logger.warning("Ignoring invalid TRUSTED_PROXY_IPS entry: %r", value)
+    return tuple(networks)
+
+
+def _remote_host_is_trusted_proxy(host: str | None) -> bool:
+    if not host or not _trust_proxy_headers():
+        return False
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(addr in network for network in _trusted_proxy_networks())
+
+
+def _is_redis_runtime_failure(error: Exception) -> bool:
+    return isinstance(error, (RedisConnectionError, RedisError, RuntimeError, OSError, AttributeError))
+
+
+async def _reset_redis_client() -> None:
+    global _redis_client
+    client = _redis_client
+    _redis_client = None
+    if client is None:
+        return
+    try:
+        aclose = getattr(client, "aclose", None)
+        if callable(aclose):
+            await aclose()
+        else:
+            await client.close()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Redis client reset failed: %s", exc)
+
+
 def _redis_socket_timeout() -> float:
     raw = os.getenv("REDIS_SOCKET_TIMEOUT_SECONDS", "0.5").strip()
     try:
@@ -75,7 +128,8 @@ async def get_redis() -> redis.Redis:
         try:
             await _redis_client.ping()
             logger.info("✅ Redis connected successfully")
-        except (RedisConnectionError, RedisError) as e:
+        except Exception as e:  # noqa: BLE001
+            await _reset_redis_client()
             logger.error(f"❌ Redis connection failed: {e}")
             raise
     return _redis_client
@@ -120,49 +174,59 @@ async def check_rate_limit(
     Raises:
         HTTPException 429 if limit exceeded
     """
-    try:
-        r = await get_redis()
-        
-        # Atomic increment
-        current = await r.incr(key)
-        
-        # Set expiry only on first request (when count is 1)
-        if current == 1:
-            await r.expire(key, window_seconds)
-        
-        # Check limit
-        if current > limit:
-            # Get TTL for Retry-After header
-            ttl = await r.ttl(key)
-            
-            # Edge case: TTL = -1 means no expiry (shouldn't happen, but defensive)
-            if ttl == -1:
+    for attempt in range(2):
+        try:
+            r = await get_redis()
+
+            # Atomic increment
+            current = await r.incr(key)
+
+            # Set expiry only on first request (when count is 1)
+            if current == 1:
                 await r.expire(key, window_seconds)
-                ttl = window_seconds
-            
-            logger.warning(f"Rate limit exceeded: {key} ({current}/{limit})")
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail={
-                    "error": error_message,
-                    "limit": limit,
-                    "window_seconds": window_seconds,
-                    "retry_after": ttl if ttl > 0 else window_seconds,
-                },
-                headers={"Retry-After": str(ttl if ttl > 0 else window_seconds)}
-            )
-        
-        return current
-        
-    except (RedisConnectionError, RedisError) as e:
-        logger.error(f"Redis unavailable: {e}")
-        # Fail-closed in production, fail-open in dev
-        if is_prod_env():
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Rate limiter unavailable. Please try again later."
-            )
-        return 0
+
+            # Check limit
+            if current > limit:
+                # Get TTL for Retry-After header
+                ttl = await r.ttl(key)
+
+                # Edge case: TTL = -1 means no expiry (shouldn't happen, but defensive)
+                if ttl == -1:
+                    await r.expire(key, window_seconds)
+                    ttl = window_seconds
+
+                logger.warning(f"Rate limit exceeded: {key} ({current}/{limit})")
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail={
+                        "error": error_message,
+                        "limit": limit,
+                        "window_seconds": window_seconds,
+                        "retry_after": ttl if ttl > 0 else window_seconds,
+                    },
+                    headers={"Retry-After": str(ttl if ttl > 0 else window_seconds)}
+                )
+
+            return current
+
+        except HTTPException:
+            raise
+        except Exception as e:  # noqa: BLE001
+            if attempt == 0 and _is_redis_runtime_failure(e):
+                logger.warning("Redis client unhealthy, resetting and retrying once: %s", e)
+                await _reset_redis_client()
+                continue
+
+            logger.error(f"Redis unavailable: {e}")
+            # Fail-closed in production, fail-open in dev
+            if is_prod_env():
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Rate limiter unavailable. Please try again later."
+                )
+            return 0
+
+    return 0
 
 
 # ==============================================================================
@@ -170,20 +234,22 @@ async def check_rate_limit(
 # ==============================================================================
 
 def get_client_ip(request: Request) -> str:
-    """Extract client IP from request, considering proxies."""
-    # Check X-Forwarded-For header (set by reverse proxies)
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        # Take first IP (original client)
-        return forwarded.split(",")[0].strip()
-    
-    # Check X-Real-IP header
-    real_ip = request.headers.get("X-Real-IP")
-    if real_ip:
-        return real_ip.strip()
-    
-    # Fallback to direct client
-    return request.client.host if request.client else "unknown"
+    """Extract client IP, trusting proxy headers only from configured proxies."""
+    direct_host = request.client.host if request.client else None
+    if _remote_host_is_trusted_proxy(direct_host):
+        forwarded = request.headers.get("X-Forwarded-For")
+        if forwarded:
+            candidate = forwarded.split(",")[0].strip()
+            if candidate:
+                return candidate
+
+        real_ip = request.headers.get("X-Real-IP")
+        if real_ip:
+            candidate = real_ip.strip()
+            if candidate:
+                return candidate
+
+    return direct_host or "unknown"
 
 
 async def rate_limit_login(request: Request) -> int:
@@ -315,7 +381,7 @@ async def get_rate_limit_status(key: str) -> dict:
             "current": int(current) if current else 0,
             "ttl_seconds": ttl if ttl > 0 else 0,
         }
-    except (RedisConnectionError, RedisError):
+    except Exception:
         return {"key": key, "error": "Redis unavailable"}
 
 
@@ -326,5 +392,5 @@ async def reset_rate_limit(key: str) -> bool:
         await r.delete(key)
         logger.info(f"Rate limit reset: {key}")
         return True
-    except (RedisConnectionError, RedisError):
+    except Exception:
         return False

@@ -43,6 +43,18 @@ _STATE_PURPOSE = "gsc_oauth"
 _STATE_EXPIRE_MINUTES = 10
 
 
+def _demo_gsc_properties() -> list[dict[str, str]]:
+    return [
+        {"site_url": "sc-domain:novahome-living.com", "permission_level": "siteOwner"},
+        {"site_url": "https://www.novahome-living.com/", "permission_level": "siteOwner"},
+    ]
+
+
+def _is_demo_google_connection(project_id: str) -> bool:
+    connection = get_google_connection(project_id)
+    return bool((connection or {}).get("demo_mode"))
+
+
 def _frontend_base_url() -> str:
     value = (os.getenv("FRONTEND_BASE_URL", "http://localhost:3000") or "").strip().rstrip("/")
     return value or "http://localhost:3000"
@@ -138,6 +150,8 @@ def gsc_properties(
     _: int = Depends(rate_limit_current_user),
 ):
     ensure_user_has_access(current_user["id"], project_id)
+    if _is_demo_google_connection(project_id):
+        return {"items": _demo_gsc_properties()}
     credentials = get_google_credentials(project_id)
     if credentials is None:
         raise HTTPException(status_code=404, detail="Google connection not found")
@@ -158,6 +172,14 @@ def gsc_connect_property(
     _: int = Depends(rate_limit_current_user),
 ):
     ensure_user_has_access(current_user["id"], project_id)
+    if _is_demo_google_connection(project_id):
+        allowed = {row["site_url"] for row in _demo_gsc_properties()}
+        if body.gsc_property_url not in allowed:
+            raise HTTPException(status_code=422, detail="Selected GSC property is not accessible for this connection")
+        doc = set_google_property(project_id=project_id, gsc_property_url=body.gsc_property_url)
+        if doc is None:
+            raise HTTPException(status_code=404, detail="Google connection not found")
+        return {"status": doc.get("status"), "gsc_property_url": doc.get("gsc_property_url")}
     credentials = get_google_credentials(project_id)
     if credentials is None:
         raise HTTPException(status_code=404, detail="Google connection not found")
@@ -186,6 +208,20 @@ def gsc_sync(
     _: int = Depends(rate_limit_current_user),
 ):
     ensure_user_has_access(current_user["id"], project_id)
+    if _is_demo_google_connection(project_id):
+        result = {
+            "rows_fetched": 287,
+            "pages_matched": 10,
+            "pages_updated": 10,
+            "unmatched_urls": [
+                "https://www.novahome-living.com/collections/outdoor-clearance",
+                "https://www.novahome-living.com/blog/how-to-store-wool-rugs",
+            ],
+            "start_date": start_date or (date.today() - timedelta(days=28)),
+            "end_date": end_date or date.today(),
+        }
+        set_google_sync_result(project_id=project_id, success=True)
+        return GoogleSyncResponse(**result)
     credentials = get_google_credentials(project_id)
     if credentials is None:
         raise HTTPException(status_code=404, detail="Google connection not found")

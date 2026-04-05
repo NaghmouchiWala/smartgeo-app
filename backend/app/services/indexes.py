@@ -137,6 +137,12 @@ def ensure_indexes() -> None:
             name="ix_actions_project_status_updated_at_desc",
         )
 
+        # GEO page-level actions lookup by project/page/source, sorted by latest update
+        actions.create_index(
+            [("project_id", ASCENDING), ("page_id", ASCENDING), ("source", ASCENDING), ("updated_at", DESCENDING)],
+            name="ix_actions_project_page_source_updated_at_desc",
+        )
+
         # Filter/list by status quickly (fallback/legacy)
         actions.create_index(
             [("status", ASCENDING), ("updated_at", DESCENDING)],

@@ -86,6 +86,8 @@ def get_cms_credentials(project_id: str, db: Optional[Database] = None) -> dict[
     connection = get_cms_connection(project_id, db=db)
     if connection is None:
         return None
+    if str(connection.get("auth_method") or "") == "demo_seed":
+        return {"demo_mode": "true"}
     encrypted = connection.get("credentials_encrypted")
     if not encrypted:
         return None
