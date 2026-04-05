@@ -12,15 +12,15 @@ export const metadata: Metadata = {
 export default function ContactPage() {
   return (
     <main className="min-h-screen bg-background">
-      <Header />
+      <Header locale="en" />
       <section className="px-6 pt-32 pb-20 lg:px-8 lg:pt-40 lg:pb-28">
         <div className="mx-auto max-w-5xl">
           <Suspense>
-            <ContactPageContent />
+            <ContactPageContent locale="en" />
           </Suspense>
         </div>
       </section>
-      <Footer />
+      <Footer locale="en" />
     </main>
   )
 }

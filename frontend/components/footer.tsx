@@ -1,99 +1,59 @@
 import Link from "next/link"
-import { Button } from "@/components/ui/button"
 import { BrandLogo } from "@/components/brand-logo"
+import { getMarketingCopy } from "@/lib/marketing-copy"
+import { getMarketingHomePath, type MarketingLocale } from "@/lib/marketing-locale"
 
-export function Footer() {
+type FooterProps = {
+  locale: MarketingLocale
+}
+
+export function Footer({ locale }: FooterProps) {
+  const copy = getMarketingCopy(locale)
+  const homePath = getMarketingHomePath(locale)
+
   return (
     <footer className="border-t border-border bg-card">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <div className="grid grid-cols-2 md:grid-cols-4 gap-8 mb-12">
           <div className="col-span-2 md:col-span-1">
-            <Link href="/" className="flex items-center gap-2 mb-4">
+            <Link href={homePath} className="flex items-center gap-2 mb-4">
               <BrandLogo iconClassName="h-9 w-[132px]" />
             </Link>
-            <p className="text-sm text-muted-foreground">
-               SEO + GEO optimization platform.
-            </p>
+            <p className="text-sm text-muted-foreground">{copy.footer.tagline}</p>
           </div>
 
           <div>
-            <h4 className="font-semibold text-foreground mb-4 text-sm">Product</h4>
+            <h4 className="font-semibold text-foreground mb-4 text-sm">{copy.footer.product}</h4>
             <ul className="space-y-3">
-              <li>
-                <Link href="#how-it-works" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  How it works
-                </Link>
-              </li>
-              <li>
-                <Link href="#features" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  Features
-                </Link>
-              </li>
-              <li>
-                <Link href="#integrations" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  Integrations
-                </Link>
-              </li>
-              <li>
-                <Link href="#pricing" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  Pricing
-                </Link>
-              </li>
+              <li><Link href="#how-it-works" className="text-sm text-muted-foreground hover:text-foreground transition-colors">{copy.footer.links.howItWorks}</Link></li>
+              <li><Link href="#features" className="text-sm text-muted-foreground hover:text-foreground transition-colors">{copy.footer.links.features}</Link></li>
+              <li><Link href="#integrations" className="text-sm text-muted-foreground hover:text-foreground transition-colors">{copy.footer.links.integrations}</Link></li>
+              <li><Link href="#pricing" className="text-sm text-muted-foreground hover:text-foreground transition-colors">{copy.footer.links.pricing}</Link></li>
             </ul>
           </div>
 
           <div>
-            <h4 className="font-semibold text-foreground mb-4 text-sm">Company</h4>
+            <h4 className="font-semibold text-foreground mb-4 text-sm">{copy.footer.company}</h4>
             <ul className="space-y-3">
-              <li>
-                <Link href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  About
-                </Link>
-              </li>
-              <li>
-                <Link href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  Blog
-                </Link>
-              </li>
-              <li>
-                <Link href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  Careers
-                </Link>
-              </li>
-              <li>
-                <Link href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  Contact
-                </Link>
-              </li>
+              <li><Link href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">{copy.footer.links.about}</Link></li>
+              <li><Link href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">{copy.footer.links.blog}</Link></li>
+              <li><Link href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">{copy.footer.links.careers}</Link></li>
+              <li><Link href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">{copy.footer.links.contact}</Link></li>
             </ul>
           </div>
 
           <div>
-            <h4 className="font-semibold text-foreground mb-4 text-sm">Legal</h4>
+            <h4 className="font-semibold text-foreground mb-4 text-sm">{copy.footer.legal}</h4>
             <ul className="space-y-3">
-              <li>
-                <Link href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  Privacy
-                </Link>
-              </li>
-              <li>
-                <Link href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  Security
-                </Link>
-              </li>
-              <li>
-                <Link href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
-                  Terms
-                </Link>
-              </li>
+              <li><Link href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">{copy.footer.links.privacy}</Link></li>
+              <li><Link href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">{copy.footer.links.security}</Link></li>
+              <li><Link href="#" className="text-sm text-muted-foreground hover:text-foreground transition-colors">{copy.footer.links.terms}</Link></li>
             </ul>
           </div>
         </div>
 
         <div className="border-t border-border pt-8 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <p className="text-sm text-muted-foreground">
-            &copy; {new Date().getFullYear()} Galylio. All rights reserved.
-          </p>
+          <p className="text-sm text-muted-foreground">&copy; {new Date().getFullYear()} Galylio. {copy.footer.rights}</p>
           <div className="flex items-center gap-4">
             <Link href="#" className="text-muted-foreground hover:text-foreground transition-colors">
               <span className="sr-only">Twitter</span>

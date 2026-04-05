@@ -3,8 +3,17 @@
 import Link from "next/link"
 import { Button } from "@/components/ui/button"
 import { ArrowRight, Sparkles } from "lucide-react"
+import { getMarketingCopy } from "@/lib/marketing-copy"
+import { getLocalizedPath, type MarketingLocale } from "@/lib/marketing-locale"
 
-export function SearchEverywhereSection() {
+type SearchEverywhereSectionProps = {
+  locale: MarketingLocale
+}
+
+export function SearchEverywhereSection({ locale }: SearchEverywhereSectionProps) {
+  const copy = getMarketingCopy(locale)
+  const contactPath = `${getLocalizedPath(locale, "/contact")}?mode=demo`
+
   return (
     <section className="relative py-16 lg:py-24 px-6 lg:px-8 overflow-hidden">
       <div className="absolute inset-0 bg-linear-to-br from-primary/6 via-background to-accent/5" />
@@ -16,10 +25,10 @@ export function SearchEverywhereSection() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16 items-center">
           <div className="flex items-center lg:min-h-125">
             <h2 className="text-6xl sm:text-7xl lg:text-7xl font-bold text-foreground leading-[1.05] tracking-tight">
-              Search is everywhere
+              {copy.search.titleLine1}
               <br />
               <span className="relative inline-block pt-2">
-                now<span className="absolute bottom-1 left-0 w-full h-1.5 bg-primary/40 rounded-full" />
+                {copy.search.titleLine2}<span className="absolute bottom-1 left-0 w-full h-1.5 bg-primary/40 rounded-full" />
               </span>
             </h2>
           </div>
@@ -27,52 +36,29 @@ export function SearchEverywhereSection() {
           <div className="space-y-8">
             <div className="inline-flex items-center gap-2 text-xs font-bold text-primary/90 tracking-widest uppercase bg-primary/8 px-5 py-2.5 rounded-full border border-primary/15">
               <Sparkles className="w-4 h-4" />
-              <span>The Shift Is Already Happening</span>
+              <span>{copy.search.badge}</span>
             </div>
 
             <div className="space-y-6">
-              <p className="text-2xl font-bold text-foreground leading-tight">
-                Google is no longer the only gatekeeper.
-              </p>
-
-              <p className="text-lg leading-relaxed text-foreground/85 font-medium">
-                AI assistants, generative search engines, and intelligent platforms are redefining how brands are discovered. This shift requires optimization for both traditional SEO and Generative Engine Optimization (GEO).
-              </p>
-
-              <p className="text-lg leading-relaxed text-foreground/80">
-                GEO focuses on proxy metrics: answer-first content structure, entity coverage, and citation readiness. These signals improve relevance across AI-assisted discovery—without guaranteeing specific citations.
-              </p>
-
-              <p className="text-lg leading-relaxed text-foreground/80">
-                This new era demands smarter systems, better signals, and human judgment at the core.
-              </p>
+              <p className="text-2xl font-bold text-foreground leading-tight">{copy.search.lead}</p>
+              <p className="text-lg leading-relaxed text-foreground/85 font-medium">{copy.search.paragraph1}</p>
+              <p className="text-lg leading-relaxed text-foreground/80">{copy.search.paragraph2}</p>
+              <p className="text-lg leading-relaxed text-foreground/80">{copy.search.paragraph3}</p>
             </div>
 
             <div className="py-6 px-6 bg-linear-to-r from-primary/8 to-accent/5 border-l-4 border-primary rounded-lg my-4">
-              <p className="text-xl font-bold text-foreground leading-relaxed">
-                Search is becoming everywhere.
-              </p>
-              <p className="text-xl font-bold text-foreground leading-relaxed mt-2">
-                SEO + GEO is becoming decision intelligence.
-              </p>
+              <p className="text-xl font-bold text-foreground leading-relaxed">{copy.search.emphasis1}</p>
+              <p className="text-xl font-bold text-foreground leading-relaxed mt-2">{copy.search.emphasis2}</p>
             </div>
 
             <div className="space-y-3 pt-2">
-              <p className="text-lg font-semibold text-foreground">
-                That&apos;s why we built an AI-first SEO + GEO platform.
-              </p>
-              <p className="text-lg leading-relaxed text-foreground/85">
-                To help teams navigate the future of search with clarity, scale, and impact.
-              </p>
+              <p className="text-lg font-semibold text-foreground">{copy.search.closingLead}</p>
+              <p className="text-lg leading-relaxed text-foreground/85">{copy.search.closingText}</p>
             </div>
 
-            <Button
-              size="lg"
-              className="text-base px-8 h-14 font-semibold rounded-xl shadow-md hover:shadow-lg transition-shadow mt-4"
-              asChild
-            >
-              <Link href="/contact?mode=demo">
-                Book a demo
+            <Button size="lg" className="text-base px-8 h-14 font-semibold rounded-xl shadow-md hover:shadow-lg transition-shadow mt-4" asChild>
+              <Link href={contactPath}>
+                {copy.search.cta}
                 <ArrowRight className="w-4 h-4 ml-2" />
               </Link>
             </Button>

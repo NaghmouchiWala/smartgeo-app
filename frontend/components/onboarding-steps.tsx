@@ -1,15 +1,10 @@
-﻿"use client"
+"use client"
 
 import { CheckCircle2, Loader2 } from "lucide-react"
+import { getPublicCopy } from "@/lib/public-copy"
+import type { MarketingLocale } from "@/lib/marketing-locale"
 
 type VisualStepId = "ACCOUNT" | "WEBSITE" | "SCAN" | "READY"
-
-const STEPS: Array<{ id: VisualStepId; label: string; description: string }> = [
-  { id: "ACCOUNT", label: "Account", description: "Create your account" },
-  { id: "WEBSITE", label: "Website", description: "Add your site URL" },
-  { id: "SCAN", label: "Quick scan", description: "Discover SEO issues" },
-  { id: "READY", label: "Dashboard", description: "Start optimizing" },
-]
 
 const STEP_ORDER: Record<VisualStepId, number> = {
   ACCOUNT: 0,
@@ -20,17 +15,26 @@ const STEP_ORDER: Record<VisualStepId, number> = {
 
 export function OnboardingSteps({
   currentStep,
+  locale,
   className,
 }: {
   currentStep: VisualStepId
+  locale: MarketingLocale
   className?: string
 }) {
   const currentIndex = STEP_ORDER[currentStep]
+  const copy = getPublicCopy(locale).onboarding.steps
+  const steps: Array<{ id: VisualStepId; label: string; description: string }> = [
+    { id: "ACCOUNT", label: copy.account.label, description: copy.account.description },
+    { id: "WEBSITE", label: copy.website.label, description: copy.website.description },
+    { id: "SCAN", label: copy.scan.label, description: copy.scan.description },
+    { id: "READY", label: copy.ready.label, description: copy.ready.description },
+  ]
 
   return (
     <div className={className}>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
-        {STEPS.map((step, index) => {
+        {steps.map((step, index) => {
           const completed = index < currentIndex
           const active = index === currentIndex
           const future = index > currentIndex
@@ -61,9 +65,7 @@ export function OnboardingSteps({
                   {step.label}
                 </span>
               </div>
-              <p className="text-[10px] text-muted-foreground leading-tight pl-6">
-                {step.description}
-              </p>
+              <p className="text-[10px] text-muted-foreground leading-tight pl-6">{step.description}</p>
             </div>
           )
         })}
