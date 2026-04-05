@@ -55,6 +55,8 @@ Thumbs.db
 # ======================
 test_data/
 frontend/artifacts/
+.playwright-cli/
+frontend/tsc_output.txt
 
 # ======================
 # IDE / Linter config (machine-specific)
@@ -71,5 +73,13 @@ backend-dev.err.log
 backend-dev.out.log
 frontend-dev.err.log
 frontend-dev.out.log
+backend-run.err.log
+backend-run.out.log
+backend-live.err.log
+backend-live.out.log
+frontend-run.err.log
+frontend-run.out.log
+frontend-live.err.log
+frontend-live.out.log
 backend/backend-debug.err.log
 backend/backend-debug.out.log
