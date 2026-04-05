@@ -102,7 +102,7 @@ export function DashboardActionDrawer({
       <div className="fixed right-0 top-0 bottom-0 w-full max-w-lg bg-background border-l border-border shadow-lg z-50 overflow-y-auto animate-slide-in-right">
         <div className="sticky top-0 bg-background border-b border-border p-6 flex items-center justify-between">
           <div>
-            <h2 className="text-xl font-bold">Action Details</h2>
+            <h2 className="text-xl font-bold">Change details</h2>
             <p className="text-sm text-muted-foreground mt-1">{formatActionType(action.type)}</p>
           </div>
           <button
@@ -141,7 +141,7 @@ export function DashboardActionDrawer({
           </div>
 
           <div>
-            <label className="text-sm font-medium text-muted-foreground uppercase">Page ID</label>
+            <label className="text-sm font-medium text-muted-foreground uppercase">Internal page reference</label>
             <p className="mt-2 p-3 bg-muted rounded-lg font-mono text-sm text-muted-foreground">{action.page_id}</p>
           </div>
 
@@ -211,7 +211,7 @@ export function DashboardActionDrawer({
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status={action.payload.manual_only ? "PROPOSED" : "APPROVED"} />
                   <span className="text-xs text-muted-foreground">
-                    {action.payload.manual_only ? "Manual fix required" : "Auto-apply available on supported CMS"}
+                    {action.payload.manual_only ? "Manual update required" : "One-click publishing is available on supported CMSs"}
                   </span>
                 </div>
                 {action.payload.summary ? <p className="text-sm text-muted-foreground leading-relaxed">{action.payload.summary}</p> : null}
@@ -250,7 +250,7 @@ export function DashboardActionDrawer({
               <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status="PROPOSED" />
-                  <span className="text-xs text-muted-foreground">Manual fix required</span>
+                  <span className="text-xs text-muted-foreground">Manual update required</span>
                 </div>
                 {action.payload.summary ? <p className="text-sm text-muted-foreground leading-relaxed">{action.payload.summary}</p> : null}
                 <div className="space-y-2">
@@ -267,7 +267,7 @@ export function DashboardActionDrawer({
                 </div>
                 {action.payload.jsonld ? (
                   <div className="space-y-2">
-                    <p className="text-xs font-medium uppercase text-muted-foreground">FAQPage JSON-LD</p>
+                    <p className="text-xs font-medium uppercase text-muted-foreground">Structured data preview</p>
                     <pre className="overflow-x-auto rounded-md border border-border bg-background p-3 text-xs leading-relaxed text-green-700 dark:text-green-400">
                       {JSON.stringify(action.payload.jsonld, null, 2)}
                     </pre>
@@ -349,3 +349,4 @@ export function DashboardActionDrawer({
     </>
   )
 }
+

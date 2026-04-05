@@ -40,6 +40,13 @@ export interface GeoPageItem extends GeoScore {
   pageId: string
   url: string
   intent: PageIntent
+  seoScore?: number
+  impressions?: number
+  mainBlocker?: string
+  topBlockers: string[]
+  recommendedFocus?: string
+  geoActionsCount: number
+  geoActionTypes: string[]
   updatedAt?: string
 }
 
@@ -65,10 +72,22 @@ export interface GeoPageDetail extends GeoPageItem {
   topics: string[]
   entities: string[]
   entityCount: number
-  seoScore?: number
+  quickWinReason?: string
+  geoActions: GeoActionSummary[]
 }
 
 export type OpportunityImpact = "high" | "medium" | "low"
+
+export interface GeoActionSummary {
+  id: string
+  type: string
+  status: "PROPOSED" | "APPROVED" | "REJECTED" | "APPLIED" | string
+  rationale: string
+  current?: unknown
+  proposed?: unknown
+  scoreKey?: string
+  scoreValue?: number
+}
 
 export interface GeoOpportunity {
   pageId: string
@@ -79,6 +98,11 @@ export interface GeoOpportunity {
   impressions: number
   opportunityScore: number
   recommendedFocus: string
+  mainBlocker?: string
+  topBlockers: string[]
+  geoActionsCount: number
+  geoActionTypes: string[]
+  quickWinReason?: string
   impact: OpportunityImpact
 }
 

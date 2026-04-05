@@ -21,6 +21,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton"
 import { useToast } from "@/hooks/use-toast"
 import { connectCms, disconnectCms, downloadCmsCompanion, getCmsStatus, refreshCmsCompanion, syncCms } from "@/lib/connections-api"
+import { formatCapabilityLabel } from "@/lib/cms-copy"
 import type { CmsStatus, CmsType } from "@/lib/connections-types"
 import { CmsMappingsTable } from "@/components/cms-mappings-table"
 import { Download, Eye, EyeOff, Info, Loader2, RefreshCcw, XCircle } from "lucide-react"
@@ -268,7 +269,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
           <div className="flex items-center justify-between">
             <div>
               <CardTitle className="text-lg">CMS Integration</CardTitle>
-              <CardDescription>Connect your CMS to sync mappings, preview changes, and apply approved actions.</CardDescription>
+              <CardDescription>Connect your CMS to sync content, preview changes, and publish approved updates.</CardDescription>
             </div>
             {!loading && getStatusBadge()}
           </div>
@@ -463,11 +464,11 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                 <div className="space-y-4">
                   {capabilities.length > 0 && (
                     <div className="rounded-lg border border-border bg-muted/30 p-3 text-sm">
-                      <div className="font-medium text-muted-foreground">Capabilities</div>
+                      <div className="font-medium text-muted-foreground">Available features</div>
                       <div className="mt-1 flex flex-wrap gap-1">
-                        {capabilities.map((cap) => (
+                            {capabilities.map((cap) => (
                           <Badge key={cap} variant="secondary" className="text-xs">
-                            {cap}
+                            {formatCapabilityLabel(cap)}
                           </Badge>
                         ))}
                       </div>
@@ -506,7 +507,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                             )}
                           </div>
                           <p className="text-sm text-muted-foreground">
-                            Enables FAQ auto-apply on WordPress without editing <code>post_content</code>.
+                            Enables FAQ publishing on WordPress without editing the page body directly.
                           </p>
                           {companionVersion && (
                             <p className="text-xs text-muted-foreground">Version {companionVersion}</p>
@@ -548,7 +549,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                         <div className="flex flex-wrap gap-2">
                           {companionCapabilities.map((capability) => (
                             <Badge key={capability} variant="secondary" className="text-xs">
-                              {capability}
+                              {formatCapabilityLabel(capability)}
                             </Badge>
                           ))}
                         </div>

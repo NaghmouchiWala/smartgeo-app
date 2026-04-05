@@ -517,13 +517,10 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
                       <thead>
                         <tr className="border-b border-border text-left text-xs font-medium uppercase text-muted-foreground">
                           <th className="px-3 py-3">URL</th>
-                          <th className="px-3 py-3">Page type</th>
                           <th className="px-3 py-3 text-center">AI Visibility</th>
-                          <th className="px-3 py-3 text-center">Direct Answers</th>
-                          <th className="px-3 py-3 text-center">Citation Potential</th>
-                          <th className="px-3 py-3 text-center">Topic Authority</th>
-                          <th className="px-3 py-3 text-center">Fresh</th>
-                          <th className="px-3 py-3 text-center">Clarity</th>
+                          <th className="px-3 py-3 text-center">SEO</th>
+                          <th className="px-3 py-3">Recommended next move</th>
+                          <th className="px-3 py-3 text-center">Actions</th>
                           <th className="px-3 py-3 text-center">Details</th>
                         </tr>
                       </thead>
@@ -533,22 +530,53 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
                             key={row.pageId}
                             className="border-b border-border transition-colors hover:bg-muted/40"
                           >
-                            <td className="max-w-xs truncate px-3 py-3 font-mono text-xs" title={row.url}>
-                              {row.url}
-                            </td>
-                            <td className="px-3 py-3">
-                              <Badge variant="outline" className="text-xs">
-                                {row.intent}
-                              </Badge>
+                            <td className="max-w-sm px-3 py-3" title={row.url}>
+                              <div className="space-y-1">
+                                <p className="truncate font-mono text-xs">{row.url}</p>
+                                <div className="flex flex-wrap gap-2">
+                                  <Badge variant="outline" className="text-xs">
+                                    {row.intent}
+                                  </Badge>
+                                  {row.topBlockers.length > 0 ? (
+                                    <Badge variant="secondary" className="text-xs">
+                                      {row.topBlockers[0]}
+                                    </Badge>
+                                  ) : null}
+                                </div>
+                              </div>
                             </td>
                             <td className={`px-3 py-3 text-center font-semibold ${scoreColor(row.geoTotalScore)}`}>
                               {row.geoTotalScore ?? "-"}
                             </td>
-                            <td className="px-3 py-3 text-center">{row.answerFirst ?? "-"}</td>
-                            <td className="px-3 py-3 text-center">{row.citationReadiness ?? "-"}</td>
-                            <td className="px-3 py-3 text-center">{row.entityCoverage ?? "-"}</td>
-                            <td className="px-3 py-3 text-center">{row.freshness ?? "-"}</td>
-                            <td className="px-3 py-3 text-center">{row.structure ?? "-"}</td>
+                            <td className="px-3 py-3 text-center text-muted-foreground">
+                              {typeof row.seoScore === "number" ? Math.round(row.seoScore) : "-"}
+                            </td>
+                            <td className="max-w-sm px-3 py-3">
+                              <div className="space-y-1">
+                                <p className="line-clamp-2 text-xs text-foreground/85">
+                                  {row.recommendedFocus || "No recommended next move available"}
+                                </p>
+                                {row.mainBlocker ? (
+                                  <p className="text-[11px] text-muted-foreground">
+                                    Main blocker: <span className="font-medium text-foreground/80">{row.mainBlocker}</span>
+                                  </p>
+                                ) : null}
+                                {row.geoActionTypes.length > 0 ? (
+                                  <p className="line-clamp-1 text-[11px] text-muted-foreground">
+                                    Linked: {row.geoActionTypes.map((type) => formatActionType(type)).join(", ")}
+                                  </p>
+                                ) : null}
+                              </div>
+                            </td>
+                            <td className="px-3 py-3 text-center">
+                              {row.geoActionsCount > 0 ? (
+                                <Badge variant="secondary" className="text-xs">
+                                  {row.geoActionsCount}
+                                </Badge>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">0</span>
+                              )}
+                            </td>
                             <td className="px-3 py-3 text-center">
                               <Button size="sm" variant="ghost" onClick={() => openDetail(row.pageId)}>
                                 Open

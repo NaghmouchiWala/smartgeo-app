@@ -10,6 +10,7 @@ import { Loader2, AlertTriangle, CheckCircle2, Play, CalendarClock, Eye } from "
 import { ImpactEstimateCard } from "./impact-estimate-card"
 import { ScheduleDialog } from "./schedule-dialog"
 import { dryRunActions, estimateImpact, type DryRunResult, type ImpactEstimate } from "@/lib/executions-api"
+import { formatExecutionMessage, formatExecutionStatus } from "@/lib/execution-copy"
 
 interface ExecuteActionsDialogProps {
   projectId: string
@@ -46,9 +47,9 @@ export function ExecuteActionsDialog({
       setDryRunResults(dryRunRes.results)
       if (impactRes) setImpactEstimate(impactRes)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to load execution preview"
+      const msg = err instanceof Error ? err.message : "Failed to load preview"
       if (msg.includes("405") || msg.includes("Method Not Allowed")) {
-        setError("The execution engine is currently unavailable. Please ensure your CMS is properly connected and supports automated deployments.")
+        setError("Publishing is currently unavailable. Please check that your CMS is connected and supports one-click publishing.")
       } else {
         setError(msg)
       }
@@ -74,9 +75,9 @@ export function ExecuteActionsDialog({
       await onExecute()
       onOpenChange(false)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to execute actions"
+      const msg = err instanceof Error ? err.message : "Failed to publish changes"
       if (msg.includes("405") || msg.includes("Method Not Allowed")) {
-        setError("The execution engine is currently unavailable. Please ensure your CMS is properly connected.")
+        setError("Publishing is currently unavailable. Please check that your CMS is properly connected.")
       } else {
         setError(msg)
       }
@@ -92,9 +93,9 @@ export function ExecuteActionsDialog({
       await onSchedule(date)
       onOpenChange(false)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to schedule actions"
+      const msg = err instanceof Error ? err.message : "Failed to schedule publishing"
       if (msg.includes("405") || msg.includes("Method Not Allowed")) {
-        setError("The execution engine is currently unavailable. Please ensure your CMS is properly connected.")
+        setError("Scheduling is currently unavailable. Please check that your CMS is properly connected.")
       } else {
         setError(msg)
       }
@@ -117,17 +118,17 @@ export function ExecuteActionsDialog({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Play className="h-5 w-5 text-primary" />
-              Execute {actionIds.length} Action{actionIds.length !== 1 ? 's' : ''}
+              Review {actionIds.length} Change{actionIds.length !== 1 ? 's' : ''}
             </DialogTitle>
             <DialogDescription>
-              Review the changes before applying them to your CMS.
+              Preview the changes before publishing them to your CMS.
             </DialogDescription>
           </DialogHeader>
 
           {loading ? (
             <div className="flex flex-col items-center justify-center py-12 text-muted-foreground">
               <Loader2 className="h-8 w-8 animate-spin mb-4" />
-              <p>Running simulation and estimating impact...</p>
+              <p>Preparing the preview and estimating impact...</p>
             </div>
           ) : error ? (
             <Alert variant="destructive">
@@ -144,9 +145,9 @@ export function ExecuteActionsDialog({
                   <AlertTriangle className="h-4 w-4" />
                   <AlertTitle>Attention Required</AlertTitle>
                   <AlertDescription>
-                    {failCount > 0 && <div>{failCount} action(s) will fail to apply.</div>}
-                    {skipCount > 0 && <div>{skipCount} action(s) will be skipped (unsupported or not approved).</div>}
-                    {warningsCount > 0 && <div>{warningsCount} warning(s) detected during simulation.</div>}
+                    {failCount > 0 && <div>{failCount} change(s) could not be published.</div>}
+                    {skipCount > 0 && <div>{skipCount} change(s) still need manual work or approval.</div>}
+                    {warningsCount > 0 && <div>{warningsCount} note(s) came up during the preview.</div>}
                   </AlertDescription>
                 </Alert>
               )}
@@ -154,7 +155,7 @@ export function ExecuteActionsDialog({
               <div className="flex-1 overflow-hidden flex flex-col border rounded-md">
                 <div className="bg-muted px-4 py-2 text-sm font-medium border-b flex items-center gap-2">
                   <Eye className="h-4 w-4" />
-                  Dry Run Preview
+                  Preview before publishing
                 </div>
                 <ScrollArea className="flex-1 p-4 max-h-75">
                   <div className="space-y-4">
@@ -170,12 +171,12 @@ export function ExecuteActionsDialog({
                               isSkipStatus(result.status) ? "secondary" : "destructive"
                             }
                           >
-                            {result.status.replaceAll("_", " ")}
+                            {formatExecutionStatus(result.status)}
                           </Badge>
                         </div>
                         
                         {result.error && (
-                          <div className="text-destructive text-xs mt-1 mb-2">{result.error}</div>
+                          <div className="text-destructive text-xs mt-1 mb-2">{formatExecutionMessage(result.error)}</div>
                         )}
                         
                         {result.warnings && result.warnings.length > 0 && (
@@ -192,8 +193,8 @@ export function ExecuteActionsDialog({
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                               <div className="rounded-md border border-destructive/20 bg-destructive/5 overflow-hidden flex flex-col">
                                 <div className="bg-destructive/10 px-3 py-1.5 text-xs font-medium text-destructive border-b border-destructive/10 flex items-center justify-between">
-                                  <span>Current</span>
-                                  <span className="text-[10px] opacity-70">Removed</span>
+                                  <span>Current version</span>
+                                  <span className="text-[10px] opacity-70">Before publishing</span>
                                 </div>
                                 <div className="p-3 text-sm text-destructive/90 whitespace-pre-wrap wrap-break-word flex-1">
                                   {result.current_value || <span className="italic opacity-50">Empty</span>}
@@ -201,8 +202,8 @@ export function ExecuteActionsDialog({
                               </div>
                               <div className="rounded-md border border-emerald-500/20 bg-emerald-500/5 overflow-hidden flex flex-col">
                                 <div className="bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-600 border-b border-emerald-500/10 flex items-center justify-between">
-                                  <span>Proposed</span>
-                                  <span className="text-[10px] opacity-70">Added</span>
+                                  <span>New version</span>
+                                  <span className="text-[10px] opacity-70">Ready to publish</span>
                                 </div>
                                 <div className="p-3 text-sm text-emerald-600/90 whitespace-pre-wrap wrap-break-word flex-1">
                                   {result.proposed_value || <span className="italic opacity-50">Empty</span>}
@@ -212,7 +213,7 @@ export function ExecuteActionsDialog({
                           </div>
                         ) : result.faq_preview ? (
                           <div className="mt-4 space-y-3">
-                            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider">SmartGEO Companion FAQ Preview</div>
+                            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider">FAQ preview</div>
                             <div className="rounded-md border border-border bg-muted/20 p-3 text-xs text-muted-foreground">
                               Current state: {result.faq_preview.current_enabled ? "Visible FAQ already enabled" : "No FAQ block rendered yet"}
                             </div>
@@ -268,7 +269,7 @@ export function ExecuteActionsDialog({
               className="gap-2"
             >
               {isExecuting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-              Execute Now
+              Publish now
             </Button>
           </DialogFooter>
         </DialogContent>

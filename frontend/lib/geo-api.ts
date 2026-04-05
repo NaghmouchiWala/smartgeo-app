@@ -1,5 +1,6 @@
 import { fetchJSON, type ApiResponse } from "@/lib/api-client"
 import type {
+  GeoActionSummary,
   GeoOpportunitiesResponse,
   GeoOpportunity,
   GeoOverview,
@@ -36,6 +37,13 @@ interface RawGeoPageItem {
   entity_coverage_score: number
   freshness_score: number
   structure_score: number
+  seo_score?: number | null
+  impressions?: number | null
+  main_blocker?: string | null
+  top_blockers?: string[]
+  recommended_focus?: string | null
+  geo_actions_count?: number
+  geo_action_types?: string[]
   updated_at?: string | null
 }
 
@@ -44,6 +52,17 @@ interface RawGeoPageListResponse {
   total: number
   limit: number
   offset: number
+}
+
+interface RawGeoActionSummary {
+  id: string
+  type: string
+  status: string
+  rationale?: string | null
+  current?: unknown
+  proposed?: unknown
+  score_key?: string | null
+  score_value?: number | null
 }
 
 interface RawGeoPageDetailResponse extends RawGeoPageItem {
@@ -60,6 +79,8 @@ interface RawGeoPageDetailResponse extends RawGeoPageItem {
     topics?: Array<{ topic?: string } | string>
     entities?: Array<{ text?: string } | string>
   }
+  quick_win_reason?: string | null
+  geo_actions?: RawGeoActionSummary[]
 }
 
 interface RawGeoOpportunity {
@@ -71,6 +92,11 @@ interface RawGeoOpportunity {
   impressions: number
   opportunity_score: number
   recommended_focus: string
+  main_blocker?: string | null
+  top_blockers?: string[]
+  geo_actions_count?: number
+  geo_action_types?: string[]
+  quick_win_reason?: string | null
 }
 
 interface RawGeoOpportunitiesResponse {
@@ -116,7 +142,27 @@ function normalizeGeoPage(item: RawGeoPageItem) {
     entityCoverage: toPercent(item.entity_coverage_score),
     freshness: toPercent(item.freshness_score),
     structure: toPercent(item.structure_score),
+    seoScore: toPercent(item.seo_score),
+    impressions: item.impressions ?? undefined,
+    mainBlocker: item.main_blocker ?? undefined,
+    topBlockers: item.top_blockers ?? [],
+    recommendedFocus: item.recommended_focus ?? undefined,
+    geoActionsCount: item.geo_actions_count ?? 0,
+    geoActionTypes: item.geo_action_types ?? [],
     updatedAt: item.updated_at ?? undefined,
+  }
+}
+
+function normalizeGeoAction(item: RawGeoActionSummary): GeoActionSummary {
+  return {
+    id: item.id,
+    type: item.type,
+    status: item.status,
+    rationale: item.rationale ?? "",
+    current: item.current ?? undefined,
+    proposed: item.proposed ?? undefined,
+    scoreKey: item.score_key ?? undefined,
+    scoreValue: typeof item.score_value === "number" ? toPercent(item.score_value) : undefined,
   }
 }
 
@@ -216,6 +262,8 @@ export async function getGeoPageDetail(
       topics,
       entities,
       entityCount: entities.length,
+      quickWinReason: payload.quick_win_reason ?? undefined,
+      geoActions: (payload.geo_actions ?? []).map(normalizeGeoAction),
       promptTest: payload.prompt_test
         ? {
             promptsTested: payload.prompt_test.prompts_tested,
@@ -253,6 +301,11 @@ export async function getGeoOpportunities(
         impressions: item.impressions ?? 0,
         opportunityScore: Number(item.opportunity_score ?? 0),
         recommendedFocus: item.recommended_focus ?? "",
+        mainBlocker: item.main_blocker ?? undefined,
+        topBlockers: item.top_blockers ?? [],
+        geoActionsCount: item.geo_actions_count ?? 0,
+        geoActionTypes: item.geo_action_types ?? [],
+        quickWinReason: item.quick_win_reason ?? undefined,
         impact: mapOpportunityImpact(Number(item.opportunity_score ?? 0)),
       }),
     ),

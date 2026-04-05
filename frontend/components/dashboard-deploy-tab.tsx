@@ -13,6 +13,7 @@ import type { CmsStatusResponse } from "@/lib/connections-types"
 import { applyActions, scheduleActions } from "@/lib/executions-api"
 import { ExecuteActionsDialog } from "./execute-actions-dialog"
 import { ExecutionTimeline } from "./execution-timeline"
+import { StatusBadge } from "@/components/ui/status-badge"
 import {
   Rocket,
   CheckCircle2,
@@ -77,6 +78,14 @@ const MANUAL_PLATFORMS = [
   { id: "prestashop", label: "PrestaShop", icon: Package, color: "bg-blue-600" },
   { id: "magento", label: "Magento", icon: Layers, color: "bg-orange-600" },
 ]
+
+const POTENTIALLY_DEPLOYABLE_ACTION_TYPES = new Set([
+  "ADD_FAQ_SCHEMA",
+  "UPDATE_TITLE",
+  "ADD_H1",
+  "UPDATE_META_DESCRIPTION",
+  "ADD_ALT_TEXT",
+])
 
 export function DashboardDeployTab({
   projectId,
@@ -163,10 +172,13 @@ export function DashboardDeployTab({
 
   const isActionDeployable = useCallback(
     (action: Action) => {
+      if (!POTENTIALLY_DEPLOYABLE_ACTION_TYPES.has(action.type)) {
+        return false
+      }
       if (action.type === "ADD_FAQ_SCHEMA") {
         return faqCompanionReady && hasDeployableFaqPayload(action)
       }
-      return action.payload?.support_mode !== "manual_only"
+      return action.payload?.manual_only !== true && action.payload?.support_mode !== "manual_only"
     },
     [faqCompanionReady, hasDeployableFaqPayload],
   )
@@ -192,12 +204,12 @@ export function DashboardDeployTab({
   // Group approved actions by type for summary
   const actionsByType = useMemo(() => {
     const groups: Record<string, number> = {}
-    for (const action of approvedActions) {
+    for (const action of deployableActions) {
       const label = formatActionType(action.type)
       groups[label] = (groups[label] || 0) + 1
     }
     return Object.entries(groups).sort(([, a], [, b]) => b - a)
-  }, [approvedActions])
+  }, [deployableActions])
 
   const uniquePages = useMemo(
     () => new Set(deployableActions.map((a) => a.url)).size,
@@ -289,7 +301,7 @@ export function DashboardDeployTab({
                   No CMS connected
                 </CardTitle>
                 <CardDescription>
-                  Connect your CMS in the <strong>Settings</strong> tab to run apply/schedule/rollback.
+                  Connect your CMS in the <strong>Settings</strong> tab to publish, schedule, or revert changes.
                   Platform selection below is informational until a CMS is connected.
                 </CardDescription>
               </CardHeader>
@@ -326,11 +338,11 @@ export function DashboardDeployTab({
           <Card>
             <CardHeader className="pb-3 flex flex-row items-center justify-between">
               <div>
-                <CardTitle className="text-base">Approved actions</CardTitle>
+                <CardTitle className="text-base">Approved changes</CardTitle>
                 <CardDescription>
                   {loading
                     ? "Loading..."
-                    : `${deployableActions.length} action${deployableActions.length !== 1 ? "s" : ""} ready to deploy`}
+                    : `${deployableActions.length} change${deployableActions.length !== 1 ? "s" : ""} ready to publish`}
                 </CardDescription>
               </div>
               <Button 
@@ -340,7 +352,7 @@ export function DashboardDeployTab({
                 onClick={() => setExecuteDialogOpen(true)}
               >
                 <Rocket className="h-4 w-4" />
-                Review & Execute
+                Review & publish
               </Button>
             </CardHeader>
             <CardContent>
@@ -353,14 +365,14 @@ export function DashboardDeployTab({
               ) : approvedActions.length === 0 ? (
                 <AppEmptyState
                   icon={Rocket}
-                  title="No approved actions to deploy"
-                  description="Approve actions in the Actions tab, then deploy them here."
+                  title="No approved changes to publish"
+                  description="Approve changes in the Actions tab, then publish them here."
                 />
               ) : (
                 <div className="space-y-4">
                   {approvedActions.some((action) => action.type === "ADD_FAQ_SCHEMA") && !faqCompanionReady && (
                     <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
-                      FAQ actions are approved, but they stay manual-only until a compatible SmartGEO Companion is installed.
+                      FAQ actions are approved, but they still need manual publishing until a compatible SmartGEO Companion is installed.
                     </div>
                   )}
                   {deployableActions.length > 0 ? (
@@ -380,9 +392,7 @@ export function DashboardDeployTab({
                               <Badge variant="outline" className="text-xs">
                                 {formatActionType(action.type)}
                               </Badge>
-                              <Badge variant="default" className="text-xs">
-                                APPROVED
-                              </Badge>
+                              <StatusBadge status="APPROVED" className="text-xs" />
                             </div>
                             <p className="truncate font-mono text-xs text-muted-foreground">
                               {action.url.replace(/^https?:\/\//, "")}
@@ -398,15 +408,15 @@ export function DashboardDeployTab({
                     </div>
                   ) : (
                     <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
-                      All approved actions currently require a manual fix. No auto-deployable changes are available yet.
+                      All approved changes still need manual work. No one-click publishing is available yet.
                     </div>
                   )}
 
                   {manualOnlyActions.length > 0 ? (
                     <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-4 dark:border-amber-900 dark:bg-amber-950/20">
-                      <p className="text-sm font-medium text-foreground">Manual-only approved actions</p>
+                      <p className="text-sm font-medium text-foreground">Approved changes that still need manual work</p>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {manualOnlyActions.length} action{manualOnlyActions.length !== 1 ? "s" : ""} stay outside auto-deploy and should be applied directly in the CMS.
+                        {manualOnlyActions.length} action{manualOnlyActions.length !== 1 ? "s" : ""} are outside one-click publishing because they still need manual work or are not supported yet.
                       </p>
                     </div>
                   ) : null}
@@ -419,9 +429,9 @@ export function DashboardDeployTab({
         <div className="space-y-6">
           {/* ── Deployment readiness status ─────────────────── */}
           <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">Deployment status</CardTitle>
-            </CardHeader>
+              <CardHeader className="pb-3">
+              <CardTitle className="text-base">Publishing status</CardTitle>
+              </CardHeader>
             <CardContent>
               <div className="flex items-center gap-3">
                 {deployableActions.length > 0 ? (
@@ -433,9 +443,9 @@ export function DashboardDeployTab({
                       <p className="text-sm font-medium text-foreground">Ready</p>
                       <p className="text-xs text-muted-foreground">
                         <span className="font-data tabular-nums">{deployableActions.length}</span>
-                        {" "}action{deployableActions.length !== 1 ? "s" : ""} across{" "}
+                        {" "}change{deployableActions.length !== 1 ? "s" : ""} across{" "}
                         <span className="font-data tabular-nums">{uniquePages}</span>
-                        {" "}page{uniquePages !== 1 ? "s" : ""} ready to deploy.
+                        {" "}page{uniquePages !== 1 ? "s" : ""} ready to publish.
                       </p>
                     </div>
                   </>
@@ -445,8 +455,8 @@ export function DashboardDeployTab({
                       <CircleDot className="h-4 w-4 text-muted-foreground" />
                     </div>
                     <div>
-                      <p className="text-sm font-medium text-foreground">No actions ready</p>
-                      <p className="text-xs text-muted-foreground">Approve deployable actions first, then come back to publish.</p>
+                      <p className="text-sm font-medium text-foreground">No changes ready</p>
+                      <p className="text-xs text-muted-foreground">Approve publishable changes first, then come back here.</p>
                     </div>
                   </>
                 )}
@@ -458,7 +468,7 @@ export function DashboardDeployTab({
           {actionsByType.length > 0 && (
             <Card>
               <CardHeader className="pb-3">
-                <CardTitle className="text-base">Action breakdown</CardTitle>
+                <CardTitle className="text-base">Change breakdown</CardTitle>
                 <CardDescription>
                   Changes grouped by type
                 </CardDescription>

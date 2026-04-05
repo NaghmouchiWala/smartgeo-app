@@ -37,15 +37,15 @@ export function RollbackDialog({
       const result = await rollbackExecution(projectId, executionId, force)
       if (result.status === "ROLLBACK_CONFLICT") {
         setConflict(true)
-        setError(result.error || "The page has been modified since this action was applied. Rolling back might overwrite recent changes.")
+        setError(result.error || "This page changed after SmartGEO published this update. Reverting now could overwrite newer edits.")
       } else if (result.status === "ROLLBACK_FAILED") {
-        setError(result.error || "Failed to rollback the action.")
+        setError(result.error || "Failed to revert this change.")
       } else {
         onSuccess()
         onOpenChange(false)
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "An unexpected error occurred during rollback.")
+      setError(err instanceof Error ? err.message : "An unexpected error occurred while reverting this change.")
     } finally {
       setIsRollingBack(false)
     }
@@ -57,17 +57,17 @@ export function RollbackDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-destructive">
             <Undo2 className="h-5 w-5" />
-            Confirm Rollback
+            Revert published change
           </DialogTitle>
           <DialogDescription>
-            Are you sure you want to revert this action? This will restore the previous value on your CMS.
+            Revert this published change and restore the previous version in your CMS.
           </DialogDescription>
         </DialogHeader>
 
         {error && (
           <Alert variant="destructive" className="mt-4">
             <AlertTriangle className="h-4 w-4" />
-            <AlertTitle>{conflict ? "Conflict Detected" : "Error"}</AlertTitle>
+            <AlertTitle>{conflict ? "Review required" : "Error"}</AlertTitle>
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         )}
@@ -83,7 +83,7 @@ export function RollbackDialog({
               disabled={isRollingBack}
             >
               {isRollingBack && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Force Rollback
+              Revert anyway
             </Button>
           ) : (
             <Button 
@@ -92,7 +92,7 @@ export function RollbackDialog({
               disabled={isRollingBack}
             >
               {isRollingBack && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Rollback
+              Revert change
             </Button>
           )}
         </DialogFooter>

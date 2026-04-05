@@ -8,6 +8,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Loader2, Undo2, CheckCircle2, XCircle, Clock, AlertCircle } from "lucide-react"
 import { getExecutionTimeline, cancelScheduledExecution, type ExecutionTimelineEvent } from "@/lib/executions-api"
 import { formatActionType } from "@/lib/constants"
+import { formatExecutionMessage, formatExecutionStatus } from "@/lib/execution-copy"
 import { RollbackDialog } from "./rollback-dialog"
 import { useToast } from "@/hooks/use-toast"
 
@@ -61,12 +62,12 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0 }: Exe
     try {
       await cancelScheduledExecution(projectId, executionId)
       toast({
-        title: "Scheduled execution cancelled",
-        description: "The action has been reverted to APPROVED status.",
+        title: "Scheduled publish cancelled",
+        description: "This change is back in Ready status.",
       })
       setLocalRefresh(prev => prev + 1)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to cancel execution"
+      const msg = err instanceof Error ? err.message : "Failed to cancel scheduled publish"
       toast({
         title: "Cancellation failed",
         description: msg,
@@ -81,8 +82,8 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0 }: Exe
     return (
       <Card>
         <CardHeader>
-          <CardTitle>Execution Timeline</CardTitle>
-          <CardDescription>History of applied changes</CardDescription>
+          <CardTitle>Publishing Timeline</CardTitle>
+          <CardDescription>Publishing history</CardDescription>
         </CardHeader>
         <CardContent className="flex justify-center py-8">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
@@ -93,9 +94,11 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0 }: Exe
 
   return (
     <Card>
-      <CardHeader>
-        <CardTitle>Execution Timeline</CardTitle>
-        <CardDescription>History of applied changes {pageId ? "for this page" : "across the project"}</CardDescription>
+        <CardHeader>
+        <CardTitle>Publishing Timeline</CardTitle>
+        <CardDescription>
+          {pageId ? "Previews, scheduled updates, published changes, and reversions for this page" : "Previews, scheduled updates, published changes, and reversions across the project"}
+        </CardDescription>
       </CardHeader>
       <CardContent>
         {error ? (
@@ -137,7 +140,7 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0 }: Exe
                           {new Date(event.updated_at).toLocaleString()}
                         </div>
                         <Badge variant={isApplied ? "default" : isRolledBack ? "outline" : isFailed ? "destructive" : "secondary"}>
-                          {event.status}
+                          {formatExecutionStatus(event.status)}
                         </Badge>
                       </div>
                       
@@ -151,7 +154,7 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0 }: Exe
                       {event.error_detail && (
                         <div className="text-xs text-destructive bg-destructive/10 p-2 rounded mt-2 flex items-start gap-1">
                           <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
-                          <span>{event.error_detail}</span>
+                          <span>{formatExecutionMessage(event.error_detail)}</span>
                         </div>
                       )}
 
@@ -171,7 +174,7 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0 }: Exe
                             onClick={() => handleRollbackClick(event.id)}
                           >
                             <Undo2 className="h-3 w-3" />
-                            Rollback
+                            Undo change
                           </Button>
                         </div>
                       )}
@@ -190,7 +193,7 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0 }: Exe
                             ) : (
                               <XCircle className="h-3 w-3" />
                             )}
-                            Cancel Schedule
+                            Cancel scheduled publish
                           </Button>
                         </div>
                       )}

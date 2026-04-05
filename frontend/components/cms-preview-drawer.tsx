@@ -54,15 +54,15 @@ export function CmsPreviewDrawer({ projectId, pageId, isOpen, onClose }: CmsPrev
 
   const metadata = preview?.metadata || {}
   const pageMeta = typeof metadata.page_id === "string" ? metadata.page_id : pageId
-  const resourceType = typeof metadata.cms_resource_type === "string" ? metadata.cms_resource_type : "—"
-  const resourceId = typeof metadata.cms_resource_id === "string" ? metadata.cms_resource_id : "—"
+  const resourceType = typeof metadata.cms_resource_type === "string" ? metadata.cms_resource_type : "--"
+  const resourceId = typeof metadata.cms_resource_id === "string" ? metadata.cms_resource_id : "--"
 
   return (
     <Sheet open={isOpen} onOpenChange={onClose}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-2xl">
         <SheetHeader>
-          <SheetTitle>CMS Preview</SheetTitle>
-          <SheetDescription>Preview how approved recommendations would affect this page</SheetDescription>
+          <SheetTitle>Content preview</SheetTitle>
+          <SheetDescription>Preview how approved changes would affect this page before publishing</SheetDescription>
         </SheetHeader>
 
         {loading ? (
@@ -81,18 +81,18 @@ export function CmsPreviewDrawer({ projectId, pageId, isOpen, onClose }: CmsPrev
           <div className="mt-6 space-y-6">
             <div className="space-y-3">
               <div>
-                <div className="text-sm font-medium text-muted-foreground">Page ID</div>
+                  <div className="text-sm font-medium text-muted-foreground">Page reference</div>
                 <div className="mt-1 font-mono text-xs break-all">{pageMeta}</div>
               </div>
               <div className="flex items-center gap-3">
                 <div>
-                  <div className="text-sm font-medium text-muted-foreground">Resource Type</div>
+                  <div className="text-sm font-medium text-muted-foreground">CMS item type</div>
                   <Badge variant="secondary" className="mt-1">
                     {resourceType}
                   </Badge>
                 </div>
                 <div>
-                  <div className="text-sm font-medium text-muted-foreground">Resource ID</div>
+                  <div className="text-sm font-medium text-muted-foreground">CMS item ID</div>
                   <div className="mt-1 font-mono text-xs">{resourceId}</div>
                 </div>
               </div>
@@ -147,7 +147,7 @@ export function CmsPreviewDrawer({ projectId, pageId, isOpen, onClose }: CmsPrev
             </div>
 
             <Alert>
-              <AlertDescription className="text-xs">This is a read-only preview. No changes are applied from this interface.</AlertDescription>
+              <AlertDescription className="text-xs">This is a preview only. Nothing is published from this screen.</AlertDescription>
             </Alert>
           </div>
         )}
@@ -155,3 +155,4 @@ export function CmsPreviewDrawer({ projectId, pageId, isOpen, onClose }: CmsPrev
     </Sheet>
   )
 }
+

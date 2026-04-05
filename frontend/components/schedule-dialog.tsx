@@ -49,11 +49,11 @@ export function ScheduleDialog({ open, onOpenChange, onSchedule, actionCount }: 
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <CalendarClock className="h-5 w-5 text-primary" />
-            Schedule Execution
+            Schedule publishing
           </DialogTitle>
           <DialogDescription>
-            Schedule {actionCount} action{actionCount !== 1 ? 's' : ''} to be applied automatically at a later time.
-            This is useful for deploying changes during off-peak hours.
+            Schedule {actionCount} change{actionCount !== 1 ? 's' : ''} to publish automatically later.
+            This is useful when you want updates to go live during quieter hours.
           </DialogDescription>
         </DialogHeader>
         
@@ -69,7 +69,7 @@ export function ScheduleDialog({ open, onOpenChange, onSchedule, actionCount }: 
             />
           </div>
           <div className="grid gap-2">
-            <Label htmlFor="time">Time (Local)</Label>
+            <Label htmlFor="time">Time (local)</Label>
             <Input 
               id="time" 
               type="time" 
