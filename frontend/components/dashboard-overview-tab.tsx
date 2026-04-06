@@ -23,6 +23,7 @@ import {
 import { TrendingUp, Zap, CheckCircle2, FileText, ArrowRight, MousePointerClick, Eye, Info } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { SearchVisibilitySummaryCard, type SearchVisibilityState } from "@/components/search-visibility-summary-card"
 
 interface Action {
   id: string
@@ -70,6 +71,7 @@ interface OverviewStats {
     at_risk: number
     indexable: number
   }
+  search_visibility?: SearchVisibilityState
 }
 
 
@@ -103,6 +105,7 @@ export function DashboardOverviewTab({
   const [error, setError] = useState<string | null>(null)
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<string | null>(null)
   const [overviewStats, setOverviewStats] = useState<OverviewStats | null>(null)
+  const [overviewReloadTick, setOverviewReloadTick] = useState(0)
 
   useEffect(() => {
     const loadActions = async () => {
@@ -143,7 +146,7 @@ export function DashboardOverviewTab({
     }
 
     void loadActions()
-  }, [projectId, refreshTrigger])
+  }, [projectId, refreshTrigger, overviewReloadTick])
 
   const allActions = useMemo(
     () =>
@@ -498,6 +501,13 @@ export function DashboardOverviewTab({
           </>
         ) : null}
       </div>
+
+      <SearchVisibilitySummaryCard
+        loading={loading}
+        projectId={projectId}
+        snapshot={overviewStats?.search_visibility ?? null}
+        onRefreshDone={() => setOverviewReloadTick((value) => value + 1)}
+      />
 
       {!loading ? (
         <Card className="border-primary/20 bg-primary/5">

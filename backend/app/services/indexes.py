@@ -186,6 +186,32 @@ def ensure_indexes() -> None:
             name="ix_gsc_history_created_at_desc",
         )
 
+        search_visibility_snapshots = db["search_visibility_snapshots"]
+        search_visibility_snapshots.create_index(
+            [("project_id", ASCENDING)],
+            unique=True,
+            name="ux_search_visibility_snapshots_project_id",
+        )
+        search_visibility_snapshots.create_index(
+            [("status", ASCENDING), ("updated_at", DESCENDING)],
+            name="ix_search_visibility_snapshots_status_updated_at_desc",
+        )
+        search_visibility_snapshots.create_index(
+            [("expires_at", ASCENDING)],
+            name="ix_search_visibility_snapshots_expires_at",
+        )
+
+        serper_usage = db["serper_usage"]
+        serper_usage.create_index(
+            [("project_id", ASCENDING), ("provider", ASCENDING), ("month", ASCENDING)],
+            unique=True,
+            name="ux_serper_usage_project_provider_month",
+        )
+        serper_usage.create_index(
+            [("provider", ASCENDING), ("month", ASCENDING)],
+            name="ix_serper_usage_provider_month",
+        )
+
         # ----------------------------------------------------------------
         # Users collection (auth)
         # ----------------------------------------------------------------

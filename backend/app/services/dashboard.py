@@ -17,6 +17,7 @@ from app.services.actions import (
     list_actions_with_priority,
 )
 from app.services.mongo import get_db
+from app.services.search_visibility_service import get_overview_search_visibility_state
 from app.services.utils import parse_datetime_or, updated_at_sort_key, utc_now, validate_object_id
 
 
@@ -324,6 +325,7 @@ def get_project_overview_stats(
         "issues_by_type": issues_by_type,
         "quick_wins": quick_wins,
         "indexability_summary": indexability_summary,
+        "search_visibility": get_overview_search_visibility_state(project_id=project_id, db=db),
     }
 
 

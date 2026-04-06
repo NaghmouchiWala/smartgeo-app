@@ -135,6 +135,7 @@ def test_project_dashboard_endpoints_return_expected_shapes(client):
     assert "kpis" in overview_payload
     assert "quick_wins" in overview_payload
     assert "indexability_summary" in overview_payload
+    assert "search_visibility" in overview_payload
     traffic_by_day = {item["date"]: item for item in overview_payload["traffic_trend"]}
     assert traffic_by_day[metrics_day.isoformat()]["clicks"] == 120
     assert traffic_by_day[metrics_day.isoformat()]["impressions"] == 2400

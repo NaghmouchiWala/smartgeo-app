@@ -1,0 +1,235 @@
+﻿"use client"
+
+import { useMemo, useState } from "react"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Skeleton } from "@/components/ui/skeleton"
+import { fetchJSON } from "@/lib/api-client"
+import { AlertCircle, Eye, Loader2, RefreshCcw, Search, Sparkles } from "lucide-react"
+
+export interface SearchVisibilityTopHit {
+  page_id: string
+  url: string
+  query: string
+  position: number
+}
+
+export interface SearchVisibilitySummary {
+  pages_in_top_20?: number
+  pages_in_top_3?: number
+  best_position?: number | null
+  best_query?: string | null
+  best_url?: string | null
+  queries_checked?: number
+  pages_analyzed?: number
+}
+
+export interface SearchVisibilityState {
+  enabled: boolean
+  status: "disabled" | "not_available" | "generating" | "ready" | "stale" | "failed"
+  provider: string
+  can_refresh: boolean
+  error?: string | null
+  data_as_of?: string | null
+  updated_at?: string | null
+  refresh_available_at?: string | null
+  summary?: SearchVisibilitySummary
+  top_hits?: SearchVisibilityTopHit[]
+  gsc_connected?: boolean
+}
+
+type Props = {
+  loading: boolean
+  projectId: string
+  snapshot: SearchVisibilityState | null
+  onRefreshDone: () => void
+}
+
+function formatDate(value?: string | null): string {
+  if (!value) return "--"
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return value
+  return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
+}
+
+export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRefreshDone }: Props) {
+  const [refreshing, setRefreshing] = useState(false)
+
+  const summary = snapshot?.summary ?? {}
+  const topHits = snapshot?.top_hits ?? []
+
+  const headerMeta = useMemo(() => {
+    const pieces = ["Your site in Google", "Priority page queries"]
+    if (snapshot?.data_as_of) {
+      pieces.push(`Data through ${formatDate(snapshot.data_as_of)}`)
+    }
+    return pieces.join(" · ")
+  }, [snapshot?.data_as_of])
+
+  const handleRefresh = async () => {
+    try {
+      setRefreshing(true)
+      await fetchJSON<{ status: string }>(`/projects/${projectId}/search-visibility/refresh`, undefined, {
+        method: "POST",
+        timeoutMs: 120_000,
+      })
+    } finally {
+      setRefreshing(false)
+      onRefreshDone()
+    }
+  }
+
+  if (!loading && (!snapshot || !snapshot.enabled)) {
+    return null
+  }
+
+  return (
+    <Card className="border-primary/15 bg-gradient-to-br from-background via-primary/5 to-background">
+      <CardHeader className="pb-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <CardTitle className="text-base">Search Visibility Snapshot</CardTitle>
+              {snapshot?.status === "stale" ? <Badge variant="outline">Stale</Badge> : null}
+              {snapshot?.status === "generating" ? <Badge variant="secondary">Generating</Badge> : null}
+            </div>
+            <CardDescription>{headerMeta}</CardDescription>
+          </div>
+          {!loading && snapshot?.can_refresh ? (
+            <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing}>
+              {refreshing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCcw className="mr-2 h-4 w-4" />}
+              Refresh snapshot
+            </Button>
+          ) : null}
+        </div>
+      </CardHeader>
+
+      <CardContent className="space-y-4">
+        {loading ? (
+          <div className="grid gap-4 md:grid-cols-4">
+            {[...Array(4)].map((_, index) => (
+              <Skeleton key={index} className="h-24 w-full rounded-xl" />
+            ))}
+          </div>
+        ) : snapshot?.status === "not_available" ? (
+          <div className="rounded-xl border border-dashed border-border bg-background/70 p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-foreground">No search snapshot yet</p>
+                <p className="text-sm text-muted-foreground">
+                  Build a one-time Google snapshot from your strongest page queries to see where your site already shows up.
+                </p>
+              </div>
+              <Button onClick={handleRefresh} disabled={refreshing}>
+                {refreshing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
+                Run snapshot
+              </Button>
+            </div>
+          </div>
+        ) : snapshot?.status === "generating" ? (
+          <div className="rounded-xl border border-primary/20 bg-primary/5 p-5">
+            <div className="flex items-start gap-3">
+              <Loader2 className="mt-0.5 h-5 w-5 animate-spin text-primary" />
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-foreground">Building your search visibility snapshot</p>
+                <p className="text-sm text-muted-foreground">
+                  SmartGEO is checking a limited set of priority queries and will cache the result for the next 7 days.
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : snapshot?.status === "failed" ? (
+          <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <AlertCircle className="mt-0.5 h-5 w-5 text-destructive" />
+                <div className="space-y-1">
+                  <p className="text-sm font-medium text-foreground">Snapshot failed</p>
+                  <p className="text-sm text-muted-foreground">{snapshot.error || "Serper did not return a usable snapshot."}</p>
+                </div>
+              </div>
+              <Button variant="outline" onClick={handleRefresh} disabled={refreshing || !snapshot.can_refresh}>
+                {refreshing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCcw className="mr-2 h-4 w-4" />}
+                Retry
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="grid gap-4 md:grid-cols-4">
+              <div className="rounded-xl border border-border/60 bg-background/70 p-4">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs uppercase tracking-wide text-muted-foreground">Pages in top 20</p>
+                  <Eye className="h-4 w-4 text-primary" />
+                </div>
+                <p className="mt-3 text-3xl font-bold font-data">{summary.pages_in_top_20 ?? 0}</p>
+              </div>
+              <div className="rounded-xl border border-border/60 bg-background/70 p-4">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs uppercase tracking-wide text-muted-foreground">Pages in top 3</p>
+                  <Sparkles className="h-4 w-4 text-primary" />
+                </div>
+                <p className="mt-3 text-3xl font-bold font-data">{summary.pages_in_top_3 ?? 0}</p>
+              </div>
+              <div className="rounded-xl border border-border/60 bg-background/70 p-4">
+                <p className="text-xs uppercase tracking-wide text-muted-foreground">Best ranking</p>
+                <p className="mt-3 text-3xl font-bold font-data">
+                  {typeof summary.best_position === "number" ? `#${summary.best_position}` : "--"}
+                </p>
+                <p className="mt-1 text-xs text-muted-foreground line-clamp-1">{summary.best_query || "No ranking captured yet"}</p>
+              </div>
+              <div className="rounded-xl border border-border/60 bg-background/70 p-4">
+                <p className="text-xs uppercase tracking-wide text-muted-foreground">Queries checked</p>
+                <p className="mt-3 text-3xl font-bold font-data">{summary.queries_checked ?? 0}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{summary.pages_analyzed ?? 0} pages analyzed</p>
+              </div>
+            </div>
+
+            <div className="grid gap-4 lg:grid-cols-[1.6fr,1fr]">
+              <div className="rounded-xl border border-border/60 bg-background/70 p-4">
+                <p className="text-sm font-medium text-foreground">Top search wins</p>
+                <div className="mt-3 space-y-3">
+                  {topHits.length > 0 ? (
+                    topHits.map((hit) => (
+                      <div key={`${hit.page_id}-${hit.query}`} className="flex items-start justify-between gap-4 rounded-lg border border-border/50 bg-background/80 px-3 py-2">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-medium">{hit.query}</p>
+                          <p className="truncate text-xs text-muted-foreground">{hit.url.replace(/^https?:\/\//, "")}</p>
+                        </div>
+                        <Badge variant="secondary" className="shrink-0 font-data">
+                          #{hit.position}
+                        </Badge>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="text-sm text-muted-foreground">No tracked pages were found in the checked Google results yet.</p>
+                  )}
+                </div>
+              </div>
+
+              {!snapshot?.gsc_connected ? (
+                <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
+                  <p className="text-sm font-medium text-foreground">Unlock measured impact with Google Search Console</p>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    Search snapshots show where your pages appear in Google. Connect GSC to unlock real clicks, impressions, and measured impact tracking.
+                  </p>
+                </div>
+              ) : (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+                  <p className="text-sm font-medium text-foreground">Google Search Console connected</p>
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    This project can use Search Console as the source of truth for measured clicks and impressions in the next phase.
+                  </p>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+
+

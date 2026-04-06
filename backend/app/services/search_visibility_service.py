@@ -1,0 +1,521 @@
+from __future__ import annotations
+
+import os
+import re
+import threading
+from datetime import timedelta
+from typing import Any, Optional
+from urllib.parse import urlparse
+
+from pymongo import ReturnDocument
+from pymongo.collection import Collection
+from pymongo.database import Database
+
+from app.services.google_connections import get_google_status
+from app.services.mongo import get_db
+from app.services.serper_client import SerperClient, get_serper_api_key, is_serper_enabled
+from app.services.utils import get_logger, normalize_url, parse_datetime_optional, utc_now, validate_object_id, with_id
+
+
+logger = get_logger(__name__)
+
+_GENERATION_TIMEOUT_MINUTES = max(1, int(os.getenv("SERPER_GENERATING_TIMEOUT_MINUTES", "15")))
+_SNAPSHOT_TTL_HOURS = max(1, int(os.getenv("SERPER_SNAPSHOT_TTL_HOURS", "168")))
+_REFRESH_MIN_HOURS = max(1, int(os.getenv("SERPER_REFRESH_MIN_HOURS", "24")))
+_MAX_QUERIES_PER_PROJECT = max(1, int(os.getenv("SERPER_MAX_QUERIES_PER_PROJECT", "150")))
+_MONTHLY_SOFT_LIMIT = max(1, int(os.getenv("SERPER_MONTHLY_SOFT_LIMIT", "2500")))
+_MAX_QUERY_WORDS = max(3, int(os.getenv("SERPER_MAX_QUERY_WORDS", "7")))
+_MAX_TOP_HITS = 3
+_GENERIC_QUERY_REJECT = {
+    "home",
+    "homepage",
+    "accueil",
+    "index",
+    "welcome",
+    "landing",
+}
+_TITLE_SEPARATOR_RE = re.compile(r"(?:\s*\|\s*|\s*:\s*|\s*[\u2013\u2014]\s*|\s-\s)")
+
+
+def _db(db: Optional[Database] = None) -> Database:
+    return db if db is not None else get_db()
+
+
+def _projects_col(db: Optional[Database] = None) -> Collection:
+    return _db(db)["projects"]
+
+
+def _pages_col(db: Optional[Database] = None) -> Collection:
+    return _db(db)["pages"]
+
+
+def _features_col(db: Optional[Database] = None) -> Collection:
+    return _db(db)["page_features"]
+
+
+def _gsc_latest_col(db: Optional[Database] = None) -> Collection:
+    return _db(db)["gsc_metrics_latest"]
+
+
+def _snapshots_col(db: Optional[Database] = None) -> Collection:
+    return _db(db)["search_visibility_snapshots"]
+
+
+def _usage_col(db: Optional[Database] = None) -> Collection:
+    return _db(db)["serper_usage"]
+
+
+def _normalize_host(url: str) -> str:
+    try:
+        normalized = normalize_url(url)
+        host = (urlparse(normalized).hostname or "").lower().strip(".")
+    except Exception:
+        host = (urlparse(url).hostname or "").lower().strip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    return host
+
+
+def _normalize_match_url(url: str) -> str:
+    normalized = normalize_url(url)
+    parsed = urlparse(normalized)
+    host = (parsed.hostname or "").lower().strip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    path = parsed.path or ""
+    if path.endswith("/") and path != "/":
+        path = path[:-1]
+    return f"{host}{path}"
+
+
+def _clean_query_text(raw: str | None) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    text = " ".join(raw.strip().split())
+    if not text:
+        return None
+    text = _TITLE_SEPARATOR_RE.split(text)[0].strip()
+    if not text:
+        return None
+    words = text.split()
+    if len(words) > _MAX_QUERY_WORDS:
+        text = " ".join(words[:_MAX_QUERY_WORDS]).strip()
+    normalized = re.sub(r"\s+", " ", text).strip(" -|:").strip()
+    normalized_lower = normalized.lower()
+    if normalized_lower in _GENERIC_QUERY_REJECT:
+        return None
+    if len(normalized_lower) < 6:
+        return None
+    if len(normalized_lower.split()) < 2:
+        return None
+    return normalized
+
+
+def _extract_queries_for_page(*, title: str | None, h1: str | None) -> list[str]:
+    candidates: list[str] = []
+    seen: set[str] = set()
+    for raw in (h1, title):
+        cleaned = _clean_query_text(raw)
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append(cleaned)
+        if len(candidates) >= 2:
+            break
+    return candidates
+
+
+def _page_priority(url: str, *, impressions: int) -> tuple[int, int]:
+    parsed = urlparse(url)
+    path = (parsed.path or "/").strip("/").lower()
+    if not path:
+        bucket = 0
+    elif path.startswith(("collections/", "category/", "categories/")):
+        bucket = 1
+    elif path.startswith(("guides/", "blog/", "support/", "faq")):
+        bucket = 2
+    elif path.startswith(("products/", "product/")):
+        bucket = 3
+    else:
+        bucket = 4
+    return (bucket, -max(0, impressions))
+
+
+def _select_page_candidates(*, project_id: str, db: Optional[Database] = None) -> list[dict[str, Any]]:
+    page_docs = list(_pages_col(db).find({"project_id": project_id}, {"url": 1, "updated_at": 1, "created_at": 1}))
+    if not page_docs:
+        return []
+
+    page_ids = [str(doc["_id"]) for doc in page_docs]
+    features_map = {
+        str(doc.get("page_id")): doc
+        for doc in _features_col(db).find(
+            {"project_id": project_id, "page_id": {"$in": page_ids}},
+            {"page_id": 1, "title": 1, "h1": 1},
+        )
+    }
+    gsc_map = {
+        str(doc.get("page_id")): int(float(doc.get("impressions") or 0))
+        for doc in _gsc_latest_col(db).find(
+            {"project_id": project_id, "page_id": {"$in": page_ids}},
+            {"page_id": 1, "impressions": 1},
+        )
+    }
+
+    candidates: list[dict[str, Any]] = []
+    for page_doc in page_docs:
+        page_id = str(page_doc["_id"])
+        features = features_map.get(page_id, {})
+        queries = _extract_queries_for_page(title=features.get("title"), h1=features.get("h1"))
+        if not queries:
+            continue
+        url = str(page_doc.get("url") or "")
+        impressions = int(gsc_map.get(page_id, 0))
+        candidates.append(
+            {
+                "page_id": page_id,
+                "url": url,
+                "queries": queries,
+                "impressions": impressions,
+                "priority": _page_priority(url, impressions=impressions),
+            }
+        )
+
+    candidates.sort(key=lambda item: item["priority"])
+    return candidates
+
+
+def _record_usage(*, project_id: str, count: int, db: Optional[Database] = None) -> None:
+    if count <= 0:
+        return
+    now = utc_now()
+    month_key = now.strftime("%Y-%m")
+    _usage_col(db).find_one_and_update(
+        {"project_id": project_id, "provider": "serper", "month": month_key},
+        {
+            "$inc": {"queries_count": int(count)},
+            "$set": {"updated_at": now},
+            "$setOnInsert": {"created_at": now},
+        },
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    monthly_total = 0
+    for row in _usage_col(db).aggregate(
+        [
+            {"$match": {"provider": "serper", "month": month_key}},
+            {"$group": {"_id": None, "queries_count": {"$sum": "$queries_count"}}},
+        ]
+    ):
+        monthly_total = int(row.get("queries_count") or 0)
+    if monthly_total >= int(_MONTHLY_SOFT_LIMIT * 0.8):
+        logger.warning("Serper usage reached %s/%s queries for month %s", monthly_total, _MONTHLY_SOFT_LIMIT, month_key)
+
+
+def _project_base_host(project_id: str, *, db: Optional[Database] = None) -> str:
+    doc = _projects_col(db).find_one({"_id": validate_object_id(project_id, "project_id")}, {"base_url": 1})
+    return _normalize_host(str((doc or {}).get("base_url") or ""))
+
+
+def _match_result_for_page(*, page_url: str, results: list[dict[str, Any]], project_host: str) -> tuple[int | None, str | None]:
+    target = _normalize_match_url(page_url)
+    target_host = _normalize_host(page_url)
+    for result in results:
+        candidate_url = str(result.get("link") or result.get("url") or "").strip()
+        if not candidate_url:
+            continue
+        candidate_normalized = _normalize_match_url(candidate_url)
+        if candidate_normalized == target:
+            position = int(result.get("position") or 0) or None
+            return position, candidate_url
+    for result in results:
+        candidate_url = str(result.get("link") or result.get("url") or "").strip()
+        if not candidate_url:
+            continue
+        candidate_host = _normalize_host(candidate_url)
+        if candidate_host and candidate_host == target_host == project_host:
+            position = int(result.get("position") or 0) or None
+            return position, candidate_url
+    return None, None
+
+
+def _build_summary(*, items: list[dict[str, Any]]) -> dict[str, Any]:
+    found_items = [item for item in items if item.get("matched") and isinstance(item.get("position"), int)]
+    pages_in_top_20 = len({item["page_id"] for item in found_items if int(item["position"]) <= 20})
+    pages_in_top_3 = len({item["page_id"] for item in found_items if int(item["position"]) <= 3})
+    best = min(found_items, key=lambda item: int(item.get("position") or 999), default=None)
+    top_hits = sorted(found_items, key=lambda item: int(item.get("position") or 999))[:_MAX_TOP_HITS]
+    return {
+        "pages_in_top_20": pages_in_top_20,
+        "pages_in_top_3": pages_in_top_3,
+        "best_position": int(best["position"]) if best else None,
+        "best_query": best.get("query") if best else None,
+        "best_url": best.get("url") if best else None,
+        "queries_checked": len(items),
+        "pages_analyzed": len({item["page_id"] for item in items}),
+        "top_hits": [
+            {
+                "page_id": item["page_id"],
+                "url": item["url"],
+                "query": item["query"],
+                "position": item["position"],
+            }
+            for item in top_hits
+        ],
+    }
+
+
+def _snapshot_payload(snapshot: dict[str, Any] | None) -> dict[str, Any]:
+    if not is_serper_enabled() or not get_serper_api_key():
+        return {
+            "enabled": False,
+            "status": "disabled",
+            "provider": "serper",
+            "can_refresh": False,
+            "error": None,
+        }
+    if snapshot is None:
+        return {
+            "enabled": True,
+            "status": "not_available",
+            "provider": "serper",
+            "can_refresh": True,
+            "error": None,
+        }
+    now = utc_now()
+    status = str(snapshot.get("status") or "not_available")
+    updated_at = parse_datetime_optional(snapshot.get("updated_at"))
+    expires_at = parse_datetime_optional(snapshot.get("expires_at"))
+    refresh_available_at = updated_at + timedelta(hours=_REFRESH_MIN_HOURS) if updated_at is not None else None
+    is_stale = status == "ready" and expires_at is not None and expires_at <= now
+    effective_status = "stale" if is_stale else status
+    return {
+        "enabled": True,
+        "status": effective_status,
+        "provider": "serper",
+        "data_as_of": snapshot.get("data_as_of"),
+        "updated_at": snapshot.get("updated_at"),
+        "refresh_available_at": refresh_available_at,
+        "can_refresh": effective_status == "failed"
+        or (effective_status in {"ready", "stale"} and (refresh_available_at is None or refresh_available_at <= now)),
+        "summary": snapshot.get("summary") or {},
+        "top_hits": snapshot.get("top_hits") or [],
+        "error": snapshot.get("error"),
+    }
+
+
+def _mark_stale_generating_as_failed(*, project_id: str, db: Optional[Database] = None) -> dict[str, Any] | None:
+    snapshot = _snapshots_col(db).find_one({"project_id": project_id})
+    normalized = with_id(snapshot)
+    if normalized is None:
+        return None
+    if str(normalized.get("status")) != "generating":
+        return normalized
+    updated_at = parse_datetime_optional(normalized.get("updated_at"))
+    if updated_at is None or updated_at >= utc_now() - timedelta(minutes=_GENERATION_TIMEOUT_MINUTES):
+        return normalized
+    failed = _snapshots_col(db).find_one_and_update(
+        {"project_id": project_id},
+        {
+            "$set": {
+                "status": "failed",
+                "error": "Snapshot generation timed out before completion.",
+                "updated_at": utc_now(),
+            }
+        },
+        return_document=ReturnDocument.AFTER,
+    )
+    return with_id(failed)
+
+
+def get_search_visibility_summary(*, project_id: str, db: Optional[Database] = None) -> dict[str, Any]:
+    validate_object_id(project_id, "project_id")
+    snapshot = _mark_stale_generating_as_failed(project_id=project_id, db=db)
+    return _snapshot_payload(snapshot)
+
+
+def _set_generating(*, project_id: str, db: Optional[Database] = None) -> dict[str, Any]:
+    now = utc_now()
+    doc = _snapshots_col(db).find_one_and_update(
+        {"project_id": project_id},
+        {
+            "$set": {
+                "project_id": project_id,
+                "provider": "serper",
+                "status": "generating",
+                "error": None,
+                "updated_at": now,
+                "generation_started_at": now,
+            },
+            "$setOnInsert": {"created_at": now},
+        },
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    return with_id(doc) or {}
+
+
+def build_search_visibility_snapshot(*, project_id: str, db: Optional[Database] = None) -> dict[str, Any]:
+    validate_object_id(project_id, "project_id")
+    if not is_serper_enabled():
+        raise RuntimeError("Serper integration is disabled")
+    client = SerperClient()
+    project_host = _project_base_host(project_id, db=db)
+    if not project_host:
+        raise RuntimeError("Project base URL is missing or invalid")
+
+    page_candidates = _select_page_candidates(project_id=project_id, db=db)
+    if not page_candidates:
+        now = utc_now()
+        doc = _snapshots_col(db).find_one_and_update(
+            {"project_id": project_id},
+            {
+                "$set": {
+                    "project_id": project_id,
+                    "provider": "serper",
+                    "status": "ready",
+                    "summary": {
+                        "pages_in_top_20": 0,
+                        "pages_in_top_3": 0,
+                        "best_position": None,
+                        "best_query": None,
+                        "best_url": None,
+                        "queries_checked": 0,
+                        "pages_analyzed": 0,
+                    },
+                    "top_hits": [],
+                    "items": [],
+                    "error": None,
+                    "data_as_of": now.date().isoformat(),
+                    "expires_at": now + timedelta(hours=_SNAPSHOT_TTL_HOURS),
+                    "updated_at": now,
+                },
+                "$setOnInsert": {"created_at": now},
+            },
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        return _snapshot_payload(with_id(doc))
+
+    items: list[dict[str, Any]] = []
+    queries_run = 0
+    max_pages = max(1, _MAX_QUERIES_PER_PROJECT // 2)
+
+    for page in page_candidates[:max_pages]:
+        for query in page["queries"]:
+            if queries_run >= _MAX_QUERIES_PER_PROJECT:
+                break
+            result = client.search(query, num=20)
+            queries_run += 1
+            organic = result.get("organic") if isinstance(result, dict) else None
+            results = []
+            if isinstance(organic, list):
+                for idx, row in enumerate(organic[:20], start=1):
+                    if not isinstance(row, dict):
+                        continue
+                    link = str(row.get("link") or row.get("url") or "").strip()
+                    if not link:
+                        continue
+                    position = row.get("position")
+                    if not isinstance(position, int):
+                        position = idx
+                    results.append({"position": int(position), "link": link})
+            position, matched_url = _match_result_for_page(page_url=page["url"], results=results, project_host=project_host)
+            items.append(
+                {
+                    "page_id": page["page_id"],
+                    "url": page["url"],
+                    "query": query,
+                    "matched": position is not None,
+                    "position": position,
+                    "matched_result_url": matched_url,
+                    "searched_at": utc_now(),
+                }
+            )
+        if queries_run >= _MAX_QUERIES_PER_PROJECT:
+            break
+
+    _record_usage(project_id=project_id, count=queries_run, db=db)
+    summary = _build_summary(items=items)
+    now = utc_now()
+    doc = _snapshots_col(db).find_one_and_update(
+        {"project_id": project_id},
+        {
+            "$set": {
+                "project_id": project_id,
+                "provider": "serper",
+                "status": "ready",
+                "summary": {
+                    "pages_in_top_20": summary["pages_in_top_20"],
+                    "pages_in_top_3": summary["pages_in_top_3"],
+                    "best_position": summary["best_position"],
+                    "best_query": summary["best_query"],
+                    "best_url": summary["best_url"],
+                    "queries_checked": summary["queries_checked"],
+                    "pages_analyzed": summary["pages_analyzed"],
+                },
+                "top_hits": summary["top_hits"],
+                "items": items,
+                "queries_run": queries_run,
+                "pages_analyzed": summary["pages_analyzed"],
+                "error": None,
+                "data_as_of": now.date().isoformat(),
+                "expires_at": now + timedelta(hours=_SNAPSHOT_TTL_HOURS),
+                "updated_at": now,
+            },
+            "$setOnInsert": {"created_at": now},
+        },
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    return _snapshot_payload(with_id(doc))
+
+
+def _refresh_worker(project_id: str) -> None:
+    try:
+        build_search_visibility_snapshot(project_id=project_id)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Search visibility snapshot failed for project_id=%s: %s", project_id, exc)
+        _snapshots_col().find_one_and_update(
+            {"project_id": project_id},
+            {
+                "$set": {
+                    "status": "failed",
+                    "error": str(exc),
+                    "updated_at": utc_now(),
+                }
+            },
+            upsert=True,
+        )
+
+
+def request_search_visibility_refresh(*, project_id: str, force: bool = False, db: Optional[Database] = None) -> dict[str, Any]:
+    validate_object_id(project_id, "project_id")
+    snapshot = _mark_stale_generating_as_failed(project_id=project_id, db=db)
+    now = utc_now()
+
+    if not is_serper_enabled() or not get_serper_api_key():
+        return {"status": "disabled", "snapshot": _snapshot_payload(snapshot)}
+
+    if snapshot and str(snapshot.get("status")) == "generating":
+        return {"status": "generating", "snapshot": _snapshot_payload(snapshot)}
+
+    updated_at = parse_datetime_optional(snapshot.get("updated_at")) if snapshot else None
+    current_status = str(snapshot.get("status")) if snapshot else ""
+    if not force and current_status != "failed" and updated_at is not None and updated_at > now - timedelta(hours=_REFRESH_MIN_HOURS):
+        return {"status": "already_fresh", "snapshot": _snapshot_payload(snapshot)}
+
+    generating = _set_generating(project_id=project_id, db=db)
+    thread = threading.Thread(target=_refresh_worker, args=(project_id,), daemon=True, name=f"serper-snapshot-{project_id[:8]}")
+    thread.start()
+    return {"status": "accepted", "snapshot": _snapshot_payload(generating)}
+
+
+def get_overview_search_visibility_state(*, project_id: str, db: Optional[Database] = None) -> dict[str, Any]:
+    payload = get_search_visibility_summary(project_id=project_id, db=db)
+    google_status = get_google_status(project_id, db=db)
+    payload["gsc_connected"] = bool(google_status.get("gsc_property_url")) and str(google_status.get("status")) == "CONNECTED"
+    return payload
