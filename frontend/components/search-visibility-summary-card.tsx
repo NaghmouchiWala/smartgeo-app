@@ -60,7 +60,6 @@ type Props = {
   loading: boolean
   projectId: string
   snapshot: SearchVisibilityState | null
-  onRefreshDone: () => void
 }
 
 function formatDate(value?: string | null): string {
@@ -70,45 +69,63 @@ function formatDate(value?: string | null): string {
   return parsed.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
 }
 
-export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRefreshDone }: Props) {
+export function SearchVisibilitySummaryCard({ loading, projectId, snapshot }: Props) {
   const [refreshing, setRefreshing] = useState(false)
-
-  const summary = snapshot?.summary ?? {}
-  const topHits = snapshot?.top_hits ?? []
-  const rankingDomains = snapshot?.ranking_domains ?? []
-  const serpFeatures = snapshot?.serp_features ?? {}
+  const [liveSnapshot, setLiveSnapshot] = useState<SearchVisibilityState | null>(snapshot)
 
   useEffect(() => {
-    if (loading || snapshot?.status !== "generating") {
+    setLiveSnapshot(snapshot)
+  }, [snapshot])
+
+  const currentSnapshot = liveSnapshot ?? snapshot
+  const summary = currentSnapshot?.summary ?? {}
+  const topHits = currentSnapshot?.top_hits ?? []
+  const rankingDomains = currentSnapshot?.ranking_domains ?? []
+  const serpFeatures = currentSnapshot?.serp_features ?? {}
+
+  useEffect(() => {
+    if (loading || currentSnapshot?.status !== "generating") {
       return
     }
+    let cancelled = false
+    const refreshSummary = async () => {
+      const res = await fetchJSON<SearchVisibilityState>(`/projects/${projectId}/search-visibility/summary`, undefined, {
+        timeoutMs: 30_000,
+      })
+      if (!cancelled && !res.error && res.data) {
+        setLiveSnapshot(res.data)
+      }
+    }
     const timer = window.setInterval(() => {
-      onRefreshDone()
+      void refreshSummary()
     }, 4000)
     return () => window.clearInterval(timer)
-  }, [loading, onRefreshDone, snapshot?.status])
+  }, [currentSnapshot?.status, loading, projectId])
+
   const headerMeta = useMemo(() => {
     const pieces = ["Where your pages appear in Google"]
-    if (snapshot?.data_as_of) {
-      pieces.push(`Data through ${formatDate(snapshot.data_as_of)}`)
+    if (currentSnapshot?.data_as_of) {
+      pieces.push(`Data through ${formatDate(currentSnapshot.data_as_of)}`)
     }
     return pieces.join(" · ")
-  }, [snapshot?.data_as_of])
+  }, [currentSnapshot?.data_as_of])
 
   const handleRefresh = async () => {
     try {
       setRefreshing(true)
-      await fetchJSON<{ status: string }>(`/projects/${projectId}/search-visibility/refresh`, undefined, {
+      const res = await fetchJSON<{ status: string; snapshot?: SearchVisibilityState }>(`/projects/${projectId}/search-visibility/refresh`, undefined, {
         method: "POST",
         timeoutMs: 120_000,
       })
+      if (!res.error && res.data?.snapshot) {
+        setLiveSnapshot(res.data.snapshot)
+      }
     } finally {
       setRefreshing(false)
-      onRefreshDone()
     }
   }
 
-  if (!loading && (!snapshot || !snapshot.enabled)) {
+  if (!loading && (!currentSnapshot || !currentSnapshot.enabled)) {
     return null
   }
 
@@ -119,12 +136,12 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
           <div>
             <div className="flex items-center gap-2">
               <CardTitle className="text-base">Google Visibility</CardTitle>
-              {snapshot?.status === "stale" ? <Badge variant="outline">Stale</Badge> : null}
-              {snapshot?.status === "generating" ? <Badge variant="secondary">Generating</Badge> : null}
+              {currentSnapshot?.status === "stale" ? <Badge variant="outline">Stale</Badge> : null}
+              {currentSnapshot?.status === "generating" ? <Badge variant="secondary">Generating</Badge> : null}
             </div>
             <CardDescription>{headerMeta}</CardDescription>
           </div>
-          {!loading && snapshot?.can_refresh ? (
+          {!loading && currentSnapshot?.can_refresh ? (
             <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing}>
               {refreshing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCcw className="mr-2 h-4 w-4" />}
               Refresh data
@@ -140,7 +157,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
               <Skeleton key={index} className="h-24 w-full rounded-xl" />
             ))}
           </div>
-        ) : snapshot?.status === "not_available" ? (
+        ) : currentSnapshot?.status === "not_available" ? (
           <div className="rounded-xl border border-dashed border-border bg-background/70 p-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="space-y-1">
@@ -155,7 +172,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
               </Button>
             </div>
           </div>
-        ) : snapshot?.status === "generating" ? (
+        ) : currentSnapshot?.status === "generating" ? (
           <div className="rounded-xl border border-primary/20 bg-primary/5 p-5">
             <div className="flex items-start gap-3">
               <Loader2 className="mt-0.5 h-5 w-5 animate-spin text-primary" />
@@ -167,17 +184,17 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
               </div>
             </div>
           </div>
-        ) : snapshot?.status === "failed" ? (
+        ) : currentSnapshot?.status === "failed" ? (
           <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-start gap-3">
                 <AlertCircle className="mt-0.5 h-5 w-5 text-destructive" />
                 <div className="space-y-1">
                   <p className="text-sm font-medium text-foreground">Google visibility check failed</p>
-                  <p className="text-sm text-muted-foreground">{snapshot.error || "Serper did not return a usable snapshot."}</p>
+                  <p className="text-sm text-muted-foreground">{currentSnapshot.error || "Serper did not return a usable snapshot."}</p>
                 </div>
               </div>
-              <Button variant="outline" onClick={handleRefresh} disabled={refreshing || !snapshot.can_refresh}>
+              <Button variant="outline" onClick={handleRefresh} disabled={refreshing || !currentSnapshot.can_refresh}>
                 {refreshing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCcw className="mr-2 h-4 w-4" />}
                 Retry
               </Button>
@@ -185,9 +202,9 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
           </div>
         ) : (
           <>
-            {snapshot?.error ? (
+            {currentSnapshot?.error ? (
               <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-900">
-                {snapshot.error}
+                {currentSnapshot.error}
               </div>
             ) : null}
             <div className="grid gap-4 md:grid-cols-4">
@@ -308,7 +325,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
                   </div>
                 </div>
 
-                {!snapshot?.gsc_connected ? (
+                {!currentSnapshot?.gsc_connected ? (
                   <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
                     <p className="text-sm font-medium text-foreground">Unlock measured impact with Google Search Console</p>
                     <p className="mt-2 text-sm text-muted-foreground">

@@ -105,7 +105,6 @@ export function DashboardOverviewTab({
   const [error, setError] = useState<string | null>(null)
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<string | null>(null)
   const [overviewStats, setOverviewStats] = useState<OverviewStats | null>(null)
-  const [overviewReloadTick, setOverviewReloadTick] = useState(0)
 
   useEffect(() => {
     const loadActions = async () => {
@@ -146,7 +145,7 @@ export function DashboardOverviewTab({
     }
 
     void loadActions()
-  }, [projectId, refreshTrigger, overviewReloadTick])
+  }, [projectId, refreshTrigger])
 
   const allActions = useMemo(
     () =>
@@ -258,7 +257,7 @@ export function DashboardOverviewTab({
   if (error) {
     return (
       <div className="rounded-lg border border-destructive/20 bg-destructive/10 p-8">
-        <p className="font-medium text-destructive">Error: {error}</p>
+        <p className="font-medium text-destructive">{error}</p>
       </div>
     )
   }
@@ -506,7 +505,6 @@ export function DashboardOverviewTab({
         loading={loading}
         projectId={projectId}
         snapshot={overviewStats?.search_visibility ?? null}
-        onRefreshDone={() => setOverviewReloadTick((value) => value + 1)}
       />
 
       {!loading ? (

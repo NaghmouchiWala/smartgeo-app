@@ -16,6 +16,50 @@ export interface ApiResponse<T> {
   status: number
 }
 
+function formatRetryAfter(seconds: number | null): string {
+  if (!seconds || seconds <= 0) {
+    return "Please wait a few seconds and try again."
+  }
+  return seconds === 1 ? "Try again in 1 second." : `Try again in ${seconds} seconds.`
+}
+
+function parseApiError(status: number, rawText: string): string {
+  const fallback = `API Error: ${status}`
+  let parsed: unknown = null
+
+  try {
+    parsed = JSON.parse(rawText)
+  } catch {
+    parsed = null
+  }
+
+  const detail = parsed && typeof parsed === "object" && "detail" in parsed ? (parsed as { detail?: unknown }).detail : null
+
+  if (status === 429) {
+    if (detail && typeof detail === "object") {
+      const retryAfter = Number((detail as { retry_after?: unknown }).retry_after)
+      const baseMessage = typeof (detail as { error?: unknown }).error === "string"
+        ? String((detail as { error?: unknown }).error)
+        : "Too many requests right now."
+      return `${baseMessage} ${formatRetryAfter(Number.isFinite(retryAfter) ? retryAfter : null)}`
+    }
+    return `Too many requests right now. ${formatRetryAfter(null)}`
+  }
+
+  if (detail && typeof detail === "string") {
+    return detail
+  }
+
+  if (detail && typeof detail === "object" && typeof (detail as { error?: unknown }).error === "string") {
+    return String((detail as { error?: unknown }).error)
+  }
+
+  if (rawText.trim()) {
+    return `${fallback} - ${rawText}`
+  }
+  return fallback
+}
+
 export async function fetchJSON<T>(
   path: string,
   params?: Record<string, string | number | boolean>,
@@ -76,7 +120,7 @@ export async function fetchJSON<T>(
       const errorText = await response.text()
       return {
         data: null,
-        error: `API Error: ${response.status} - ${errorText}`,
+        error: parseApiError(response.status, errorText),
         status: response.status,
       }
     }
