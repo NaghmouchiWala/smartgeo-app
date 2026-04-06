@@ -33,6 +33,16 @@ class SerperClient:
         self.base_url = base_url
         if not self.api_key:
             raise RuntimeError("SERPER_API_KEY is not configured")
+        self._client = httpx.Client(timeout=SERPER_TIMEOUT_SECONDS)
+
+    def close(self) -> None:
+        self._client.close()
+
+    def __enter__(self) -> "SerperClient":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:  # noqa: ANN001
+        self.close()
 
     def search(self, query: str, *, num: int = 10) -> dict[str, Any]:
         headers = {
@@ -44,10 +54,9 @@ class SerperClient:
         last_error: Exception | None = None
         for attempt in range(1, SERPER_RETRY_ATTEMPTS + 1):
             try:
-                with httpx.Client(timeout=SERPER_TIMEOUT_SECONDS) as client:
-                    response = client.post(self.base_url, headers=headers, json=payload)
-                    response.raise_for_status()
-                    data = response.json()
+                response = self._client.post(self.base_url, headers=headers, json=payload)
+                response.raise_for_status()
+                data = response.json()
                 if SERPER_REQUEST_DELAY_SECONDS > 0:
                     time.sleep(SERPER_REQUEST_DELAY_SECONDS)
                 return data if isinstance(data, dict) else {}
@@ -64,4 +73,3 @@ class SerperClient:
                     time.sleep(min(1.5, 0.4 * attempt))
 
         raise RuntimeError(f"Serper search failed for query '{query}'") from last_error
-

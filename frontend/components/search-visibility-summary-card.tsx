@@ -1,6 +1,6 @@
 ﻿"use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -59,8 +59,17 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
   const summary = snapshot?.summary ?? {}
   const topHits = snapshot?.top_hits ?? []
 
+  useEffect(() => {
+    if (loading || snapshot?.status !== "generating") {
+      return
+    }
+    const timer = window.setInterval(() => {
+      onRefreshDone()
+    }, 4000)
+    return () => window.clearInterval(timer)
+  }, [loading, onRefreshDone, snapshot?.status])
   const headerMeta = useMemo(() => {
-    const pieces = ["Your site in Google", "Priority page queries"]
+    const pieces = ["Where your pages appear in Google"]
     if (snapshot?.data_as_of) {
       pieces.push(`Data through ${formatDate(snapshot.data_as_of)}`)
     }
@@ -90,7 +99,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <div className="flex items-center gap-2">
-              <CardTitle className="text-base">Search Visibility Snapshot</CardTitle>
+              <CardTitle className="text-base">Google Visibility</CardTitle>
               {snapshot?.status === "stale" ? <Badge variant="outline">Stale</Badge> : null}
               {snapshot?.status === "generating" ? <Badge variant="secondary">Generating</Badge> : null}
             </div>
@@ -99,7 +108,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
           {!loading && snapshot?.can_refresh ? (
             <Button variant="outline" size="sm" onClick={handleRefresh} disabled={refreshing}>
               {refreshing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <RefreshCcw className="mr-2 h-4 w-4" />}
-              Refresh snapshot
+              Refresh data
             </Button>
           ) : null}
         </div>
@@ -116,14 +125,14 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
           <div className="rounded-xl border border-dashed border-border bg-background/70 p-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="space-y-1">
-                <p className="text-sm font-medium text-foreground">No search snapshot yet</p>
+                <p className="text-sm font-medium text-foreground">No Google visibility data yet</p>
                 <p className="text-sm text-muted-foreground">
-                  Build a one-time Google snapshot from your strongest page queries to see where your site already shows up.
+                  Check where your most important pages already appear in Google and save the result for the next 7 days.
                 </p>
               </div>
               <Button onClick={handleRefresh} disabled={refreshing}>
                 {refreshing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}
-                Run snapshot
+                Check visibility
               </Button>
             </div>
           </div>
@@ -132,9 +141,9 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
             <div className="flex items-start gap-3">
               <Loader2 className="mt-0.5 h-5 w-5 animate-spin text-primary" />
               <div className="space-y-1">
-                <p className="text-sm font-medium text-foreground">Building your search visibility snapshot</p>
+                <p className="text-sm font-medium text-foreground">Checking your Google visibility</p>
                 <p className="text-sm text-muted-foreground">
-                  SmartGEO is checking a limited set of priority queries and will cache the result for the next 7 days.
+                  SmartGEO is checking a limited set of page topics and will update this card automatically when the results are ready.
                 </p>
               </div>
             </div>
@@ -145,7 +154,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
               <div className="flex items-start gap-3">
                 <AlertCircle className="mt-0.5 h-5 w-5 text-destructive" />
                 <div className="space-y-1">
-                  <p className="text-sm font-medium text-foreground">Snapshot failed</p>
+                  <p className="text-sm font-medium text-foreground">Google visibility check failed</p>
                   <p className="text-sm text-muted-foreground">{snapshot.error || "Serper did not return a usable snapshot."}</p>
                 </div>
               </div>
@@ -203,7 +212,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
                       </div>
                     ))
                   ) : (
-                    <p className="text-sm text-muted-foreground">No tracked pages were found in the checked Google results yet.</p>
+                    <p className="text-sm text-muted-foreground">Your pages were not found in the top checked Google results yet.</p>
                   )}
                 </div>
               </div>
@@ -212,14 +221,14 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
                 <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
                   <p className="text-sm font-medium text-foreground">Unlock measured impact with Google Search Console</p>
                   <p className="mt-2 text-sm text-muted-foreground">
-                    Search snapshots show where your pages appear in Google. Connect GSC to unlock real clicks, impressions, and measured impact tracking.
+                    This view shows where your pages appear in Google. Connect GSC to unlock real clicks, impressions, and measured impact tracking.
                   </p>
                 </div>
               ) : (
                 <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
                   <p className="text-sm font-medium text-foreground">Google Search Console connected</p>
                   <p className="mt-2 text-sm text-muted-foreground">
-                    This project can use Search Console as the source of truth for measured clicks and impressions in the next phase.
+                    Real clicks and impressions are available from Google Search Console for this project.
                   </p>
                 </div>
               )}
@@ -230,6 +239,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
     </Card>
   )
 }
+
 
 
 

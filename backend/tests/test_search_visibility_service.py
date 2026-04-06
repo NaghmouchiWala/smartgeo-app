@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib
 from datetime import timedelta
+from types import SimpleNamespace
 
 
 def test_extract_queries_prefers_h1_and_strips_brand_suffix(monkeypatch):
@@ -37,6 +38,27 @@ def test_extract_queries_handles_french_brand_separators(monkeypatch):
     assert queries == ["Guide rangement"]
 
 
+def test_match_result_for_page_normalizes_exact_url_before_host_fallback(monkeypatch):
+    monkeypatch.setenv("SERPER_ENABLED", "true")
+    monkeypatch.setenv("SERPER_API_KEY", "test-key")
+
+    from app.services import search_visibility_service as svc
+
+    importlib.reload(svc)
+
+    position, matched_url = svc._match_result_for_page(  # noqa: SLF001
+        page_url="https://www.example.com/guides/storage-tips/?ref=test",
+        results=[
+            {"position": 4, "link": "https://example.com/other-page"},
+            {"position": 7, "link": "http://example.com/guides/storage-tips/#section"},
+        ],
+        project_host="example.com",
+    )
+
+    assert position == 7
+    assert matched_url == "http://example.com/guides/storage-tips/#section"
+
+
 class _FakeCollection:
     def __init__(self) -> None:
         self.docs: dict[str, dict] = {}
@@ -47,9 +69,13 @@ class _FakeCollection:
     def find_one(self, query: dict) -> dict | None:
         return self.docs.get(str(query.get("project_id")))
 
-    def find_one_and_update(self, query: dict, update: dict, return_document=None):  # noqa: ARG002
+    def find_one_and_update(self, query: dict, update: dict, return_document=None, upsert=False):  # noqa: ARG002
         doc = dict(self.docs.get(str(query.get("project_id"))) or {})
+        if not doc and not upsert:
+            return None
         doc.update(update.get("$set", {}))
+        for key, value in update.get("$setOnInsert", {}).items():
+            doc.setdefault(key, value)
         self.docs[str(query.get("project_id"))] = doc
         return doc
 
@@ -88,3 +114,58 @@ def test_generating_snapshot_times_out_to_failed(monkeypatch):
 
     assert payload["status"] == "failed"
     assert "timed out" in str(payload["error"]).lower()
+
+
+def test_build_search_visibility_snapshot_keeps_partial_results_on_provider_error(monkeypatch):
+    monkeypatch.setenv("SERPER_ENABLED", "true")
+    monkeypatch.setenv("SERPER_API_KEY", "test-key")
+
+    from app.services import search_visibility_service as svc
+
+    importlib.reload(svc)
+
+    fake_snapshot_collection = _FakeCollection()
+    fake_usage_collection = SimpleNamespace(find_one_and_update=lambda *args, **kwargs: None, aggregate=lambda pipeline: [])
+    fake_db = _FakeDb()
+    fake_db.collections["serper_usage"] = fake_usage_collection
+
+    monkeypatch.setattr(svc, "_project_base_host", lambda project_id, db=None: "example.com")
+    monkeypatch.setattr(
+        svc,
+        "_select_page_candidates",
+        lambda project_id, db=None: [
+            {
+                "page_id": "p1",
+                "url": "https://example.com/page-a",
+                "queries": ["query one", "query two"],
+                "impressions": 0,
+                "priority": (0, 0),
+            }
+        ],
+    )
+    monkeypatch.setattr(svc, "_snapshots_col", lambda db=None: fake_snapshot_collection)
+    monkeypatch.setattr(svc, "_usage_col", lambda db=None: fake_usage_collection)
+    monkeypatch.setattr(svc, "_record_usage", lambda project_id, count, db=None: None)
+
+    class _FakeSerperClient:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return None
+
+        def search(self, query: str, *, num: int = 10):
+            if query == "query one":
+                return {"organic": [{"position": 3, "link": "https://example.com/page-a"}]}
+            raise RuntimeError("provider temporarily unavailable")
+
+    monkeypatch.setattr(svc, "SerperClient", _FakeSerperClient)
+
+    payload = svc.build_search_visibility_snapshot(project_id="507f1f77bcf86cd799439011", db=fake_db)
+
+    assert payload["status"] == "ready"
+    assert payload["summary"]["pages_in_top_20"] == 1
+    assert "failed and were skipped" in str(payload["error"]).lower()
+    assert len(fake_snapshot_collection.docs) == 1
+    stored = next(iter(fake_snapshot_collection.docs.values()))
+    assert stored["items"][1]["error"] == "provider_error"

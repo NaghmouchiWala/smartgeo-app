@@ -242,6 +242,19 @@ def _match_result_for_page(*, page_url: str, results: list[dict[str, Any]], proj
     return None, None
 
 
+def _build_snapshot_query_result(*, page: dict[str, Any], query: str, results: list[dict[str, Any]], project_host: str) -> dict[str, Any]:
+    position, matched_url = _match_result_for_page(page_url=page["url"], results=results, project_host=project_host)
+    return {
+        "page_id": page["page_id"],
+        "url": page["url"],
+        "query": query,
+        "matched": position is not None,
+        "position": position,
+        "matched_result_url": matched_url,
+        "searched_at": utc_now(),
+    }
+
+
 def _build_summary(*, items: list[dict[str, Any]]) -> dict[str, Any]:
     found_items = [item for item in items if item.get("matched") and isinstance(item.get("position"), int)]
     pages_in_top_20 = len({item["page_id"] for item in found_items if int(item["position"]) <= 20})
@@ -362,7 +375,6 @@ def build_search_visibility_snapshot(*, project_id: str, db: Optional[Database] 
     validate_object_id(project_id, "project_id")
     if not is_serper_enabled():
         raise RuntimeError("Serper integration is disabled")
-    client = SerperClient()
     project_host = _project_base_host(project_id, db=db)
     if not project_host:
         raise RuntimeError("Project base URL is missing or invalid")
@@ -403,44 +415,61 @@ def build_search_visibility_snapshot(*, project_id: str, db: Optional[Database] 
     items: list[dict[str, Any]] = []
     queries_run = 0
     max_pages = max(1, _MAX_QUERIES_PER_PROJECT // 2)
+    partial_errors = 0
 
-    for page in page_candidates[:max_pages]:
-        for query in page["queries"]:
+    with SerperClient() as client:
+        for page in page_candidates[:max_pages]:
+            for query in page["queries"]:
+                if queries_run >= _MAX_QUERIES_PER_PROJECT:
+                    break
+                try:
+                    result = client.search(query, num=20)
+                    queries_run += 1
+                    organic = result.get("organic") if isinstance(result, dict) else None
+                    results = []
+                    if isinstance(organic, list):
+                        for idx, row in enumerate(organic[:20], start=1):
+                            if not isinstance(row, dict):
+                                continue
+                            link = str(row.get("link") or row.get("url") or "").strip()
+                            if not link:
+                                continue
+                            position = row.get("position")
+                            if not isinstance(position, int):
+                                position = idx
+                            results.append({"position": int(position), "link": link})
+                    items.append(_build_snapshot_query_result(page=page, query=query, results=results, project_host=project_host))
+                except Exception as exc:  # noqa: BLE001
+                    partial_errors += 1
+                    queries_run += 1
+                    logger.warning(
+                        "Serper query failed for project_id=%s page_id=%s query=%r: %s",
+                        project_id,
+                        page["page_id"],
+                        query,
+                        exc,
+                    )
+                    items.append(
+                        {
+                            "page_id": page["page_id"],
+                            "url": page["url"],
+                            "query": query,
+                            "matched": False,
+                            "position": None,
+                            "matched_result_url": None,
+                            "searched_at": utc_now(),
+                            "error": "provider_error",
+                        }
+                    )
             if queries_run >= _MAX_QUERIES_PER_PROJECT:
                 break
-            result = client.search(query, num=20)
-            queries_run += 1
-            organic = result.get("organic") if isinstance(result, dict) else None
-            results = []
-            if isinstance(organic, list):
-                for idx, row in enumerate(organic[:20], start=1):
-                    if not isinstance(row, dict):
-                        continue
-                    link = str(row.get("link") or row.get("url") or "").strip()
-                    if not link:
-                        continue
-                    position = row.get("position")
-                    if not isinstance(position, int):
-                        position = idx
-                    results.append({"position": int(position), "link": link})
-            position, matched_url = _match_result_for_page(page_url=page["url"], results=results, project_host=project_host)
-            items.append(
-                {
-                    "page_id": page["page_id"],
-                    "url": page["url"],
-                    "query": query,
-                    "matched": position is not None,
-                    "position": position,
-                    "matched_result_url": matched_url,
-                    "searched_at": utc_now(),
-                }
-            )
-        if queries_run >= _MAX_QUERIES_PER_PROJECT:
-            break
 
     _record_usage(project_id=project_id, count=queries_run, db=db)
     summary = _build_summary(items=items)
     now = utc_now()
+    snapshot_error = None
+    if partial_errors > 0:
+        snapshot_error = f"{partial_errors} query checks failed and were skipped."
     doc = _snapshots_col(db).find_one_and_update(
         {"project_id": project_id},
         {
@@ -461,7 +490,7 @@ def build_search_visibility_snapshot(*, project_id: str, db: Optional[Database] 
                 "items": items,
                 "queries_run": queries_run,
                 "pages_analyzed": summary["pages_analyzed"],
-                "error": None,
+                "error": snapshot_error,
                 "data_as_of": now.date().isoformat(),
                 "expires_at": now + timedelta(hours=_SNAPSHOT_TTL_HOURS),
                 "updated_at": now,
@@ -474,12 +503,12 @@ def build_search_visibility_snapshot(*, project_id: str, db: Optional[Database] 
     return _snapshot_payload(with_id(doc))
 
 
-def _refresh_worker(project_id: str) -> None:
+def _refresh_worker(project_id: str, db: Optional[Database] = None) -> None:
     try:
-        build_search_visibility_snapshot(project_id=project_id)
+        build_search_visibility_snapshot(project_id=project_id, db=db)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Search visibility snapshot failed for project_id=%s: %s", project_id, exc)
-        _snapshots_col().find_one_and_update(
+        _snapshots_col(db).find_one_and_update(
             {"project_id": project_id},
             {
                 "$set": {
@@ -509,7 +538,7 @@ def request_search_visibility_refresh(*, project_id: str, force: bool = False, d
         return {"status": "already_fresh", "snapshot": _snapshot_payload(snapshot)}
 
     generating = _set_generating(project_id=project_id, db=db)
-    thread = threading.Thread(target=_refresh_worker, args=(project_id,), daemon=True, name=f"serper-snapshot-{project_id[:8]}")
+    thread = threading.Thread(target=_refresh_worker, args=(project_id, db), daemon=True, name=f"serper-snapshot-{project_id[:8]}")
     thread.start()
     return {"status": "accepted", "snapshot": _snapshot_payload(generating)}
 
