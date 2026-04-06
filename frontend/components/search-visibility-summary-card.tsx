@@ -268,7 +268,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
                     ))
                   ) : (
                     <p className="text-sm text-muted-foreground">
-                      No recurring external domains were found across your tracked topics yet.
+                      No recurring outside sites were found across your tracked topics yet.
                     </p>
                   )}
                 </div>
@@ -276,12 +276,12 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
 
               <div className="space-y-4">
                 <div className="rounded-xl border border-border/60 bg-background/70 p-4">
-                  <p className="text-sm font-medium text-foreground">Search result opportunities</p>
+                  <p className="text-sm font-medium text-foreground">Search result signals</p>
                   <div className="mt-3 space-y-3">
                     <div className="flex items-center justify-between rounded-lg border border-border/50 bg-background/80 px-3 py-2">
                       <div>
                         <p className="text-sm font-medium">Featured snippets</p>
-                        <p className="text-xs text-muted-foreground">Queries with an answer box at the top</p>
+                        <p className="text-xs text-muted-foreground">Searches where Google shows a direct answer at the top</p>
                       </div>
                       <Badge variant="secondary" className="font-data">
                         {serpFeatures.featured_snippet_queries ?? 0}
@@ -290,7 +290,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
                     <div className="flex items-center justify-between rounded-lg border border-border/50 bg-background/80 px-3 py-2">
                       <div>
                         <p className="text-sm font-medium">People also ask</p>
-                        <p className="text-xs text-muted-foreground">Queries showing expandable question boxes</p>
+                        <p className="text-xs text-muted-foreground">Searches where Google shows follow-up questions</p>
                       </div>
                       <Badge variant="secondary" className="font-data">
                         {serpFeatures.people_also_ask_queries ?? 0}
@@ -299,7 +299,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
                     <div className="flex items-center justify-between rounded-lg border border-border/50 bg-background/80 px-3 py-2">
                       <div>
                         <p className="text-sm font-medium">Related searches</p>
-                        <p className="text-xs text-muted-foreground">Queries with adjacent topic suggestions</p>
+                        <p className="text-xs text-muted-foreground">Searches where Google suggests nearby topics</p>
                       </div>
                       <Badge variant="secondary" className="font-data">
                         {serpFeatures.related_searches_queries ?? 0}

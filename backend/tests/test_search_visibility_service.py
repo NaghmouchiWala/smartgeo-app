@@ -84,6 +84,18 @@ def test_extract_ranking_domains_filters_parasites_and_own_domain(monkeypatch):
     }
 
 
+def test_is_excluded_ranking_domain_handles_blocked_subdomains_but_not_prefix_lookalikes(monkeypatch):
+    monkeypatch.setenv("SERPER_ENABLED", "true")
+    monkeypatch.setenv("SERPER_API_KEY", "test-key")
+
+    from app.services import search_visibility_service as svc
+
+    importlib.reload(svc)
+
+    assert svc._is_excluded_ranking_domain("m.facebook.com", project_host="example.com") is True  # noqa: SLF001
+    assert svc._is_excluded_ranking_domain("notfacebook.com", project_host="example.com") is False  # noqa: SLF001
+
+
 def test_build_ranking_domains_counts_unique_queries(monkeypatch):
     monkeypatch.setenv("SERPER_ENABLED", "true")
     monkeypatch.setenv("SERPER_API_KEY", "test-key")
