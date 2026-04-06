@@ -26,6 +26,9 @@ _MAX_QUERIES_PER_PROJECT = max(1, int(os.getenv("SERPER_MAX_QUERIES_PER_PROJECT"
 _MONTHLY_SOFT_LIMIT = max(1, int(os.getenv("SERPER_MONTHLY_SOFT_LIMIT", "2500")))
 _MAX_QUERY_WORDS = max(3, int(os.getenv("SERPER_MAX_QUERY_WORDS", "7")))
 _MAX_TOP_HITS = 3
+_MAX_RANKING_DOMAINS = 5
+_MAX_SAMPLE_QUERIES_PER_DOMAIN = 3
+_MIN_DOMAIN_QUERY_APPEARANCES = 2
 _GENERIC_QUERY_REJECT = {
     "home",
     "homepage",
@@ -35,6 +38,23 @@ _GENERIC_QUERY_REJECT = {
     "landing",
 }
 _TITLE_SEPARATOR_RE = re.compile(r"(?:\s*\|\s*|\s*:\s*|\s*[\u2013\u2014]\s*|\s-\s)")
+_RANKING_DOMAIN_DENYLIST = {
+    "amazon.com",
+    "ebay.com",
+    "etsy.com",
+    "aliexpress.com",
+    "youtube.com",
+    "pinterest.com",
+    "facebook.com",
+    "instagram.com",
+    "tiktok.com",
+    "twitter.com",
+    "x.com",
+    "linkedin.com",
+    "wikipedia.org",
+    "reddit.com",
+    "google.com",
+}
 
 
 def _db(db: Optional[Database] = None) -> Database:
@@ -242,6 +262,93 @@ def _match_result_for_page(*, page_url: str, results: list[dict[str, Any]], proj
     return None, None
 
 
+def _is_excluded_ranking_domain(host: str, *, project_host: str) -> bool:
+    normalized = host.strip().lower().strip(".")
+    if not normalized:
+        return True
+    if normalized == project_host or normalized.endswith(f".{project_host}"):
+        return True
+    for blocked in _RANKING_DOMAIN_DENYLIST:
+        if normalized == blocked or normalized.endswith(f".{blocked}"):
+            return True
+    return False
+
+
+def _extract_ranking_domains_for_query(*, results: list[dict[str, Any]], project_host: str) -> dict[str, int]:
+    domain_positions: dict[str, int] = {}
+    for result in results:
+        candidate_url = str(result.get("link") or result.get("url") or "").strip()
+        if not candidate_url:
+            continue
+        host = _normalize_host(candidate_url)
+        if _is_excluded_ranking_domain(host, project_host=project_host):
+            continue
+        position = int(result.get("position") or 0) or None
+        if position is None:
+            continue
+        current = domain_positions.get(host)
+        if current is None or position < current:
+            domain_positions[host] = position
+    return domain_positions
+
+
+def _extract_serp_feature_flags(result: dict[str, Any]) -> dict[str, bool]:
+    people_also_ask = result.get("peopleAlsoAsk") or result.get("people_also_ask")
+    related_searches = result.get("relatedSearches") or result.get("related_searches")
+    return {
+        "featured_snippet": bool(result.get("answerBox") or result.get("answer_box")),
+        "people_also_ask": isinstance(people_also_ask, list) and len(people_also_ask) > 0,
+        "related_searches": isinstance(related_searches, list) and len(related_searches) > 0,
+    }
+
+
+def _build_ranking_domains(*, query_rankings: list[dict[str, Any]], total_queries: int) -> list[dict[str, Any]]:
+    aggregated: dict[str, dict[str, Any]] = {}
+    for query_ranking in query_rankings:
+        query = str(query_ranking.get("query") or "").strip()
+        domains = query_ranking.get("domains") or {}
+        if not query or not isinstance(domains, dict):
+            continue
+        for domain, position in domains.items():
+            if not isinstance(position, int):
+                continue
+            entry = aggregated.setdefault(domain, {"positions": [], "queries": []})
+            entry["positions"].append(position)
+            if query not in entry["queries"]:
+                entry["queries"].append(query)
+
+    ranking_domains: list[dict[str, Any]] = []
+    for domain, payload in aggregated.items():
+        query_count = len(payload["queries"])
+        if query_count < _MIN_DOMAIN_QUERY_APPEARANCES:
+            continue
+        avg_position = round(sum(payload["positions"]) / max(1, len(payload["positions"])), 1)
+        ranking_domains.append(
+            {
+                "domain": domain,
+                "appearances": query_count,
+                "total_queries": total_queries,
+                "avg_position": avg_position,
+                "sample_queries": payload["queries"][:_MAX_SAMPLE_QUERIES_PER_DOMAIN],
+            }
+        )
+
+    ranking_domains.sort(key=lambda item: (-int(item["appearances"]), float(item["avg_position"]), str(item["domain"])))
+    return ranking_domains[:_MAX_RANKING_DOMAINS]
+
+
+def _build_serp_features(*, flags: list[dict[str, bool]], total_queries: int) -> dict[str, Any]:
+    featured_snippet_queries = sum(1 for item in flags if item.get("featured_snippet"))
+    people_also_ask_queries = sum(1 for item in flags if item.get("people_also_ask"))
+    related_searches_queries = sum(1 for item in flags if item.get("related_searches"))
+    return {
+        "total_queries": total_queries,
+        "featured_snippet_queries": featured_snippet_queries,
+        "people_also_ask_queries": people_also_ask_queries,
+        "related_searches_queries": related_searches_queries,
+    }
+
+
 def _build_snapshot_query_result(*, page: dict[str, Any], query: str, results: list[dict[str, Any]], project_host: str) -> dict[str, Any]:
     position, matched_url = _match_result_for_page(page_url=page["url"], results=results, project_host=project_host)
     return {
@@ -316,6 +423,8 @@ def _snapshot_payload(snapshot: dict[str, Any] | None) -> dict[str, Any]:
         or (effective_status in {"ready", "stale"} and (refresh_available_at is None or refresh_available_at <= now)),
         "summary": snapshot.get("summary") or {},
         "top_hits": snapshot.get("top_hits") or [],
+        "ranking_domains": snapshot.get("ranking_domains") or [],
+        "serp_features": snapshot.get("serp_features") or {},
         "error": snapshot.get("error"),
     }
 
@@ -399,6 +508,13 @@ def build_search_visibility_snapshot(*, project_id: str, db: Optional[Database] 
                         "pages_analyzed": 0,
                     },
                     "top_hits": [],
+                    "ranking_domains": [],
+                    "serp_features": {
+                        "total_queries": 0,
+                        "featured_snippet_queries": 0,
+                        "people_also_ask_queries": 0,
+                        "related_searches_queries": 0,
+                    },
                     "items": [],
                     "error": None,
                     "data_as_of": now.date().isoformat(),
@@ -413,6 +529,8 @@ def build_search_visibility_snapshot(*, project_id: str, db: Optional[Database] 
         return _snapshot_payload(with_id(doc))
 
     items: list[dict[str, Any]] = []
+    query_rankings: list[dict[str, Any]] = []
+    serp_feature_flags: list[dict[str, bool]] = []
     queries_run = 0
     max_pages = max(1, _MAX_QUERIES_PER_PROJECT // 2)
     partial_errors = 0
@@ -438,6 +556,13 @@ def build_search_visibility_snapshot(*, project_id: str, db: Optional[Database] 
                             if not isinstance(position, int):
                                 position = idx
                             results.append({"position": int(position), "link": link})
+                    query_rankings.append(
+                        {
+                            "query": query,
+                            "domains": _extract_ranking_domains_for_query(results=results, project_host=project_host),
+                        }
+                    )
+                    serp_feature_flags.append(_extract_serp_feature_flags(result))
                     items.append(_build_snapshot_query_result(page=page, query=query, results=results, project_host=project_host))
                 except Exception as exc:  # noqa: BLE001
                     partial_errors += 1
@@ -466,6 +591,8 @@ def build_search_visibility_snapshot(*, project_id: str, db: Optional[Database] 
 
     _record_usage(project_id=project_id, count=queries_run, db=db)
     summary = _build_summary(items=items)
+    ranking_domains = _build_ranking_domains(query_rankings=query_rankings, total_queries=summary["queries_checked"])
+    serp_features = _build_serp_features(flags=serp_feature_flags, total_queries=summary["queries_checked"])
     now = utc_now()
     snapshot_error = None
     if partial_errors > 0:
@@ -487,6 +614,8 @@ def build_search_visibility_snapshot(*, project_id: str, db: Optional[Database] 
                     "pages_analyzed": summary["pages_analyzed"],
                 },
                 "top_hits": summary["top_hits"],
+                "ranking_domains": ranking_domains,
+                "serp_features": serp_features,
                 "items": items,
                 "queries_run": queries_run,
                 "pages_analyzed": summary["pages_analyzed"],

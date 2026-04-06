@@ -15,6 +15,21 @@ export interface SearchVisibilityTopHit {
   position: number
 }
 
+export interface SearchVisibilityRankingDomain {
+  domain: string
+  appearances: number
+  total_queries: number
+  avg_position: number
+  sample_queries: string[]
+}
+
+export interface SearchVisibilitySerpFeatures {
+  total_queries?: number
+  featured_snippet_queries?: number
+  people_also_ask_queries?: number
+  related_searches_queries?: number
+}
+
 export interface SearchVisibilitySummary {
   pages_in_top_20?: number
   pages_in_top_3?: number
@@ -36,6 +51,8 @@ export interface SearchVisibilityState {
   refresh_available_at?: string | null
   summary?: SearchVisibilitySummary
   top_hits?: SearchVisibilityTopHit[]
+  ranking_domains?: SearchVisibilityRankingDomain[]
+  serp_features?: SearchVisibilitySerpFeatures
   gsc_connected?: boolean
 }
 
@@ -58,6 +75,8 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
 
   const summary = snapshot?.summary ?? {}
   const topHits = snapshot?.top_hits ?? []
+  const rankingDomains = snapshot?.ranking_domains ?? []
+  const serpFeatures = snapshot?.serp_features ?? {}
 
   useEffect(() => {
     if (loading || snapshot?.status !== "generating") {
@@ -166,6 +185,11 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
           </div>
         ) : (
           <>
+            {snapshot?.error ? (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-900">
+                {snapshot.error}
+              </div>
+            ) : null}
             <div className="grid gap-4 md:grid-cols-4">
               <div className="rounded-xl border border-border/60 bg-background/70 p-4">
                 <div className="flex items-center justify-between">
@@ -195,7 +219,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
               </div>
             </div>
 
-            <div className="grid gap-4 lg:grid-cols-[1.6fr,1fr]">
+            <div className="grid gap-4 lg:grid-cols-[1.45fr,1fr,1fr]">
               <div className="rounded-xl border border-border/60 bg-background/70 p-4">
                 <p className="text-sm font-medium text-foreground">Top search wins</p>
                 <div className="mt-3 space-y-3">
@@ -217,21 +241,89 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot, onRe
                 </div>
               </div>
 
-              {!snapshot?.gsc_connected ? (
-                <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
-                  <p className="text-sm font-medium text-foreground">Unlock measured impact with Google Search Console</p>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    This view shows where your pages appear in Google. Connect GSC to unlock real clicks, impressions, and measured impact tracking.
-                  </p>
+              <div className="rounded-xl border border-border/60 bg-background/70 p-4">
+                <p className="text-sm font-medium text-foreground">Sites appearing on your topics</p>
+                <div className="mt-3 space-y-3">
+                  {rankingDomains.length > 0 ? (
+                    rankingDomains.map((domain) => (
+                      <div
+                        key={domain.domain}
+                        className="rounded-lg border border-border/50 bg-background/80 px-3 py-2"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="truncate text-sm font-medium">{domain.domain}</p>
+                            <p className="text-xs text-muted-foreground">
+                              {domain.appearances}/{domain.total_queries} tracked topics
+                            </p>
+                          </div>
+                          <Badge variant="secondary" className="shrink-0 font-data">
+                            Avg #{domain.avg_position.toFixed(1)}
+                          </Badge>
+                        </div>
+                        <p className="mt-2 text-xs text-muted-foreground line-clamp-2">
+                          {domain.sample_queries.join(" · ")}
+                        </p>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      No recurring external domains were found across your tracked topics yet.
+                    </p>
+                  )}
                 </div>
-              ) : (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
-                  <p className="text-sm font-medium text-foreground">Google Search Console connected</p>
-                  <p className="mt-2 text-sm text-muted-foreground">
-                    Real clicks and impressions are available from Google Search Console for this project.
-                  </p>
+              </div>
+
+              <div className="space-y-4">
+                <div className="rounded-xl border border-border/60 bg-background/70 p-4">
+                  <p className="text-sm font-medium text-foreground">Search result opportunities</p>
+                  <div className="mt-3 space-y-3">
+                    <div className="flex items-center justify-between rounded-lg border border-border/50 bg-background/80 px-3 py-2">
+                      <div>
+                        <p className="text-sm font-medium">Featured snippets</p>
+                        <p className="text-xs text-muted-foreground">Queries with an answer box at the top</p>
+                      </div>
+                      <Badge variant="secondary" className="font-data">
+                        {serpFeatures.featured_snippet_queries ?? 0}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg border border-border/50 bg-background/80 px-3 py-2">
+                      <div>
+                        <p className="text-sm font-medium">People also ask</p>
+                        <p className="text-xs text-muted-foreground">Queries showing expandable question boxes</p>
+                      </div>
+                      <Badge variant="secondary" className="font-data">
+                        {serpFeatures.people_also_ask_queries ?? 0}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center justify-between rounded-lg border border-border/50 bg-background/80 px-3 py-2">
+                      <div>
+                        <p className="text-sm font-medium">Related searches</p>
+                        <p className="text-xs text-muted-foreground">Queries with adjacent topic suggestions</p>
+                      </div>
+                      <Badge variant="secondary" className="font-data">
+                        {serpFeatures.related_searches_queries ?? 0}
+                      </Badge>
+                    </div>
+                  </div>
                 </div>
-              )}
+
+                {!snapshot?.gsc_connected ? (
+                  <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
+                    <p className="text-sm font-medium text-foreground">Unlock measured impact with Google Search Console</p>
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      This view shows where your pages appear in Google. Connect GSC to unlock real clicks, impressions, and measured impact tracking.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+                    <p className="text-sm font-medium text-foreground">Google Search Console connected</p>
+                    <p className="mt-2 text-sm text-muted-foreground">
+                      Real clicks and impressions are available from Google Search Console for this project.
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
           </>
         )}
