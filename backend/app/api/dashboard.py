@@ -18,6 +18,7 @@ from app.services.dashboard import (
     get_project_pages_snapshot,
     get_project_sidebar_counts,
 )
+from app.services.impact_summary_service import get_measured_impact_summary
 from app.services.search_visibility_service import (
     get_search_visibility_summary,
     request_search_visibility_refresh,
@@ -86,6 +87,17 @@ def stats_overview(
 ):
     ensure_user_has_access(current_user["id"], project_id)
     payload = get_project_overview_stats(project_id=project_id)
+    return isoify(payload)
+
+
+@router.get("/impact-summary")
+def impact_summary(
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    payload = get_measured_impact_summary(project_id=project_id)
     return isoify(payload)
 
 

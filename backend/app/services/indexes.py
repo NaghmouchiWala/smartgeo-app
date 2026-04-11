@@ -201,6 +201,21 @@ def ensure_indexes() -> None:
             name="ix_search_visibility_snapshots_expires_at",
         )
 
+        impact_summaries = db["impact_summaries"]
+        impact_summaries.create_index(
+            [("project_id", ASCENDING)],
+            unique=True,
+            name="ux_impact_summaries_project_id",
+        )
+        impact_summaries.create_index(
+            [("status", ASCENDING), ("updated_at", DESCENDING)],
+            name="ix_impact_summaries_status_updated_at_desc",
+        )
+        impact_summaries.create_index(
+            [("expires_at", ASCENDING)],
+            name="ix_impact_summaries_expires_at",
+        )
+
         serper_usage = db["serper_usage"]
         serper_usage.create_index(
             [("project_id", ASCENDING), ("provider", ASCENDING), ("month", ASCENDING)],

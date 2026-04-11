@@ -135,6 +135,7 @@ def test_project_dashboard_endpoints_return_expected_shapes(client):
     assert "kpis" in overview_payload
     assert "quick_wins" in overview_payload
     assert "indexability_summary" in overview_payload
+    assert "measured_impact" in overview_payload
     assert "search_visibility" in overview_payload
     traffic_by_day = {item["date"]: item for item in overview_payload["traffic_trend"]}
     assert traffic_by_day[metrics_day.isoformat()]["clicks"] == 120
@@ -162,6 +163,13 @@ def test_project_dashboard_endpoints_return_expected_shapes(client):
     assert "total_pages" in counts_payload
     assert "active_crawls" in counts_payload
 
+    impact_res = client.get(f"/projects/{project_id}/impact-summary", headers=_auth_headers(token))
+    assert impact_res.status_code == 200, impact_res.text
+    impact_payload = impact_res.json()
+    assert "status" in impact_payload
+    assert "window_days" in impact_payload
+    assert "measured_pages_count" in impact_payload
+
 
 def test_project_dashboard_endpoints_are_isolated(client):
     token_a = _signup(client, name="Dashboard C", email="dashboard_c@example.com", password="password123")
@@ -183,3 +191,6 @@ def test_project_dashboard_endpoints_are_isolated(client):
 
     counts_res = client.get(f"/projects/{project_b}/stats/counts", headers=_auth_headers(token_a))
     assert counts_res.status_code == 403, counts_res.text
+
+    impact_res = client.get(f"/projects/{project_b}/impact-summary", headers=_auth_headers(token_a))
+    assert impact_res.status_code == 403, impact_res.text

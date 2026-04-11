@@ -23,6 +23,7 @@ import {
 import { TrendingUp, Zap, CheckCircle2, FileText, ArrowRight, MousePointerClick, Eye, Info } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { MeasuredImpactSummaryCard, type MeasuredImpactState } from "@/components/measured-impact-summary-card"
 import { SearchVisibilitySummaryCard, type SearchVisibilityState } from "@/components/search-visibility-summary-card"
 
 interface Action {
@@ -71,6 +72,7 @@ interface OverviewStats {
     at_risk: number
     indexable: number
   }
+  measured_impact?: MeasuredImpactState
   search_visibility?: SearchVisibilityState
 }
 
@@ -500,6 +502,11 @@ export function DashboardOverviewTab({
           </>
         ) : null}
       </div>
+
+      <MeasuredImpactSummaryCard
+        loading={loading}
+        impact={overviewStats?.measured_impact ?? null}
+      />
 
       <SearchVisibilitySummaryCard
         loading={loading}
