@@ -41,13 +41,20 @@ class GoogleStatusResponse(BaseModel):
     gsc_property_url: str | None = None
     last_sync_at: datetime | None = None
     sync_error: str | None = None
+    syncing: bool = False
+    sync_started_at: datetime | None = None
     scopes: list[str] = Field(default_factory=list)
 
 
 class GoogleSyncResponse(BaseModel):
+    accepted: bool = False
+    in_progress: bool = False
+    message: str | None = None
     rows_fetched: int = 0
     pages_matched: int = 0
     pages_updated: int = 0
+    history_points_written: int = 0
+    chunks_processed: int = 0
     unmatched_urls: list[str] = Field(default_factory=list)
     start_date: date
     end_date: date

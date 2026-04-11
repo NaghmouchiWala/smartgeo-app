@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -23,6 +24,7 @@ from app.services.google_connections import (
     get_google_status,
     revoke_google_connection,
     set_google_property,
+    set_google_sync_started,
     set_google_sync_result,
     upsert_google_tokens,
 )
@@ -31,7 +33,7 @@ from app.services.google_oauth import (
     exchange_code_for_tokens,
     list_gsc_properties,
 )
-from app.services.gsc_sync import sync_gsc_metrics_for_project
+from app.services.gsc_sync import GSC_SYNC_DEFAULT_DAYS, sync_gsc_metrics_for_project
 from app.services.projects import ensure_user_has_access
 from app.services.utils import get_logger
 
@@ -41,6 +43,7 @@ logger = get_logger(__name__)
 
 _STATE_PURPOSE = "gsc_oauth"
 _STATE_EXPIRE_MINUTES = 10
+_gsc_sync_threads: dict[str, threading.Thread] = {}
 
 
 def _demo_gsc_properties() -> list[dict[str, str]]:
@@ -93,6 +96,42 @@ def _redirect_to_dashboard(*, project_id: str, oauth: str, reason: str | None = 
     if reason:
         params["reason"] = reason
     return RedirectResponse(url=f"{_frontend_base_url()}/dashboard?{urlencode(params)}", status_code=status.HTTP_302_FOUND)
+
+
+def _run_gsc_sync_worker(
+    *,
+    project_id: str,
+    start_date: date | None,
+    end_date: date | None,
+    row_limit: int,
+) -> None:
+    try:
+        credentials = get_google_credentials(project_id)
+        if credentials is None:
+            set_google_sync_result(project_id=project_id, success=False, error_message="Google connection not found")
+            return
+        property_url = credentials.get("gsc_property_url")
+        if not property_url:
+            set_google_sync_result(project_id=project_id, success=False, error_message="GSC property is not connected yet")
+            return
+
+        sync_gsc_metrics_for_project(
+            project_id=project_id,
+            access_token=credentials["access_token"],
+            refresh_token=credentials.get("refresh_token"),
+            token_expiry=credentials.get("token_expiry"),
+            scopes=credentials.get("scopes"),
+            property_url=property_url,
+            start_date=start_date,
+            end_date=end_date,
+            row_limit=row_limit,
+        )
+        set_google_sync_result(project_id=project_id, success=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Background GSC sync failed for project %s: %r", project_id, exc)
+        set_google_sync_result(project_id=project_id, success=False, error_message=str(exc))
+    finally:
+        _gsc_sync_threads.pop(project_id, None)
 
 
 @router.get("/auth/google/authorize", response_model=GoogleAuthorizeResponse)
@@ -209,16 +248,20 @@ def gsc_sync(
 ):
     ensure_user_has_access(current_user["id"], project_id)
     if _is_demo_google_connection(project_id):
+        end = end_date or date.today()
+        start = start_date or (end - timedelta(days=GSC_SYNC_DEFAULT_DAYS - 1))
         result = {
-            "rows_fetched": 287,
+            "rows_fetched": 1284,
             "pages_matched": 10,
             "pages_updated": 10,
+            "history_points_written": 240,
+            "chunks_processed": 13,
             "unmatched_urls": [
                 "https://www.novahome-living.com/collections/outdoor-clearance",
                 "https://www.novahome-living.com/blog/how-to-store-wool-rugs",
             ],
-            "start_date": start_date or (date.today() - timedelta(days=28)),
-            "end_date": end_date or date.today(),
+            "start_date": start,
+            "end_date": end,
         }
         set_google_sync_result(project_id=project_id, success=True)
         return GoogleSyncResponse(**result)
@@ -228,24 +271,40 @@ def gsc_sync(
     property_url = credentials.get("gsc_property_url")
     if not property_url:
         raise HTTPException(status_code=422, detail="GSC property is not connected yet")
-
-    try:
-        result = sync_gsc_metrics_for_project(
-            project_id=project_id,
-            access_token=credentials["access_token"],
-            refresh_token=credentials.get("refresh_token"),
-            token_expiry=credentials.get("token_expiry"),
-            scopes=credentials.get("scopes"),
-            property_url=property_url,
-            start_date=start_date,
-            end_date=end_date,
-            row_limit=row_limit,
+    current_status = get_google_status(project_id)
+    if current_status.get("syncing"):
+        return GoogleSyncResponse(
+            accepted=True,
+            in_progress=True,
+            message="A Google Search Console sync is already running.",
+            start_date=start_date or (date.today() - timedelta(days=GSC_SYNC_DEFAULT_DAYS - 1)),
+            end_date=end_date or date.today(),
         )
-        set_google_sync_result(project_id=project_id, success=True)
-        return GoogleSyncResponse(**result)
-    except Exception as exc:  # noqa: BLE001
-        set_google_sync_result(project_id=project_id, success=False, error_message=str(exc))
-        raise HTTPException(status_code=502, detail=f"GSC sync failed: {type(exc).__name__}") from exc
+
+    started_doc = set_google_sync_started(project_id=project_id)
+    if started_doc is None:
+        raise HTTPException(status_code=404, detail="Google connection not found")
+
+    worker = threading.Thread(
+        target=_run_gsc_sync_worker,
+        kwargs={
+            "project_id": project_id,
+            "start_date": start_date,
+            "end_date": end_date,
+            "row_limit": row_limit,
+        },
+        daemon=True,
+        name=f"gsc-sync-{project_id[:8]}",
+    )
+    _gsc_sync_threads[project_id] = worker
+    worker.start()
+    return GoogleSyncResponse(
+        accepted=True,
+        in_progress=True,
+        message="Google Search Console sync started.",
+        start_date=start_date or (date.today() - timedelta(days=GSC_SYNC_DEFAULT_DAYS - 1)),
+        end_date=end_date or date.today(),
+    )
 
 
 @router.delete("/projects/{project_id}/gsc/disconnect")

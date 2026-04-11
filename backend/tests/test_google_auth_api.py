@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
 from app.services.google_connections import upsert_google_tokens
@@ -121,17 +121,15 @@ def test_gsc_project_endpoints_properties_connect_sync_disconnect(client, monkey
         "app.api.google_auth.list_gsc_properties",
         lambda **_kwargs: [{"site_url": "https://example.io/", "permission_level": "siteOwner"}],
     )
-    monkeypatch.setattr(
-        "app.api.google_auth.sync_gsc_metrics_for_project",
-        lambda **_kwargs: {
-            "rows_fetched": 12,
-            "pages_matched": 5,
-            "pages_updated": 5,
-            "unmatched_urls": [],
-            "start_date": _kwargs.get("start_date") or datetime.now(timezone.utc).date(),
-            "end_date": _kwargs.get("end_date") or datetime.now(timezone.utc).date(),
-        },
-    )
+    class _FakeThread:
+        def __init__(self, target=None, kwargs=None, **_extras):
+            self.target = target
+            self.kwargs = kwargs or {}
+
+        def start(self):
+            return None
+
+    monkeypatch.setattr("app.api.google_auth.threading.Thread", _FakeThread)
 
     properties_res = client.get(f"/projects/{project_id}/gsc/properties", headers=_auth_headers(auth["access_token"]))
     assert properties_res.status_code == 200, properties_res.text
@@ -147,12 +145,56 @@ def test_gsc_project_endpoints_properties_connect_sync_disconnect(client, monkey
 
     sync_res = client.post(f"/projects/{project_id}/gsc/sync", headers=_auth_headers(auth["access_token"]))
     assert sync_res.status_code == 200, sync_res.text
-    assert sync_res.json()["pages_updated"] == 5
+    assert sync_res.json()["accepted"] is True
+    assert sync_res.json()["in_progress"] is True
+
+    status_res = client.get(f"/projects/{project_id}/gsc/status", headers=_auth_headers(auth["access_token"]))
+    assert status_res.status_code == 200, status_res.text
+    assert status_res.json()["status"] == "CONNECTED"
+    assert status_res.json()["syncing"] is True
 
     disconnect_res = client.delete(f"/projects/{project_id}/gsc/disconnect", headers=_auth_headers(auth["access_token"]))
     assert disconnect_res.status_code == 200, disconnect_res.text
     assert disconnect_res.json()["status"] == "REVOKED"
 
+    status_res_after_disconnect = client.get(f"/projects/{project_id}/gsc/status", headers=_auth_headers(auth["access_token"]))
+    assert status_res_after_disconnect.status_code == 200, status_res_after_disconnect.text
+    assert status_res_after_disconnect.json()["status"] == "REVOKED"
+
+
+def test_gsc_status_clears_stale_sync_flag(client):
+    auth = _signup(client, name="GSC Stale", email="gsc_stale@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="GSC Stale Project", base_url="https://example.io")
+
+    stale_started = datetime.now(timezone.utc) - timedelta(minutes=45)
+    upsert_google_tokens(
+        project_id=project_id,
+        user_id=auth["user"]["id"],
+        access_token="access-token",
+        refresh_token="refresh-token",
+        token_expiry=datetime.now(timezone.utc),
+        scopes=["https://www.googleapis.com/auth/webmasters.readonly"],
+    )
+
+    from app.services.mongo import get_db
+
+    get_db()["google_connections"].update_one(
+        {"project_id": project_id},
+        {
+            "$set": {
+                "gsc_property_url": "https://example.io/",
+                "status": "CONNECTED",
+                "sync_in_progress": True,
+                "sync_started_at": stale_started,
+                "sync_error": None,
+            }
+        },
+    )
+
     status_res = client.get(f"/projects/{project_id}/gsc/status", headers=_auth_headers(auth["access_token"]))
     assert status_res.status_code == 200, status_res.text
-    assert status_res.json()["status"] == "REVOKED"
+    payload = status_res.json()
+    assert payload["status"] == "CONNECTED"
+    assert payload["syncing"] is False
+    assert payload["sync_started_at"] is None
+    assert "timed out" in (payload["sync_error"] or "").lower()

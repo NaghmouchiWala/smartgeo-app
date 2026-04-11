@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -40,6 +40,7 @@ export function GscConnectionCard({ projectId }: GscConnectionCardProps) {
   const [propertyUrl, setPropertyUrl] = useState<string | undefined>()
   const [lastSyncAt, setLastSyncAt] = useState<string | undefined>()
   const [syncError, setSyncError] = useState<string | undefined>()
+  const [syncStartedAt, setSyncStartedAt] = useState<string | undefined>()
   const [properties, setProperties] = useState<GscProperty[]>([])
   const [selectedProperty, setSelectedProperty] = useState<string>("")
   const [loadingProperties, setLoadingProperties] = useState(false)
@@ -47,11 +48,14 @@ export function GscConnectionCard({ projectId }: GscConnectionCardProps) {
   const [syncing, setSyncing] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
   const [showDisconnectDialog, setShowDisconnectDialog] = useState(false)
+  const previousSyncingRef = useRef(false)
 
   const loadStatus = useCallback(async () => {
     setLoading(true)
     const response = await getGscStatus(projectId)
     if (response.error) {
+      previousSyncingRef.current = false
+      setSyncing(false)
       toast({
         title: "Failed to load GSC status",
         description: response.error,
@@ -59,10 +63,21 @@ export function GscConnectionCard({ projectId }: GscConnectionCardProps) {
       })
       setStatus("NOT_CONNECTED")
     } else if (response.data) {
+      const nextSyncing = Boolean(response.data.syncing)
+      if (previousSyncingRef.current && !nextSyncing) {
+        toast({
+          title: response.data.sync_error ? "Sync failed" : "Sync completed",
+          description: response.data.sync_error || "Google Search Console data has been refreshed.",
+          variant: response.data.sync_error ? "destructive" : "default",
+        })
+      }
+      previousSyncingRef.current = nextSyncing
       setStatus(response.data.status)
       setPropertyUrl(response.data.gsc_property_url)
       setLastSyncAt(response.data.last_sync_at)
       setSyncError(response.data.sync_error)
+      setSyncStartedAt(response.data.sync_started_at)
+      setSyncing(nextSyncing)
     }
     setLoading(false)
   }, [projectId, toast])
@@ -70,6 +85,16 @@ export function GscConnectionCard({ projectId }: GscConnectionCardProps) {
   useEffect(() => {
     void loadStatus()
   }, [loadStatus])
+
+  useEffect(() => {
+    if (!syncing) {
+      return
+    }
+    const interval = window.setInterval(() => {
+      void loadStatus()
+    }, 4000)
+    return () => window.clearInterval(interval)
+  }, [loadStatus, syncing])
 
   const handleConnect = async () => {
     const response = await getGscAuthorizeUrl(projectId)
@@ -139,20 +164,30 @@ export function GscConnectionCard({ projectId }: GscConnectionCardProps) {
     setSyncing(true)
     const response = await syncGscData(projectId)
     if (response.error || !response.data) {
+      previousSyncingRef.current = false
+      setSyncing(false)
       toast({
         title: "Sync failed",
         description: response.error || "Unknown error",
         variant: "destructive",
       })
     } else {
-      const { rows_fetched, pages_matched, pages_updated, unmatched_urls } = response.data
-      toast({
-        title: "Sync completed",
-        description: `Fetched ${rows_fetched} rows, matched ${pages_matched} pages, updated ${pages_updated} pages, ${unmatched_urls.length} unmatched URLs.`,
-      })
-      await loadStatus()
+      if (response.data.in_progress) {
+        previousSyncingRef.current = true
+        toast({
+          title: "Sync started",
+          description: response.data.message || "Google Search Console data is syncing in the background.",
+        })
+        await loadStatus()
+      } else {
+        const { rows_fetched, pages_matched, pages_updated, unmatched_urls } = response.data
+        toast({
+          title: "Sync completed",
+          description: `Fetched ${rows_fetched} rows, matched ${pages_matched} pages, updated ${pages_updated} pages, ${unmatched_urls.length} unmatched URLs.`,
+        })
+        await loadStatus()
+      }
     }
-    setSyncing(false)
   }
 
   const handleDisconnect = async () => {
@@ -176,6 +211,14 @@ export function GscConnectionCard({ projectId }: GscConnectionCardProps) {
   }
 
   const getStatusBadge = () => {
+    if (syncing) {
+      return (
+        <Badge variant="outline" className="gap-1.5 border-blue-600/20 bg-blue-600/10 text-blue-600">
+          <Loader2 className="h-3 w-3 animate-spin" />
+          Syncing
+        </Badge>
+      )
+    }
     switch (status) {
       case "CONNECTED":
         return (
@@ -254,6 +297,17 @@ export function GscConnectionCard({ projectId }: GscConnectionCardProps) {
                   )}
 
                   {lastSyncAt && <div className="text-sm text-muted-foreground">Last synced: {new Date(lastSyncAt).toLocaleString()}</div>}
+
+                  {syncing && (
+                    <Alert>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <AlertDescription>
+                        {syncStartedAt
+                          ? `Google Search Console sync started ${new Date(syncStartedAt).toLocaleString()}. This can take a bit on larger sites.`
+                          : "Google Search Console data is syncing in the background."}
+                      </AlertDescription>
+                    </Alert>
+                  )}
 
                   {syncError && (
                     <Alert variant="destructive">

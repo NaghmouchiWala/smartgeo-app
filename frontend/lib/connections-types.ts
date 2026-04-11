@@ -7,6 +7,8 @@ export interface GscStatusResponse {
   gsc_property_url?: string
   last_sync_at?: string
   sync_error?: string
+  syncing?: boolean
+  sync_started_at?: string
   scopes?: string[]
 }
 
@@ -33,9 +35,14 @@ export interface GscConnectResponse {
 }
 
 export interface GscSyncResponse {
+  accepted?: boolean
+  in_progress?: boolean
+  message?: string
   rows_fetched: number
   pages_matched: number
   pages_updated: number
+  history_points_written?: number
+  chunks_processed?: number
   unmatched_urls: string[]
   start_date?: string
   end_date?: string

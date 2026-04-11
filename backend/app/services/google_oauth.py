@@ -129,7 +129,9 @@ def query_gsc_rows(
     property_url: str,
     start_date: date,
     end_date: date,
+    dimensions: list[str] | None = None,
     row_limit: int = 1000,
+    start_row: int = 0,
 ) -> list[dict[str, Any]]:
     credentials = _build_credentials(
         access_token=access_token,
@@ -142,8 +144,9 @@ def query_gsc_rows(
     body = {
         "startDate": start_date.isoformat(),
         "endDate": end_date.isoformat(),
-        "dimensions": ["page"],
+        "dimensions": list(dimensions or ["page"]),
         "rowLimit": row_limit,
+        "startRow": max(0, int(start_row)),
     }
     response = service.searchanalytics().query(siteUrl=property_url, body=body).execute() or {}
     rows = response.get("rows") or []

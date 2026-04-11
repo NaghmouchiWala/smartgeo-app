@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from pymongo import ReturnDocument
@@ -10,9 +10,10 @@ from pymongo.database import Database
 from app.models.connections import GoogleConnectionStatus
 from app.services.mongo import get_db
 from app.services.token_encryption import decrypt_token, encrypt_token
-from app.services.utils import utc_now, validate_object_id, with_id
+from app.services.utils import parse_datetime_optional, utc_now, validate_object_id, with_id
 _utc_now = utc_now
 _with_id = with_id
+GOOGLE_SYNC_TIMEOUT_MINUTES = 30
 
 
 def _db(db: Optional[Database] = None) -> Database:
@@ -21,6 +22,44 @@ def _db(db: Optional[Database] = None) -> Database:
 
 def _col(db: Optional[Database] = None) -> Collection:
     return _db(db)["google_connections"]
+
+
+def _clear_stale_sync_if_needed(connection: dict[str, Any], *, db: Optional[Database] = None) -> dict[str, Any]:
+    if not connection or not bool(connection.get("sync_in_progress")):
+        return connection
+
+    started_at = parse_datetime_optional(connection.get("sync_started_at"))
+    if started_at is None:
+        return connection
+
+    cutoff = _utc_now() - timedelta(minutes=GOOGLE_SYNC_TIMEOUT_MINUTES)
+    if started_at >= cutoff:
+        return connection
+
+    now = _utc_now()
+    status = connection.get("status", GoogleConnectionStatus.CONNECTED.value)
+    sync_error = "A previous Google Search Console sync timed out. Start a new sync."
+    doc = _col(db).find_one_and_update(
+        {"project_id": connection.get("project_id")},
+        {
+            "$set": {
+                "status": status,
+                "sync_in_progress": False,
+                "sync_started_at": None,
+                "sync_error": sync_error,
+                "updated_at": now,
+            }
+        },
+        return_document=ReturnDocument.AFTER,
+    )
+    return _with_id(doc) or {
+        **connection,
+        "status": status,
+        "sync_in_progress": False,
+        "sync_started_at": None,
+        "sync_error": sync_error,
+        "updated_at": now,
+    }
 
 
 def get_google_connection(project_id: str, db: Optional[Database] = None) -> dict | None:
@@ -61,6 +100,8 @@ def upsert_google_tokens(
                 "scopes": list(scopes or []),
                 "status": GoogleConnectionStatus.CONNECTED.value,
                 "sync_error": None,
+                "sync_in_progress": False,
+                "sync_started_at": None,
                 "updated_at": now,
             },
         },
@@ -87,6 +128,8 @@ def update_google_tokens(
         "scopes": list(scopes or []),
         "status": GoogleConnectionStatus.CONNECTED.value,
         "sync_error": None,
+        "sync_in_progress": False,
+        "sync_started_at": None,
         "updated_at": now,
     }
     if refresh_token:
@@ -114,6 +157,8 @@ def set_google_property(
                 "gsc_property_url": gsc_property_url,
                 "status": GoogleConnectionStatus.CONNECTED.value,
                 "sync_error": None,
+                "sync_in_progress": False,
+                "sync_started_at": None,
                 "updated_at": now,
             }
         },
@@ -135,6 +180,8 @@ def set_google_sync_result(
     update: dict[str, Any] = {
         "status": status,
         "sync_error": None if success else (error_message or "Unknown sync error"),
+        "sync_in_progress": False,
+        "sync_started_at": None,
         "updated_at": now,
     }
     if success:
@@ -142,6 +189,29 @@ def set_google_sync_result(
     doc = _col(db).find_one_and_update(
         {"project_id": project_id},
         {"$set": update},
+        return_document=ReturnDocument.AFTER,
+    )
+    return _with_id(doc)
+
+
+def set_google_sync_started(
+    *,
+    project_id: str,
+    db: Optional[Database] = None,
+) -> dict | None:
+    validate_object_id(project_id, "project_id")
+    now = _utc_now()
+    doc = _col(db).find_one_and_update(
+        {"project_id": project_id},
+        {
+            "$set": {
+                "status": GoogleConnectionStatus.CONNECTED.value,
+                "sync_in_progress": True,
+                "sync_started_at": now,
+                "sync_error": None,
+                "updated_at": now,
+            }
+        },
         return_document=ReturnDocument.AFTER,
     )
     return _with_id(doc)
@@ -158,6 +228,8 @@ def revoke_google_connection(project_id: str, db: Optional[Database] = None) -> 
                 "access_token_encrypted": None,
                 "refresh_token_encrypted": None,
                 "token_expiry": None,
+                "sync_in_progress": False,
+                "sync_started_at": None,
                 "updated_at": now,
             }
         },
@@ -174,13 +246,18 @@ def get_google_status(project_id: str, db: Optional[Database] = None) -> dict[st
             "gsc_property_url": None,
             "last_sync_at": None,
             "sync_error": None,
+            "syncing": False,
+            "sync_started_at": None,
             "scopes": [],
         }
+    connection = _clear_stale_sync_if_needed(connection, db=db)
     return {
         "status": connection.get("status", GoogleConnectionStatus.NOT_CONNECTED.value),
         "gsc_property_url": connection.get("gsc_property_url"),
         "last_sync_at": connection.get("last_sync_at"),
         "sync_error": connection.get("sync_error"),
+        "syncing": bool(connection.get("sync_in_progress")),
+        "sync_started_at": connection.get("sync_started_at"),
         "scopes": connection.get("scopes", []),
     }
 
