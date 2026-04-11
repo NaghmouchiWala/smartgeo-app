@@ -332,7 +332,7 @@ async def rate_limit_api(user_id: str, plan: str = "free") -> int:
     """
     Global API rate limit per user.
     
-    Limit: 60 per minute (free) / 600 per minute (pro)
+    Limit: 180 per minute (free) / 600 per minute (pro)
     Key format: rl:api:{user_id}
     """
     key = f"rl:api:{user_id}"

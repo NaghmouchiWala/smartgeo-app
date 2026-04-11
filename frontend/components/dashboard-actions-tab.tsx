@@ -48,11 +48,6 @@ interface ActionsResponse {
   status_counts?: Record<string, number>
 }
 
-interface CountsResponse {
-  by_status: Record<string, number>
-  by_type: { type: string; count: number }[]
-}
-
 type SortField = "priority_score" | "updated_at" | "clicks"
 type ViewMode = "list" | "grouped"
 
@@ -103,16 +98,6 @@ export function DashboardActionsTab({
   const [totalFromServer, setTotalFromServer] = useState(0)
   const [currentPage, setCurrentPage] = useState(1)
 
-  // Fetch fast status counts (lightweight aggregation — no full data)
-  useEffect(() => {
-    const loadCounts = async () => {
-      const res = await fetchJSON<CountsResponse>("/actions/counts", { project_id: projectId })
-      if (res.data) {
-        setStatusCounts(res.data.by_status)
-      }
-    }
-    void loadCounts()
-  }, [projectId, refreshTrigger])
 
   // Fetch actions when status filter or page changes (server-side)
   useEffect(() => {

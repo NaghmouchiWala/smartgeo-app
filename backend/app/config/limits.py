@@ -8,7 +8,7 @@ PLAN_LIMITS = {
     "free": {
         # Rate limits
         "bootstrap_per_hour": 5,       # Increased to allow more trials
-        "api_per_minute": 60,          # Doubled capacity
+        "api_per_minute": 180,         # SPA dashboard navigation + dev double-mounts
         "login_per_minute_per_ip": 10,
         "oauth_callback_per_minute_per_ip": 30,
         
