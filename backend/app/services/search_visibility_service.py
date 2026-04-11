@@ -11,7 +11,7 @@ from pymongo import ReturnDocument
 from pymongo.collection import Collection
 from pymongo.database import Database
 
-from app.services.google_connections import get_google_status
+from app.services.google_connections import get_google_connection, get_google_status
 from app.services.mongo import get_db
 from app.services.serper_client import SerperClient, get_serper_api_key, is_serper_enabled
 from app.services.utils import get_logger, normalize_url, parse_datetime_optional, utc_now, validate_object_id, with_id
@@ -83,6 +83,118 @@ def _snapshots_col(db: Optional[Database] = None) -> Collection:
 
 def _usage_col(db: Optional[Database] = None) -> Collection:
     return _db(db)["serper_usage"]
+
+
+def _is_demo_search_visibility(project_id: str, *, db: Optional[Database] = None) -> bool:
+    try:
+        connection = get_google_connection(project_id, db=db)
+    except Exception:  # noqa: BLE001
+        return False
+    return bool((connection or {}).get("demo_mode"))
+
+
+def _demo_search_visibility_payload() -> dict[str, Any]:
+    data_as_of = utc_now().date().isoformat()
+    return {
+        "enabled": True,
+        "status": "ready",
+        "provider": "serper",
+        "data_as_of": data_as_of,
+        "updated_at": utc_now(),
+        "refresh_available_at": utc_now(),
+        "can_refresh": True,
+        "summary": {
+            "pages_in_top_20": 4,
+            "pages_in_top_3": 1,
+            "best_position": 2,
+            "best_query": "washable rugs for living room",
+            "best_url": "https://www.novahome-living.com/collections/washable-rugs",
+            "queries_checked": 12,
+            "pages_analyzed": 10,
+        },
+        "top_hits": [
+            {
+                "page_id": "demo-page-washable-rugs",
+                "url": "https://www.novahome-living.com/collections/washable-rugs",
+                "query": "washable rugs for living room",
+                "position": 2,
+            },
+            {
+                "page_id": "demo-page-storage-solutions",
+                "url": "https://www.novahome-living.com/collections/storage-solutions",
+                "query": "storage solutions for small homes",
+                "position": 7,
+            },
+            {
+                "page_id": "demo-page-living-room",
+                "url": "https://www.novahome-living.com/blog/living-room-rugs-daily-life",
+                "query": "living room rugs built for daily life",
+                "position": 11,
+            },
+        ],
+        "ranking_domains": [
+            {
+                "domain": "architecturaldigest.com",
+                "appearances": 5,
+                "total_queries": 12,
+                "avg_position": 6.4,
+                "sample_queries": [
+                    "modern living essentials for real homes",
+                    "living room rugs built for daily life",
+                    "storage solutions for small homes",
+                ],
+            },
+            {
+                "domain": "ruggable.com",
+                "appearances": 3,
+                "total_queries": 12,
+                "avg_position": 3.0,
+                "sample_queries": [
+                    "living room rugs built for daily life",
+                    "living room rugs",
+                    "how to choose a washable rug for",
+                ],
+            },
+            {
+                "domain": "thespruce.com",
+                "appearances": 3,
+                "total_queries": 12,
+                "avg_position": 3.7,
+                "sample_queries": [
+                    "modern living essentials for real homes",
+                    "living room rugs built for daily life",
+                    "spring 2026 color trends for warm minimalist",
+                ],
+            },
+            {
+                "domain": "apartmenttherapy.com",
+                "appearances": 2,
+                "total_queries": 12,
+                "avg_position": 1.0,
+                "sample_queries": [
+                    "modern living essentials for real homes",
+                    "12 small-space storage ideas that still look",
+                ],
+            },
+            {
+                "domain": "ikea.com",
+                "appearances": 2,
+                "total_queries": 12,
+                "avg_position": 3.0,
+                "sample_queries": [
+                    "storage solutions for small homes",
+                    "12 small-space storage ideas that still look",
+                ],
+            },
+        ],
+        "serp_features": {
+            "total_queries": 12,
+            "featured_snippet_queries": 4,
+            "people_also_ask_queries": 7,
+            "related_searches_queries": 9,
+        },
+        "error": None,
+    }
 
 
 def _normalize_host(url: str) -> str:
@@ -455,6 +567,8 @@ def _mark_stale_generating_as_failed(*, project_id: str, db: Optional[Database] 
 
 def get_search_visibility_summary(*, project_id: str, db: Optional[Database] = None) -> dict[str, Any]:
     validate_object_id(project_id, "project_id")
+    if _is_demo_search_visibility(project_id, db=db):
+        return _demo_search_visibility_payload()
     snapshot = _mark_stale_generating_as_failed(project_id=project_id, db=db)
     return _snapshot_payload(snapshot)
 
@@ -652,6 +766,8 @@ def _refresh_worker(project_id: str, db: Optional[Database] = None) -> None:
 
 def request_search_visibility_refresh(*, project_id: str, force: bool = False, db: Optional[Database] = None) -> dict[str, Any]:
     validate_object_id(project_id, "project_id")
+    if _is_demo_search_visibility(project_id, db=db):
+        return {"status": "already_fresh", "snapshot": _demo_search_visibility_payload()}
     snapshot = _mark_stale_generating_as_failed(project_id=project_id, db=db)
     now = utc_now()
 

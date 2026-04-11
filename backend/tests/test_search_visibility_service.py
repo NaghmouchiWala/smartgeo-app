@@ -339,3 +339,29 @@ def test_build_search_visibility_snapshot_collects_ranking_domains_and_serp_feat
         "people_also_ask_queries": 1,
         "related_searches_queries": 1,
     }
+
+
+def test_get_search_visibility_summary_returns_demo_payload_when_demo_mode(monkeypatch):
+    monkeypatch.setenv("SERPER_ENABLED", "true")
+    monkeypatch.setenv("SERPER_API_KEY", "test-key")
+
+    from app.services import search_visibility_service as svc
+
+    importlib.reload(svc)
+
+    monkeypatch.setattr(
+        svc,
+        "get_google_connection",
+        lambda project_id, db=None: {"project_id": project_id, "demo_mode": True},
+    )
+
+    payload = svc.get_search_visibility_summary(project_id="507f1f77bcf86cd799439011")
+
+    assert payload["status"] == "ready"
+    assert payload["summary"]["pages_in_top_20"] == 4
+    assert payload["summary"]["pages_in_top_3"] == 1
+    assert payload["summary"]["best_position"] == 2
+    assert payload["summary"]["queries_checked"] == 12
+    assert len(payload["top_hits"]) == 3
+    assert len(payload["ranking_domains"]) == 5
+    assert payload["serp_features"]["featured_snippet_queries"] == 4
