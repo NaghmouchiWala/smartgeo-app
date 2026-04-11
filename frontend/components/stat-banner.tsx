@@ -30,7 +30,7 @@ export function StatBanner({ locale }: StatBannerProps) {
                 </div>
               </div>
 
-              <div className="min-w-0 md:pr-1">
+              <div className="min-w-0 md:pr-6">
                 <div className="inline-flex whitespace-nowrap font-bold text-white tracking-tight leading-none text-5xl md:text-[4rem] lg:text-[4.7rem] xl:text-7xl">
                   <span
                     className="inline-block animate-[pulse_3s_ease-in-out_infinite]"
@@ -39,7 +39,7 @@ export function StatBanner({ locale }: StatBannerProps) {
                     {countText}
                   </span>
                 </div>
-                <div className="whitespace-nowrap text-lg md:text-xl lg:text-2xl font-semibold text-white/95 tracking-wide mt-1">
+                <div className="whitespace-nowrap text-lg md:text-xl lg:text-2xl font-semibold text-white/95 tracking-wide mt-1 md:pl-3 lg:pl-2">
                   {copy.statBanner.pagesOptimized}
                 </div>
               </div>
