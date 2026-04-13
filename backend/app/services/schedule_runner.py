@@ -125,6 +125,7 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
         db=db,
     )
 
+    remote_apply_succeeded = False
     try:
         field = str(execution.get("field") or "")
         resource_type = str(execution.get("cms_resource_type") or "page")
@@ -176,6 +177,7 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
                     },
                 },
             )
+            remote_apply_succeeded = True
             after_snapshot = {
                 "enabled": bool(updated_faq_state.get("enabled")),
                 "faq_candidates": list(updated_faq_state.get("faq_candidates") or []),
@@ -192,11 +194,13 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
                 resource_id=resource_id,
                 proposed_value=proposed_value,
             )
+            remote_apply_succeeded = True
         else:
             resource_before = await client.get_resource(resource_type, resource_id)
             current_value = _extract_current_field_value(resource_before, field)
             before_remote = _extract_resource_updated_at(resource_before)
             await client.update_resource(resource_type, resource_id, {field: proposed_value})
+            remote_apply_succeeded = True
             resource_after = await client.get_resource(resource_type, resource_id)
 
         if field != "faq_schema":
@@ -219,6 +223,7 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
                     "rollback_safe": True,
                     "warning_detail": warning,
                     "error_detail": None,
+                    "reconcile_needed": False,
                 }
             },
         )
@@ -237,6 +242,28 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
             )
 
         logger.info("Scheduled execution %s applied for action %s", execution_id, action_id)
+    except Exception as exc:
+        # If the CMS write succeeded but the MongoDB update failed,
+        # mark as reconcile-needed so the state can be recovered.
+        if remote_apply_succeeded:
+            error_text = f"Remote apply succeeded but local update failed: {exc}"
+            try:
+                oid = validate_object_id(execution_id, "execution_id")
+                db[COLLECTION_EXECUTIONS].update_one(
+                    {"_id": oid},
+                    {
+                        "$set": {
+                            "status": STATUS_APPLY_FAILED,
+                            "error_detail": error_text[:500],
+                            "reconcile_needed": True,
+                            "updated_at": utc_now(),
+                        }
+                    },
+                )
+            except Exception:
+                pass
+            logger.error("Scheduled execution %s needs reconciliation: %s", execution_id, exc)
+        raise
     finally:
         await engine.aclose()
 
@@ -244,6 +271,13 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
 def _mark_failed(execution: dict[str, Any], error: str) -> None:
     db = get_db()
     oid = validate_object_id(str(execution.get("id") or ""), "execution_id")
+    existing = db[COLLECTION_EXECUTIONS].find_one({"_id": oid}, {"reconcile_needed": 1, "status": 1})
+    if bool((existing or {}).get("reconcile_needed")):
+        db[COLLECTION_EXECUTIONS].update_one(
+            {"_id": oid},
+            {"$set": {"status": STATUS_APPLY_FAILED, "updated_at": utc_now()}},
+        )
+        return
     db[COLLECTION_EXECUTIONS].update_one(
         {"_id": oid},
         {

@@ -240,10 +240,18 @@ def approve_action(action_id: str, db: Optional[Database] = None) -> dict | None
     if doc is None:
         return None
 
+    # Guard: only PROPOSED or REJECTED actions can be approved.
+    # APPLIED actions must not be re-approved (would allow re-execution).
+    if doc.get("status") not in {STATUS_PROPOSED, STATUS_REJECTED}:
+        return with_id(doc)
+
     now = _utc_now()
     _col(db).update_one(
         {"_id": oid},
-        {"$set": {"status": STATUS_APPROVED, "approved_at": now, "updated_at": now}},
+        {
+            "$set": {"status": STATUS_APPROVED, "approved_at": now, "updated_at": now},
+            "$unset": {"rejected_at": "", "rejection_reason": ""},
+        },
     )
     return get_action(action_id, db=db)
 
@@ -257,12 +265,20 @@ def reject_action(action_id: str, reason: Optional[str] = None, db: Optional[Dat
     if doc is None:
         return None
 
+    # Guard: only PROPOSED or APPROVED actions can be rejected.
+    # APPLIED actions must be rolled back first, not rejected.
+    if doc.get("status") not in {STATUS_PROPOSED, STATUS_APPROVED}:
+        return with_id(doc)
+
     now = _utc_now()
     set_fields: dict[str, Any] = {"status": STATUS_REJECTED, "rejected_at": now, "updated_at": now}
+    unset_fields: dict[str, str] = {"approved_at": ""}
     if reason:
         set_fields["rejection_reason"] = reason
+    else:
+        unset_fields["rejection_reason"] = ""
 
-    _col(db).update_one({"_id": oid}, {"$set": set_fields})
+    _col(db).update_one({"_id": oid}, {"$set": set_fields, "$unset": unset_fields})
     return get_action(action_id, db=db)
 
 
@@ -388,9 +404,18 @@ def list_actions_with_priority(
             seen_page_ids.add(page_id)
             page_ids.append(page_id)
     
-    # 2) Bulk fetch GSC metrics for all page_ids (avoids N+1)
+    # 2) Bulk fetch mapping + GSC metrics for all page_ids (avoids N+1)
     gsc_metrics_map = get_gsc_metrics_bulk(page_ids, project_id=project_id, db=db) if page_ids else {}
     database = _database(db)
+    cms_resource_type_map: dict[str, str] = {}
+    if page_ids:
+        for row in database["cms_page_mappings"].find(
+            {"project_id": project_id, "page_id": {"$in": page_ids}},
+            {"page_id": 1, "cms_resource_type": 1},
+        ):
+            page_id = str(row.get("page_id") or "")
+            if page_id:
+                cms_resource_type_map[page_id] = str(row.get("cms_resource_type") or "")
 
     # Parallel bulk fetch for GEO and NLP signals (independent queries).
     # Uses ThreadPoolExecutor to overlap MongoDB I/O wait.
@@ -457,6 +482,7 @@ def list_actions_with_priority(
             "impressions": gsc_metrics.get("impressions") if gsc_metrics else None,
             "position": gsc_metrics.get("position") if gsc_metrics else None,
         }
+        doc["cms_resource_type"] = cms_resource_type_map.get(str(page_id), "")
     
     # 4) Sort by priority_score DESC, then updated_at DESC (tie-breaker for stable ordering)
     actions.sort(

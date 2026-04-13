@@ -29,6 +29,17 @@ def _extract_field_value(cms_current: dict[str, Any], field: str) -> str:
             return str(content.get("rendered") or "")
         return str(content or "")
     if field == "meta_description":
+        # Check SEO plugin meta fields first (Yoast, then Rank Math),
+        # falling back to excerpt. This must stay in sync with
+        # _extract_current_field_value() in execution_engine.py.
+        meta = cms_current.get("meta")
+        if isinstance(meta, dict):
+            yoast = meta.get("_yoast_wpseo_metadesc")
+            rankmath = meta.get("rank_math_description")
+            if yoast:
+                return str(yoast)
+            if rankmath:
+                return str(rankmath)
         excerpt = cms_current.get("excerpt", "")
         if isinstance(excerpt, dict):
             return str(excerpt.get("rendered") or "")
@@ -85,4 +96,3 @@ def generate_preview(
         "total_changes": len(changes),
         "safe_to_apply": all(bool(change.get("diff")) for change in changes),
     }
-

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from bson import ObjectId
 
+from app.services.mongo import get_db
 
 def _auth_headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
@@ -169,6 +171,45 @@ def test_project_dashboard_endpoints_return_expected_shapes(client):
     assert "status" in impact_payload
     assert "window_days" in impact_payload
     assert "measured_pages_count" in impact_payload
+
+
+def test_actions_prioritized_includes_cms_resource_type_when_mapping_exists(client):
+    token = _signup(client, name="Dashboard E", email="dashboard_e@example.com", password="password123")
+    project_id = _create_project(client, token=token, name="Dash Project E", base_url="https://example.store")
+
+    page_id = _create_page(
+        client,
+        token=token,
+        project_id=project_id,
+        url="https://example.store/products/widget",
+        html="<html><head><title>Widget</title></head><body><h1>Widget</h1></body></html>",
+    )
+    _extract_and_audit(client, token=token, page_id=page_id)
+
+    get_db()["cms_page_mappings"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "page_id": page_id,
+            "url": "https://example.store/products/widget",
+            "cms_type": "wordpress",
+            "cms_resource_type": "product",
+            "cms_resource_id": "501",
+            "cms_resource_slug": "widget",
+            "cms_title": "Widget",
+            "sync_status": "SYNCED",
+        }
+    )
+
+    prioritized_res = client.get(
+        "/actions/prioritized",
+        headers=_auth_headers(token),
+        params={"project_id": project_id, "status": "PROPOSED", "limit": 50, "offset": 0},
+    )
+    assert prioritized_res.status_code == 200, prioritized_res.text
+    payload = prioritized_res.json()
+    assert payload["items"], "Expected prioritized actions"
+    assert any(item.get("cms_resource_type") == "product" for item in payload["items"])
 
 
 def test_project_dashboard_endpoints_are_isolated(client):

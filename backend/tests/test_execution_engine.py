@@ -811,6 +811,36 @@ async def test_execute_add_faq_schema_with_companion_and_rollback():
 
 
 @pytest.mark.anyio
+async def test_dry_run_then_execute_use_distinct_execution_keys():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id)
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+
+    db = get_db()
+    try:
+        db["action_executions"].create_index("execution_key", unique=True, name="ux_action_executions_execution_key")
+    except Exception:
+        pass
+
+    cms = _FakeCmsClient()
+    cms.add_resource(resource_type="page", resource_id="101", title="Old Title")
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
+
+    dry_run = await engine.dry_run([action_id])
+    assert dry_run["results"][0]["status"] == STATUS_DRY_RUN_OK
+
+    applied = await engine.execute([action_id])
+    assert applied["results"][0]["status"] == STATUS_APPLIED
+
+    executions = list(db["action_executions"].find({"action_id": action_id}).sort("created_at", 1))
+    assert len(executions) == 2
+    assert executions[0]["dry_run"] is True
+    assert executions[1]["dry_run"] is False
+    assert executions[0]["execution_key"] != executions[1]["execution_key"]
+
+
+@pytest.mark.anyio
 async def test_no_mapping_returns_apply_failed():
     project_id = str(ObjectId())
     page_id = str(ObjectId())

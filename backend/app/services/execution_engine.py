@@ -237,8 +237,8 @@ class ExecutionEngine:
     def _col_actions(self) -> Collection:
         return self.db[COLLECTION_ACTIONS]
 
-    def _compute_execution_key(self, *, action_id: str, field: str, proposed_value: str) -> str:
-        raw = f"{self.project_id}|{action_id}|{field}|{stable_json(proposed_value)}".encode("utf-8")
+    def _compute_execution_key(self, *, action_id: str, field: str, proposed_value: str, purpose: str) -> str:
+        raw = f"{self.project_id}|{action_id}|{field}|{purpose}|{stable_json(proposed_value)}".encode("utf-8")
         return hashlib.sha256(raw).hexdigest()
 
     def _build_execution_doc(
@@ -278,6 +278,7 @@ class ExecutionEngine:
             "rolled_back_at": now if status == STATUS_ROLLED_BACK else None,
             "error_detail": error_detail,
             "warning_detail": warning_detail,
+            "reconcile_needed": False,
             "attempts": 1,
             "started_at": now if status == STATUS_APPLYING else None,
             "applied_at": now if status == STATUS_APPLIED else None,
@@ -365,6 +366,7 @@ class ExecutionEngine:
                     "$set": {
                         "status": STATUS_APPLY_FAILED,
                         "error_detail": f"{REMOTE_APPLY_RECONCILE_MESSAGE} Original error: {error_text}",
+                        "reconcile_needed": True,
                         "updated_at": _utc_now(),
                     }
                 },
@@ -460,11 +462,16 @@ class ExecutionEngine:
         proposed_value: str,
     ) -> tuple[dict[str, Any], str | None]:
         warning: str | None = None
-        payloads = [
+        payloads: list[dict[str, Any]] = [
             {"meta": {"_yoast_wpseo_metadesc": proposed_value}},
             {"meta": {"rank_math_description": proposed_value}},
-            {"excerpt": proposed_value},
         ]
+        # Only attempt the excerpt fallback on non-product resources.
+        # On WooCommerce products, excerpt maps to short_description which
+        # is visible on the product page — falling back silently would
+        # overwrite client-facing content.
+        if resource_type != "product":
+            payloads.append({"excerpt": proposed_value})
         last_error: Exception | None = None
         for idx, payload in enumerate(payloads):
             try:
@@ -472,7 +479,7 @@ class ExecutionEngine:
                 resource = await self.cms_client.get_resource(resource_type, resource_id)
                 current_value = _extract_current_field_value(resource, "meta_description")
                 if current_value == proposed_value:
-                    if idx == 2:
+                    if "excerpt" in payload:
                         warning = "meta_description fallback to excerpt"
                     return resource, warning
             except Exception as exc:  # noqa: BLE001
@@ -506,6 +513,7 @@ class ExecutionEngine:
                 action_id=str(action["id"]),
                 field=field or "unsupported",
                 proposed_value=proposed_value,
+                purpose="dry_run",
             )
 
             if not field:
@@ -756,6 +764,7 @@ class ExecutionEngine:
                 action_id=str(action["id"]),
                 field=field or "unsupported",
                 proposed_value=proposed_value,
+                purpose="execute",
             )
 
             if not field:
@@ -932,6 +941,7 @@ class ExecutionEngine:
                                     "remote_updated_at": after_state.get("updated_at"),
                                 },
                                 "applied_at": applied_now,
+                                "reconcile_needed": False,
                                 "updated_at": applied_now,
                             }
                         },
@@ -1135,6 +1145,7 @@ class ExecutionEngine:
                                 "status": STATUS_APPLIED,
                                 "after_snapshot": {"targets": after_targets},
                                 "applied_at": applied_now,
+                                "reconcile_needed": False,
                                 "updated_at": applied_now,
                                 "warning_detail": "\n".join(warnings) if warnings else None,
                                 "error_detail": None,
@@ -1317,6 +1328,7 @@ class ExecutionEngine:
                                 "remote_updated_at": after_remote,
                             },
                             "applied_at": applied_now,
+                            "reconcile_needed": False,
                             "updated_at": applied_now,
                             "warning_detail": warning,
                             "error_detail": None,

@@ -266,6 +266,16 @@ class WordPressClient:
             wc_payload["description"] = payload["content"]
         if "excerpt" in payload:
             wc_payload["short_description"] = payload["excerpt"]
+        # Guard: reject meta payloads on products instead of silently failing.
+        # Without Yoast/RankMath exposing meta fields in the WC REST API,
+        # meta updates would fall through to the excerpt fallback, overwriting
+        # the visible short_description field on the product page.
+        if "meta" in payload:
+            raise ValueError(
+                "WooCommerce product meta update requires Yoast or Rank Math "
+                "with REST API meta fields exposed. "
+                "Cannot update meta_description without a supported SEO plugin."
+            )
         if not wc_payload:
             raise ValueError("Unsupported WooCommerce product payload fields")
         parsed = await self._wc_put(f"/products/{product_id}", wc_payload)
@@ -325,6 +335,9 @@ class WordPressClient:
             "content": {"rendered": str(resource.get("description") or "")},
             "excerpt": {"rendered": str(resource.get("short_description") or "")},
             "modified_gmt": resource.get("date_modified_gmt") or resource.get("date_modified"),
+            # Preserve SEO plugin meta fields (Yoast, Rank Math) so that
+            # _extract_current_field_value() and CMS preview can read them.
+            "meta": resource.get("meta") or {},
         }
 
 
