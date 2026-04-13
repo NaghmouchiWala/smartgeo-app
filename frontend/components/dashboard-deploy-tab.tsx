@@ -1,6 +1,8 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { useActionSelection } from "@/hooks/use-action-selection"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -25,12 +27,14 @@ import {
   Globe,
   Plug,
   AlertCircle,
+  Info,
 } from "lucide-react"
 
 interface Action {
   id: string
   page_id: string
   url: string
+  cms_resource_type?: string
   type: string
   status: "PROPOSED" | "APPROVED" | "REJECTED" | "APPLIED"
   priority_score: number
@@ -102,6 +106,7 @@ export function DashboardDeployTab({
   const [cmsLoading, setCmsLoading] = useState(true)
   
   const [executeDialogOpen, setExecuteDialogOpen] = useState(false)
+  const [reviewActionIds, setReviewActionIds] = useState<string[]>([])
   const [timelineRefresh, setTimelineRefresh] = useState(0)
 
   // Fetch real CMS connection status
@@ -118,7 +123,7 @@ export function DashboardDeployTab({
           }
         }
       } catch {
-        // CMS status fetch failed — not critical, fall back to manual selection
+        // CMS status fetch failed â€” not critical, fall back to manual selection
       } finally {
         setCmsLoading(false)
       }
@@ -175,6 +180,9 @@ export function DashboardDeployTab({
       if (!POTENTIALLY_DEPLOYABLE_ACTION_TYPES.has(action.type)) {
         return false
       }
+      if (action.type === "UPDATE_META_DESCRIPTION" && action.cms_resource_type === "product") {
+        return false
+      }
       if (action.type === "ADD_FAQ_SCHEMA") {
         return faqCompanionReady && hasDeployableFaqPayload(action)
       }
@@ -191,6 +199,15 @@ export function DashboardDeployTab({
     [approvedActions, isActionDeployable],
   )
 
+  // ── Per-action selection (extracted hook) ──────────────────────
+  const {
+    selectedIds,
+    selectedIdArray: selectedActionIds,
+    toggleAction,
+    toggleAll: toggleAllActions,
+    allSelected,
+  } = useActionSelection(deployableActions)
+
   const platformLabel = useMemo(() => {
     if (isCmsConnected && cmsStatus?.cms_type) {
       return PLATFORM_META[cmsStatus.cms_type]?.label ?? cmsStatus.cms_type
@@ -201,34 +218,46 @@ export function DashboardDeployTab({
     return ""
   }, [isCmsConnected, cmsStatus, selectedPlatform])
 
-  // Group approved actions by type for summary
+
+  // â”€â”€ Summaries derived from SELECTED actions, not all deployable â”€â”€
+  const selectedActions = useMemo(
+    () => deployableActions.filter(a => selectedIds.has(a.id)),
+    [deployableActions, selectedIds],
+  )
+
+  // Group selected actions by type for summary
   const actionsByType = useMemo(() => {
     const groups: Record<string, number> = {}
-    for (const action of deployableActions) {
+    for (const action of selectedActions) {
       const label = formatActionType(action.type)
       groups[label] = (groups[label] || 0) + 1
     }
     return Object.entries(groups).sort(([, a], [, b]) => b - a)
-  }, [deployableActions])
+  }, [selectedActions])
 
   const uniquePages = useMemo(
-    () => new Set(deployableActions.map((a) => a.url)).size,
-    [deployableActions],
+    () => new Set(selectedActions.map((a) => a.url)).size,
+    [selectedActions],
   )
 
-  const canDeploy = Boolean(isCmsConnected && selectedPlatform && deployableActions.length > 0)
-  const actionIds = deployableActions.map(a => a.id)
+  const canDeploy = Boolean(isCmsConnected && selectedPlatform && selectedIds.size > 0)
 
-  const handleExecute = async () => {
+  const openExecuteReview = useCallback(() => {
     if (!canDeploy) return
-    await applyActions(projectId, actionIds)
+    setReviewActionIds(selectedActionIds)
+    setExecuteDialogOpen(true)
+  }, [canDeploy, selectedActionIds])
+
+  const handleExecute = async (ids: string[]) => {
+    if (!isCmsConnected || !selectedPlatform || ids.length === 0) return
+    await applyActions(projectId, ids)
     setTimelineRefresh(prev => prev + 1)
     await loadApproved() // Refresh approved list (they should be gone now)
   }
 
-  const handleSchedule = async (date: string) => {
-    if (!canDeploy) return
-    await scheduleActions(projectId, actionIds, date)
+  const handleSchedule = async (ids: string[], date: string) => {
+    if (!isCmsConnected || !selectedPlatform || ids.length === 0) return
+    await scheduleActions(projectId, ids, date)
     setTimelineRefresh(prev => prev + 1)
     await loadApproved()
   }
@@ -247,7 +276,7 @@ export function DashboardDeployTab({
     <div className="space-y-6 p-6">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
-          {/* ── Platform / CMS connection card ─────────────────── */}
+          {/* â”€â”€ Platform / CMS connection card â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
           {cmsLoading ? (
             <Card>
               <CardHeader>
@@ -334,7 +363,7 @@ export function DashboardDeployTab({
             </Card>
           )}
 
-          {/* ── Approved actions list ─────────────────── */}
+          {/* â”€â”€ Approved actions list â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
           <Card>
             <CardHeader className="pb-3 flex flex-row items-center justify-between">
               <div>
@@ -342,14 +371,16 @@ export function DashboardDeployTab({
                 <CardDescription>
                   {loading
                     ? "Loading..."
-                    : `${deployableActions.length} change${deployableActions.length !== 1 ? "s" : ""} ready to publish`}
+                    : selectedIds.size === deployableActions.length
+                      ? `${deployableActions.length} change${deployableActions.length !== 1 ? "s" : ""} ready to publish`
+                      : `${selectedIds.size} of ${deployableActions.length} selected`}
                 </CardDescription>
               </div>
               <Button 
                 size="sm" 
                 className="gap-2" 
                 disabled={!canDeploy} 
-                onClick={() => setExecuteDialogOpen(true)}
+                onClick={openExecuteReview}
               >
                 <Rocket className="h-4 w-4" />
                 Review & publish
@@ -375,15 +406,49 @@ export function DashboardDeployTab({
                       FAQ actions are approved, but they still need manual publishing until a compatible SmartGEO Companion is installed.
                     </div>
                   )}
+                  {/* â”€â”€ Meta description plugin notice â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+                  {isCmsConnected && approvedActions.some((a) => a.type === "UPDATE_META_DESCRIPTION") && (
+                    <div className="flex gap-2.5 rounded-md border border-blue-200 bg-blue-50 p-3 text-xs text-blue-800 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
+                      <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
+                      <div>
+                        <p className="font-medium">Meta description publishing depends on page type</p>
+                        <p className="mt-0.5 text-blue-700 dark:text-blue-300">
+                          On <strong>pages and posts</strong>, meta descriptions publish automatically via the excerpt field.{" "}
+                          On <strong>WooCommerce products</strong>, SmartGEO currently blocks one-click meta description publishing
+                          to avoid overwriting the visible short description. Review product meta description changes manually.
+                        </p>
+                      </div>
+                    </div>
+                  )}
                   {deployableActions.length > 0 ? (
                     <div className="space-y-2">
+                      <div className="flex items-center gap-2 pb-1 border-b border-border mb-2">
+                        <Checkbox
+                          id="select-all-actions"
+                          checked={allSelected}
+                          onCheckedChange={toggleAllActions}
+                        />
+                        <label htmlFor="select-all-actions" className="text-xs font-medium text-muted-foreground cursor-pointer">
+                          {selectedIds.size === deployableActions.length ? "Deselect all" : "Select all"}
+                        </label>
+                        {selectedIds.size > 0 && selectedIds.size < deployableActions.length && (
+                          <span className="text-xs text-muted-foreground">({selectedIds.size} selected)</span>
+                        )}
+                      </div>
                       {deployableActions.map((action) => (
                     (() => {
                       const rawClicks = action.gsc_metrics?.clicks
                       const safeClicks = typeof rawClicks === "number" && Number.isFinite(rawClicks) ? rawClicks : null
 
                       return (
-                        <div key={action.id} className="flex items-center gap-4 rounded-lg border border-border p-3">
+                        <div key={action.id} className={`flex items-center gap-4 rounded-lg border p-3 transition-colors ${
+                          selectedIds.has(action.id) ? "border-border bg-background" : "border-border/50 bg-muted/30 opacity-60"
+                        }`}>
+                          <Checkbox
+                            id={`action-${action.id}`}
+                            checked={selectedIds.has(action.id)}
+                            onCheckedChange={() => toggleAction(action.id)}
+                          />
                           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 font-data text-sm font-bold tabular-nums text-primary">
                             {Math.round(action.priority_score)}
                           </div>
@@ -393,6 +458,12 @@ export function DashboardDeployTab({
                                 {formatActionType(action.type)}
                               </Badge>
                               <StatusBadge status="APPROVED" className="text-xs" />
+                              {action.type === "UPDATE_META_DESCRIPTION" && action.cms_resource_type === "product" && (
+                                <Badge variant="secondary" className="gap-1 text-xs text-blue-600 border-blue-200 bg-blue-50 dark:text-blue-300 dark:bg-blue-950/30">
+                                  <Info className="h-3 w-3" />
+                                  Review product support
+                                </Badge>
+                              )}
                             </div>
                             <p className="truncate font-mono text-xs text-muted-foreground">
                               {action.url.replace(/^https?:\/\//, "")}
@@ -418,6 +489,11 @@ export function DashboardDeployTab({
                       <p className="mt-1 text-xs text-muted-foreground">
                         {manualOnlyActions.length} action{manualOnlyActions.length !== 1 ? "s" : ""} are outside one-click publishing because they still need manual work or are not supported yet.
                       </p>
+                      {manualOnlyActions.some((action) => action.type === "UPDATE_META_DESCRIPTION" && action.cms_resource_type === "product") && (
+                        <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">
+                          Product meta description updates stay manual for now because SmartGEO blocks one-click publishing on WooCommerce products.
+                        </p>
+                      )}
                     </div>
                   ) : null}
                 </div>
@@ -427,14 +503,15 @@ export function DashboardDeployTab({
         </div>
 
         <div className="space-y-6">
-          {/* ── Deployment readiness status ─────────────────── */}
+          {/* â”€â”€ Deployment readiness status â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
           <Card>
               <CardHeader className="pb-3">
               <CardTitle className="text-base">Publishing status</CardTitle>
               </CardHeader>
             <CardContent>
               <div className="flex items-center gap-3">
-                {deployableActions.length > 0 ? (
+                {isCmsConnected ? (
+                  selectedIds.size > 0 ? (
                   <>
                     <div className="flex h-8 w-8 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30">
                       <CheckCircle2 className="h-4 w-4 text-green-600" />
@@ -442,14 +519,14 @@ export function DashboardDeployTab({
                     <div>
                       <p className="text-sm font-medium text-foreground">Ready</p>
                       <p className="text-xs text-muted-foreground">
-                        <span className="font-data tabular-nums">{deployableActions.length}</span>
-                        {" "}change{deployableActions.length !== 1 ? "s" : ""} across{" "}
+                        <span className="font-data tabular-nums">{selectedIds.size}</span>
+                        {" "}change{selectedIds.size !== 1 ? "s" : ""} across{" "}
                         <span className="font-data tabular-nums">{uniquePages}</span>
                         {" "}page{uniquePages !== 1 ? "s" : ""} ready to publish.
                       </p>
                     </div>
                   </>
-                ) : (
+                  ) : (
                   <>
                     <div className="flex h-8 w-8 items-center justify-center rounded-full bg-muted">
                       <CircleDot className="h-4 w-4 text-muted-foreground" />
@@ -459,12 +536,23 @@ export function DashboardDeployTab({
                       <p className="text-xs text-muted-foreground">Approve publishable changes first, then come back here.</p>
                     </div>
                   </>
+                  )
+                ) : (
+                  <>
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-900/30">
+                      <AlertCircle className="h-4 w-4 text-amber-600" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-medium text-foreground">CMS connection required</p>
+                      <p className="text-xs text-muted-foreground">Connect your CMS before any selected changes can be published.</p>
+                    </div>
+                  </>
                 )}
               </div>
             </CardContent>
           </Card>
 
-          {/* ── Type breakdown summary ─────────────────── */}
+          {/* â”€â”€ Type breakdown summary â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
           {actionsByType.length > 0 && (
             <Card>
               <CardHeader className="pb-3">
@@ -490,16 +578,19 @@ export function DashboardDeployTab({
         </div>
       </div>
 
-      {/* ── Execution Timeline ─────────────────── */}
+      {/* â”€â”€ Execution Timeline â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       <div className="mt-8">
         <ExecutionTimeline projectId={projectId} refreshTrigger={timelineRefresh} />
       </div>
 
       <ExecuteActionsDialog 
         projectId={projectId}
-        actionIds={actionIds}
+        actionIds={reviewActionIds}
         open={executeDialogOpen}
-        onOpenChange={setExecuteDialogOpen}
+        onOpenChange={(open) => {
+          setExecuteDialogOpen(open)
+          if (!open) setReviewActionIds([])
+        }}
         onExecute={handleExecute}
         onSchedule={handleSchedule}
       />

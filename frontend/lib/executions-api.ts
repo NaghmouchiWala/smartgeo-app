@@ -67,6 +67,7 @@ export interface ExecutionTimelineEvent {
   page_id: string
   url: string
   action_type: string
+  cms_resource_type?: string
   status: string
   created_at: string
   updated_at: string
@@ -74,6 +75,7 @@ export interface ExecutionTimelineEvent {
   after_snapshot?: Record<string, unknown>
   error_detail?: string | null
   warning_detail?: string | null
+  reconcile_needed?: boolean
 }
 
 export async function dryRunActions(projectId: string, actionIds: string[]): Promise<{ results: DryRunResult[] }> {

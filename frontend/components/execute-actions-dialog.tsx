@@ -17,8 +17,8 @@ interface ExecuteActionsDialogProps {
   actionIds: string[]
   open: boolean
   onOpenChange: (open: boolean) => void
-  onExecute: () => Promise<void>
-  onSchedule: (date: string) => Promise<void>
+  onExecute: (actionIds: string[]) => Promise<void>
+  onSchedule: (actionIds: string[], date: string) => Promise<void>
 }
 
 export function ExecuteActionsDialog({
@@ -72,7 +72,7 @@ export function ExecuteActionsDialog({
     setIsExecuting(true)
     setError(null)
     try {
-      await onExecute()
+      await onExecute(actionIds)
       onOpenChange(false)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to publish changes"
@@ -90,7 +90,7 @@ export function ExecuteActionsDialog({
     setIsExecuting(true)
     setError(null)
     try {
-      await onSchedule(date)
+      await onSchedule(actionIds, date)
       onOpenChange(false)
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to schedule publishing"
@@ -110,6 +110,7 @@ export function ExecuteActionsDialog({
   const isFailStatus = (status: DryRunResult["status"]) => status === "ERROR"
   const skipCount = dryRunResults.filter((r) => isSkipStatus(r.status)).length
   const failCount = dryRunResults.filter((r) => isFailStatus(r.status)).length
+  const allSelectedActionsBlocked = skipCount + failCount === actionIds.length && actionIds.length > 0
 
   return (
     <>
@@ -257,7 +258,7 @@ export function ExecuteActionsDialog({
             <Button 
               variant="secondary" 
               onClick={() => setScheduleOpen(true)} 
-              disabled={loading || !!error || isExecuting}
+              disabled={loading || !!error || isExecuting || allSelectedActionsBlocked}
               className="gap-2"
             >
               <CalendarClock className="h-4 w-4" />
@@ -265,7 +266,7 @@ export function ExecuteActionsDialog({
             </Button>
             <Button 
               onClick={handleExecute} 
-              disabled={loading || !!error || isExecuting || (skipCount + failCount === actionIds.length && actionIds.length > 0)}
+              disabled={loading || !!error || isExecuting || allSelectedActionsBlocked}
               className="gap-2"
             >
               {isExecuting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}

@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
-import { Loader2, Undo2, CheckCircle2, XCircle, Clock, AlertCircle } from "lucide-react"
+import { Loader2, Undo2, CheckCircle2, XCircle, Clock, AlertCircle, Wrench } from "lucide-react"
 import { getExecutionTimeline, cancelScheduledExecution, type ExecutionTimelineEvent } from "@/lib/executions-api"
 import { formatActionType } from "@/lib/constants"
 import { formatExecutionMessage, formatExecutionStatus } from "@/lib/execution-copy"
@@ -139,9 +139,17 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0 }: Exe
                         <div className="text-xs text-muted-foreground font-medium">
                           {new Date(event.updated_at).toLocaleString()}
                         </div>
-                        <Badge variant={isApplied ? "default" : isRolledBack ? "outline" : isFailed ? "destructive" : "secondary"}>
-                          {formatExecutionStatus(event.status)}
-                        </Badge>
+                        <div className="flex items-center gap-2">
+                          {event.reconcile_needed && (
+                            <Badge variant="secondary" className="gap-1 border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
+                              <Wrench className="h-3 w-3" />
+                              Reconcile
+                            </Badge>
+                          )}
+                          <Badge variant={isApplied ? "default" : isRolledBack ? "outline" : isFailed ? "destructive" : "secondary"}>
+                            {formatExecutionStatus(event.status)}
+                          </Badge>
+                        </div>
                       </div>
                       
                       <h4 className="font-semibold text-sm mb-1">{formatActionType(event.action_type)}</h4>
@@ -151,6 +159,13 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0 }: Exe
                         </div>
                       )}
                       
+                      {event.reconcile_needed && (
+                        <div className="text-xs text-amber-800 bg-amber-100 dark:text-amber-300 dark:bg-amber-950/30 p-2 rounded mt-2 flex items-start gap-1">
+                          <Wrench className="h-3 w-3 shrink-0 mt-0.5" />
+                          <span>Manual reconciliation needed. SmartGEO could not confirm the final CMS state for this execution.</span>
+                        </div>
+                      )}
+
                       {event.error_detail && (
                         <div className="text-xs text-destructive bg-destructive/10 p-2 rounded mt-2 flex items-start gap-1">
                           <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />

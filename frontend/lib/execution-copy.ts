@@ -20,6 +20,15 @@ export function formatExecutionStatus(status: string): string {
 
 export function formatExecutionMessage(message?: string | null): string | null {
   if (!message) return null
+  if (
+    message.startsWith("Remote CMS update may have succeeded;")
+    || message.startsWith("Remote apply succeeded but local update failed:")
+  ) {
+    return "SmartGEO could not confirm the final local state after publishing. Check the live CMS item before retrying or repairing this execution."
+  }
+  if (message.startsWith("Remote rollback may have succeeded;")) {
+    return "SmartGEO could not confirm the final local state after reverting. Check the live CMS item before retrying or marking the rollback resolved."
+  }
   if (message.startsWith("Unsupported action type:")) {
     return "This change type is not available for one-click publishing yet."
   }

@@ -1,0 +1,67 @@
+import { render, screen, waitFor } from "@testing-library/react"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { ExecutionTimeline } from "@/components/execution-timeline"
+
+const getExecutionTimelineMock = vi.fn()
+const cancelScheduledExecutionMock = vi.fn()
+const toastMock = vi.fn()
+
+vi.mock("@/lib/executions-api", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/executions-api")>("@/lib/executions-api")
+  return {
+    ...actual,
+    getExecutionTimeline: (...args: unknown[]) => getExecutionTimelineMock(...args),
+    cancelScheduledExecution: (...args: unknown[]) => cancelScheduledExecutionMock(...args),
+  }
+})
+
+vi.mock("@/hooks/use-toast", () => ({
+  useToast: () => ({ toast: toastMock }),
+}))
+
+vi.mock("@/components/rollback-dialog", () => ({
+  RollbackDialog: () => null,
+}))
+
+describe("ExecutionTimeline", () => {
+  beforeEach(() => {
+    getExecutionTimelineMock.mockReset()
+    cancelScheduledExecutionMock.mockReset()
+    toastMock.mockReset()
+  })
+
+  it("shows a reconcile badge and operator warning for reconcile-needed executions", async () => {
+    getExecutionTimelineMock.mockResolvedValue({
+      items: [
+        {
+          id: "exec-1",
+          action_id: "action-1",
+          page_id: "page-1",
+          url: "https://example.com/page",
+          action_type: "UPDATE_TITLE",
+          status: "APPLY_FAILED",
+          created_at: "2026-04-13T00:00:00Z",
+          updated_at: "2026-04-13T00:01:00Z",
+          reconcile_needed: true,
+          error_detail: "Remote apply succeeded but local update failed: Simulated read-after-write timeout",
+        },
+      ],
+      total: 1,
+    })
+
+    render(<ExecutionTimeline projectId="project-1" />)
+
+    await waitFor(() => {
+      expect(screen.getByText("Reconcile")).toBeInTheDocument()
+    })
+
+    expect(
+      screen.getByText("Manual reconciliation needed. SmartGEO could not confirm the final CMS state for this execution."),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        "SmartGEO could not confirm the final local state after publishing. Check the live CMS item before retrying or repairing this execution.",
+      ),
+    ).toBeInTheDocument()
+  })
+})
