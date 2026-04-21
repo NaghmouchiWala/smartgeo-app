@@ -11,6 +11,10 @@ PLAN_LIMITS = {
         "api_per_minute": 180,         # SPA dashboard navigation + dev double-mounts
         "login_per_minute_per_ip": 10,
         "oauth_callback_per_minute_per_ip": 30,
+        "verify_email_attempts_per_10_minutes_per_ip": 5,
+        "resend_verification_per_hour_per_user": 3,
+        "forgot_password_per_hour_per_ip": 5,
+        "reset_password_per_10_minutes_per_ip": 5,
         
         # Resource limits
         "pages_per_project": 1000,     # Was 300
@@ -25,6 +29,10 @@ PLAN_LIMITS = {
         "api_per_minute": 600,
         "login_per_minute_per_ip": 30,
         "oauth_callback_per_minute_per_ip": 120,
+        "verify_email_attempts_per_10_minutes_per_ip": 10,
+        "resend_verification_per_hour_per_user": 6,
+        "forgot_password_per_hour_per_ip": 10,
+        "reset_password_per_10_minutes_per_ip": 10,
         
         # Resource limits
         "pages_per_project": 20000,

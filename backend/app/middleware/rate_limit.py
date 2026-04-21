@@ -310,6 +310,53 @@ async def rate_limit_oauth_callback_ip(ip: str, plan: str = "free") -> int:
     )
 
 
+async def rate_limit_verify_email(request: Request, plan: str = "free") -> int:
+    ip = get_client_ip(request)
+    key = f"rl:verify_email:{ip}"
+    limit = get_limit(plan, "verify_email_attempts_per_10_minutes_per_ip")
+    return await check_rate_limit(
+        key=key,
+        limit=limit,
+        window_seconds=600,
+        error_message="Too many verification attempts. Please try again later.",
+    )
+
+
+async def rate_limit_resend_verification(user_id: str, plan: str = "free") -> int:
+    key = f"rl:resend_verification:{user_id}"
+    limit = get_limit(plan, "resend_verification_per_hour_per_user")
+    return await check_rate_limit(
+        key=key,
+        limit=limit,
+        window_seconds=3600,
+        error_message="Too many verification code requests. Please try again later.",
+    )
+
+
+async def rate_limit_forgot_password(request: Request, plan: str = "free") -> int:
+    ip = get_client_ip(request)
+    key = f"rl:forgot_password:{ip}"
+    limit = get_limit(plan, "forgot_password_per_hour_per_ip")
+    return await check_rate_limit(
+        key=key,
+        limit=limit,
+        window_seconds=3600,
+        error_message="Too many password reset requests. Please try again later.",
+    )
+
+
+async def rate_limit_reset_password(request: Request, plan: str = "free") -> int:
+    ip = get_client_ip(request)
+    key = f"rl:reset_password:{ip}"
+    limit = get_limit(plan, "reset_password_per_10_minutes_per_ip")
+    return await check_rate_limit(
+        key=key,
+        limit=limit,
+        window_seconds=600,
+        error_message="Too many password reset attempts. Please try again later.",
+    )
+
+
 async def rate_limit_bootstrap(user_id: str, project_id: str, plan: str = "free") -> int:
     """
     Rate limit bootstrap/scrape operations - Expensive operations.

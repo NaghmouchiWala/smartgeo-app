@@ -33,6 +33,7 @@ def test_env() -> Iterator[dict[str, str]]:
         "MONGO_URI": "mongodb://root:rootpassword@localhost:27017/?authSource=admin&replicaSet=rs0",
         "MONGO_DB": db_name,
         "ALLOWED_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000",
+        "AUTH_ENFORCE_EMAIL_VERIFICATION": "0",
         # Intentionally invalid to make rate limiter fail-open in dev during tests.
         "REDIS_URL": "redis://localhost:6390/0",
         # Keep integration tests deterministic unless a test explicitly enables worker behavior.

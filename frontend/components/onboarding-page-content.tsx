@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { fetchJSON } from "@/lib/api-client"
-import { getUser, setProjectId, isAuthenticated, logout, getProjectId } from "@/lib/auth"
+import { getUser, setProjectId, isAuthenticated, logout, getProjectId, isEmailVerificationRequired } from "@/lib/auth"
 import { ArrowRight, Globe } from "lucide-react"
 import { QuickScanProgress } from "@/components/quick-scan-progress"
 import { OnboardingSteps, type VisualStepId } from "@/components/onboarding-steps"
@@ -73,13 +73,18 @@ export function OnboardingPageContent({ locale }: OnboardingPageContentProps) {
       return
     }
 
+    const currentUser = getUser()
+    if (isEmailVerificationRequired() && currentUser && currentUser.email_verified === false) {
+      router.push(getLocalizedPath(locale, "/verify-email"))
+      return
+    }
+
     if (!isSwitchMode && getProjectId()) {
       router.push("/dashboard")
       return
     }
 
     if (isSwitchMode) {
-      const currentUser = getUser()
       setUser(currentUser)
       setIsInitializing(false)
       return
@@ -100,7 +105,6 @@ export function OnboardingPageContent({ locale }: OnboardingPageContentProps) {
         console.warn("Failed to check existing projects:", err)
       }
 
-      const currentUser = getUser()
       setUser(currentUser)
       setIsInitializing(false)
     }

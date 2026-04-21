@@ -7,9 +7,11 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Separator } from "@/components/ui/separator"
 import { fetchJSON } from "@/lib/api-client"
-import { setToken, setUser, isAuthenticated, getProjectId, setProjectId } from "@/lib/auth"
+import { setToken, setUser, isAuthenticated, getProjectId, setProjectId, getUser, isEmailVerificationRequired } from "@/lib/auth"
 import { BrandLogo } from "@/components/brand-logo"
+import { GoogleSignInButton } from "@/components/google-sign-in-button"
 import { Eye, EyeOff } from "lucide-react"
 import { HtmlLang } from "@/components/html-lang"
 import { getLocalizedPath, type MarketingLocale } from "@/lib/marketing-locale"
@@ -30,6 +32,12 @@ export function LoginPageContent({ locale }: LoginPageContentProps) {
   const copy = getPublicCopy(locale).login
 
   const redirectAfterAuth = useCallback(async () => {
+    const currentUser = getUser()
+    if (isEmailVerificationRequired() && currentUser && currentUser.email_verified === false) {
+      router.push(getLocalizedPath(locale, "/verify-email"))
+      return
+    }
+
     const existingProjectId = getProjectId()
     const projectsResponse = await fetchJSON<Array<{ id: string }>>("/projects")
     const projects = projectsResponse.data ?? []
@@ -51,6 +59,32 @@ export function LoginPageContent({ locale }: LoginPageContentProps) {
       void redirectAfterAuth()
     }
   }, [redirectAfterAuth])
+
+  const handleGoogleCredential = useCallback(async (idToken: string) => {
+    setError("")
+    setIsLoading(true)
+    const response = await fetchJSON("/auth/google", undefined, {
+      method: "POST",
+      autoLogoutOn401: false,
+      body: { id_token: idToken },
+    })
+
+    if (response.error) {
+      setError(response.error || copy.errors.googleFailed)
+      setShake(true)
+      setTimeout(() => setShake(false), 500)
+      setIsLoading(false)
+      return
+    }
+
+    const data = response.data as {
+      access_token: string
+      user: { id: string; name: string; email: string; email_verified: boolean; auth_provider: string }
+    }
+    setToken(data.access_token)
+    setUser(data.user)
+    await redirectAfterAuth()
+  }, [copy.errors.googleFailed, redirectAfterAuth])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -85,7 +119,7 @@ export function LoginPageContent({ locale }: LoginPageContentProps) {
 
       const data = response.data as {
         access_token: string
-        user: { id: string; name: string; email: string }
+        user: { id: string; name: string; email: string; email_verified: boolean; auth_provider: string }
       }
 
       setToken(data.access_token)
@@ -110,13 +144,22 @@ export function LoginPageContent({ locale }: LoginPageContentProps) {
           </Link>
         </div>
 
-        <Card className="border-border/50 shadow-lg">
-          <CardHeader className="space-y-2">
+        <Card className="overflow-hidden border-white/70 bg-background/95 shadow-[0_24px_80px_-32px_rgba(15,23,42,0.4)] backdrop-blur">
+          <CardHeader className="space-y-3 pb-4">
+            <div className="inline-flex w-fit items-center rounded-full border border-primary/15 bg-primary/5 px-3 py-1 text-[11px] font-medium uppercase tracking-[0.22em] text-primary/80">
+              {copy.eyebrow}
+            </div>
             <CardTitle className="text-2xl font-bold">{copy.title}</CardTitle>
             <CardDescription>{copy.subtitle}</CardDescription>
           </CardHeader>
 
-          <CardContent>
+          <CardContent className="space-y-6">
+            <GoogleSignInButton locale={locale} mode="signin" onCredential={handleGoogleCredential} />
+            <div className="flex items-center gap-3">
+              <Separator className="flex-1" />
+              <span className="text-xs uppercase tracking-[0.2em] text-muted-foreground">{copy.googleDivider}</span>
+              <Separator className="flex-1" />
+            </div>
             <form onSubmit={handleSubmit} className={`space-y-6 ${shake ? "animate-shake" : ""}`}>
               {error ? (
                 <div className="p-3 bg-destructive/10 text-destructive border border-destructive/20 rounded-lg text-sm">{error}</div>
@@ -130,7 +173,9 @@ export function LoginPageContent({ locale }: LoginPageContentProps) {
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <Label htmlFor="password" className="text-sm font-medium">{copy.password}</Label>
-                  <span className="text-xs text-muted-foreground">{copy.forgotPassword}</span>
+                  <Link href={getLocalizedPath(locale, "/forgot-password")} className="text-xs text-muted-foreground hover:text-foreground transition-colors">
+                    {copy.forgotPassword}
+                  </Link>
                 </div>
                 <div className="relative">
                   <Input
@@ -158,7 +203,7 @@ export function LoginPageContent({ locale }: LoginPageContentProps) {
               </Button>
             </form>
 
-            <div className="mt-6 pt-6 border-t border-border text-center text-sm">
+            <div className="border-t border-border pt-6 text-center text-sm">
               <span className="text-muted-foreground">{copy.noAccount} </span>
               <Link href={getLocalizedPath(locale, "/signup")} className="text-primary hover:text-primary/80 font-medium transition-colors">
                 {copy.createOne}

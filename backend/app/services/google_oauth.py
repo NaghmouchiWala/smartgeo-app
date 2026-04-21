@@ -13,11 +13,11 @@ SCOPES = ["https://www.googleapis.com/auth/webmasters.readonly"]
 
 
 def _oauth_client_config() -> dict[str, Any]:
-    client_id = (os.getenv("GOOGLE_CLIENT_ID", "") or "").strip()
+    client_id = (os.getenv("GOOGLE_CLIENT_ID", "") or os.getenv("GOOGLE_OAUTH_CLIENT_ID", "") or "").strip()
     client_secret = (os.getenv("GOOGLE_CLIENT_SECRET", "") or "").strip()
     redirect_uri = (os.getenv("GOOGLE_REDIRECT_URI", "") or "").strip()
     if not client_id or not client_secret or not redirect_uri:
-        raise RuntimeError("Google OAuth env vars are missing: GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET/GOOGLE_REDIRECT_URI")
+        raise RuntimeError("Google OAuth env vars are missing: GOOGLE_CLIENT_ID or GOOGLE_OAUTH_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI")
     return {
         "web": {
             "client_id": client_id,

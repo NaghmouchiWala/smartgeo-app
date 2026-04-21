@@ -5,6 +5,8 @@ export interface User {
   id: string
   name: string
   email: string
+  email_verified: boolean
+  auth_provider: string
 }
 
 // Token management
@@ -72,6 +74,17 @@ export function logout(): void {
 // Check if user is authenticated
 export function isAuthenticated(): boolean {
   return !!getToken() && !!getUser()
+}
+
+export function isEmailVerified(): boolean {
+  const user = getUser()
+  return !!user?.email_verified
+}
+
+export function isEmailVerificationRequired(): boolean {
+  const raw = process.env.NEXT_PUBLIC_AUTH_ENFORCE_EMAIL_VERIFICATION?.trim().toLowerCase()
+  if (!raw) return false
+  return !["0", "false", "no", "off"].includes(raw)
 }
 
 // Check if user has selected a project
