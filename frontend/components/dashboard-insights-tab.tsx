@@ -1,9 +1,13 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
+import { useRouter } from "next/navigation"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { fetchJSON } from "@/lib/api-client"
+import { getGscStatus } from "@/lib/connections-api"
+import type { GscStatus } from "@/lib/connections-types"
+import { Button } from "@/components/ui/button"
 import {
   BarChart,
   Bar,
@@ -17,7 +21,7 @@ import {
   Area,
 } from "recharts"
 import { Skeleton } from "@/components/ui/skeleton"
-import { TrendingUp, Eye, MousePointerClick, Target } from "lucide-react"
+import { TrendingUp, Eye, MousePointerClick, Target, ArrowRight, BadgeCheck, Link2, SearchCheck, ShieldAlert } from "lucide-react"
 
 interface TrendPoint {
   week: string
@@ -61,9 +65,12 @@ interface PerformanceResponse {
 }
 
 export function DashboardInsightsTab({ projectId }: { projectId: string }) {
+  const router = useRouter()
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [payload, setPayload] = useState<PerformanceResponse | null>(null)
+  const [gscLoading, setGscLoading] = useState(true)
+  const [gscStatus, setGscStatus] = useState<GscStatus>("NOT_CONNECTED")
 
   useEffect(() => {
     const loadPerformance = async () => {
@@ -81,6 +88,20 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
     }
 
     void loadPerformance()
+  }, [projectId])
+
+  useEffect(() => {
+    const loadGscStatus = async () => {
+      try {
+        setGscLoading(true)
+        const response = await getGscStatus(projectId)
+        setGscStatus(response.data?.status ?? "NOT_CONNECTED")
+      } finally {
+        setGscLoading(false)
+      }
+    }
+
+    void loadGscStatus()
   }, [projectId])
 
   const topPages = useMemo<TopPagePoint[]>(() => {
@@ -120,6 +141,120 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
   const avgPosition = Number(payload?.kpis?.avg_position || 0).toFixed(1)
   const weeklyTrend = payload?.weekly_performance || []
   const opportunities = payload?.ctr_opportunities || []
+  const showGscConnectionState = !loading && !gscLoading && gscStatus !== "CONNECTED"
+  const gscStateTone =
+    gscStatus === "ERROR" || gscStatus === "REVOKED" || gscStatus === "EXPIRED"
+      ? {
+          badge: "Connection needs attention",
+          title: "Reconnect Google Search Console to restore live performance data",
+          description:
+            "SmartGEO can already analyze pages and generate actions, but search performance stays incomplete until Search Console is connected again.",
+          accent: "from-amber-500/15 via-background to-background",
+          border: "border-amber-200/70",
+          badgeClassName: "border-amber-300/60 bg-amber-50 text-amber-800",
+          iconClassName: "bg-amber-500/12 text-amber-700 ring-amber-200/70",
+          Icon: ShieldAlert,
+          cta: "Review connection",
+        }
+      : {
+          badge: "Google Search Console not connected",
+          title: "Connect Google Search Console to unlock real search performance",
+          description:
+            "Bring in impressions, clicks, CTR, and top-performing pages so this dashboard shows actual search visibility instead of placeholders.",
+          accent: "from-blue-600/12 via-background to-background",
+          border: "border-blue-200/70",
+          badgeClassName: "border-blue-300/60 bg-blue-50 text-blue-800",
+          iconClassName: "bg-blue-600/12 text-blue-700 ring-blue-200/70",
+          Icon: SearchCheck,
+          cta: "Connect Search Console",
+        }
+
+  if (showGscConnectionState) {
+    const Icon = gscStateTone.Icon
+
+    return (
+      <div className="space-y-6 p-6">
+        <Card className={`overflow-hidden ${gscStateTone.border} shadow-sm`}>
+          <CardContent className="p-0">
+            <div className={`grid gap-0 lg:grid-cols-[minmax(0,1.4fr)_320px] bg-gradient-to-br ${gscStateTone.accent}`}>
+              <div className="space-y-6 p-8 lg:p-10">
+                <Badge variant="outline" className={`w-fit px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] ${gscStateTone.badgeClassName}`}>
+                  {gscStateTone.badge}
+                </Badge>
+
+                <div className="max-w-2xl space-y-3">
+                  <h2 className="text-2xl font-semibold tracking-tight text-foreground lg:text-[2rem]">
+                    {gscStateTone.title}
+                  </h2>
+                  <p className="max-w-xl text-sm leading-6 text-muted-foreground lg:text-[15px]">
+                    {gscStateTone.description}
+                  </p>
+                </div>
+
+                <div className="flex flex-col gap-3 sm:flex-row">
+                  <Button
+                    size="lg"
+                    className="gap-2"
+                    onClick={() => router.push("/dashboard?tab=connections", { scroll: false })}
+                  >
+                    {gscStateTone.cta}
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    size="lg"
+                    variant="outline"
+                    className="gap-2 border-border/70 bg-background/70"
+                    onClick={() => window.open("https://search.google.com/search-console", "_blank", "noopener,noreferrer")}
+                  >
+                    Open Search Console
+                    <Link2 className="h-4 w-4" />
+                  </Button>
+                </div>
+
+                <div className="grid gap-3 pt-2 sm:grid-cols-3">
+                  <div className="rounded-2xl border border-border/60 bg-background/80 p-4 shadow-sm">
+                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Audience reach</p>
+                    <p className="mt-2 text-sm text-foreground">Import real impressions across your indexed pages.</p>
+                  </div>
+                  <div className="rounded-2xl border border-border/60 bg-background/80 p-4 shadow-sm">
+                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Click opportunities</p>
+                    <p className="mt-2 text-sm text-foreground">Find pages with visibility but weak CTR before traffic is lost.</p>
+                  </div>
+                  <div className="rounded-2xl border border-border/60 bg-background/80 p-4 shadow-sm">
+                    <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Page-level insights</p>
+                    <p className="mt-2 text-sm text-foreground">See which URLs actually win search clicks and momentum.</p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-t border-border/60 bg-background/85 p-8 lg:border-l lg:border-t-0 lg:p-10">
+                <div className="rounded-3xl border border-border/60 bg-card p-6 shadow-sm">
+                  <div className={`inline-flex h-14 w-14 items-center justify-center rounded-2xl ring-1 ${gscStateTone.iconClassName}`}>
+                    <Icon className="h-7 w-7" />
+                  </div>
+                  <h3 className="mt-5 text-lg font-semibold text-foreground">What unlocks once connected</h3>
+                  <ul className="mt-4 space-y-3 text-sm text-muted-foreground">
+                    <li className="flex items-start gap-3">
+                      <BadgeCheck className="mt-0.5 h-4 w-4 text-emerald-600" />
+                      Weekly traffic trends based on real Google Search Console data
+                    </li>
+                    <li className="flex items-start gap-3">
+                      <BadgeCheck className="mt-0.5 h-4 w-4 text-emerald-600" />
+                      Top pages ranked by impressions, clicks, and click-through rate
+                    </li>
+                    <li className="flex items-start gap-3">
+                      <BadgeCheck className="mt-0.5 h-4 w-4 text-emerald-600" />
+                      CTR opportunities prioritized from actual search demand
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
 
   return (
     <div className="space-y-6 p-6">

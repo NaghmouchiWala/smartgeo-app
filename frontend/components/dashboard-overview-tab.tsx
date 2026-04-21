@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
+import { useRouter } from "next/navigation"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -20,7 +21,7 @@ import {
   Cell,
   LabelList,
 } from "recharts"
-import { TrendingUp, Zap, CheckCircle2, FileText, ArrowRight, MousePointerClick, Eye, Info } from "lucide-react"
+import { TrendingUp, Zap, CheckCircle2, FileText, ArrowRight, MousePointerClick, Eye, Info, Link2, SearchCheck } from "lucide-react"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { MeasuredImpactSummaryCard, type MeasuredImpactState } from "@/components/measured-impact-summary-card"
@@ -122,6 +123,7 @@ export function DashboardOverviewTab({
   onActionClick?: (action: Action) => void
   refreshTrigger?: number
 }) {
+  const router = useRouter()
   const [topActions, setTopActions] = useState<Action[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -203,6 +205,8 @@ export function DashboardOverviewTab({
       impressions: byDay.get(day.key)?.impressions || 0,
     }))
   }, [overviewStats])
+  const hasTrendData = trendData.some((point) => point.clicks > 0 || point.impressions > 0)
+  const gscConnected = overviewStats?.search_visibility?.gsc_connected === true || totalImpressions > 0 || totalClicks > 0
 
   const actionsByType = useMemo(() => {
     return (overviewStats?.issues_by_type || [])
@@ -512,6 +516,42 @@ export function DashboardOverviewTab({
           <CardContent>
             {loading ? (
               <Skeleton className="h-64 w-full" />
+            ) : !hasTrendData ? (
+              <div className="flex min-h-[250px] flex-col justify-between rounded-2xl border border-dashed border-border bg-gradient-to-br from-background via-primary/5 to-background p-6">
+                <div className="space-y-3">
+                  <div className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                    <SearchCheck className="h-5 w-5" />
+                  </div>
+                  <div className="space-y-2">
+                    <h3 className="text-lg font-semibold text-foreground">
+                      {gscConnected ? "Search data is connected, but this trend is still empty" : "Connect Google Search Console to populate this trend"}
+                    </h3>
+                    <p className="max-w-xl text-sm leading-6 text-muted-foreground">
+                      {gscConnected
+                        ? "SmartGEO needs synced Search Console history before it can chart impressions and clicks over the last 7 days."
+                        : "This chart becomes useful once Search Console is connected and SmartGEO can import impressions and clicks for your project."}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-5 flex flex-col gap-3 sm:flex-row">
+                  <Button
+                    className="gap-2"
+                    onClick={() => router.push("/dashboard?tab=connections", { scroll: false })}
+                  >
+                    {gscConnected ? "Open connections" : "Connect Search Console"}
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    className="gap-2"
+                    onClick={() => window.open("https://search.google.com/search-console", "_blank", "noopener,noreferrer")}
+                  >
+                    Open Search Console
+                    <Link2 className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
             ) : (
               <ResponsiveContainer width="100%" height={250}>
                 <AreaChart data={trendData}>

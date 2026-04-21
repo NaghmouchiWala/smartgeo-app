@@ -64,6 +64,13 @@ export function DashboardContent() {
   const [isProcessingAction, setIsProcessingAction] = useState(false)
   const BATCH_ACTION_MAX = 500
 
+  useEffect(() => {
+    const tab = searchParams?.get("tab")
+    const section = searchParams?.get("section")
+    const nextTab = tab === "settings" && section === "connections" ? "connections" : tab || "overview"
+    setActiveTab(nextTab)
+  }, [searchParams])
+
   const chunkActionIds = (ids: string[], chunkSize: number): string[][] => {
     const chunks: string[][] = []
     for (let i = 0; i < ids.length; i += chunkSize) {
