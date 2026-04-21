@@ -32,6 +32,7 @@ interface CrawlJobDrawerProps {
   isOpen: boolean
   onClose: () => void
   onJobUpdated?: () => void
+  onDataChanged?: () => void
   onToast?: (msg: string, variant?: "default" | "destructive") => void
 }
 
@@ -42,22 +43,23 @@ function shortId(id: string) {
 // ── Stats KPI grid ───────────────────────────────────────────────
 
 const STAT_LABELS: { key: keyof CrawlJobStats; label: string }[] = [
-  { key: "discovered_total", label: "Discovered" },
-  { key: "queued_total", label: "Queued" },
-  { key: "fetched_ok", label: "Fetched OK" },
+  { key: "discovered_total", label: "URLs Found" },
+  { key: "queued_total", label: "URLs Kept" },
+  { key: "fetched_ok", label: "URLs Handled" },
+  { key: "pages_loaded", label: "Pages Loaded" },
   { key: "failed", label: "Failed" },
   { key: "skipped", label: "Skipped" },
-  { key: "extracted_done", label: "Extracted" },
-  { key: "audits_done", label: "Audits" },
-  { key: "actions_created", label: "Actions Created" },
-  { key: "sitemap_discovered", label: "Sitemap Found" },
-  { key: "crawl_discovered", label: "Crawl Found" },
-  { key: "missing_from_sitemap_count", label: "Missing from Sitemap" },
-  { key: "not_crawlable_from_sitemap_count", label: "Not Crawlable (Sitemap)" },
-  { key: "noise_ratio", label: "Noise Ratio" },
-  { key: "consecutive_fail", label: "Consec. Fail" },
-  { key: "pending_collector_count", label: "Pending Collector" },
-  { key: "collector_fetched", label: "Protections Bypassed" },
+  { key: "extracted_done", label: "Pages Analyzed" },
+  { key: "audits_done", label: "Pages Scored" },
+  { key: "actions_created", label: "Actions Ready" },
+  { key: "sitemap_discovered", label: "URLs in Sitemap" },
+  { key: "crawl_discovered", label: "URLs Found on Site" },
+  { key: "missing_from_sitemap_count", label: "Found Outside Sitemap" },
+  { key: "not_crawlable_from_sitemap_count", label: "Blocked from Sitemap" },
+  { key: "noise_ratio", label: "Low-Value URL Share" },
+  { key: "consecutive_fail", label: "Failure Streak" },
+  { key: "pending_collector_count", label: "Waiting on Collector" },
+  { key: "collector_fetched", label: "Protected Pages Loaded" },
 ]
 
 function StatsGrid({ stats }: { stats: CrawlJobStats }) {
@@ -132,6 +134,7 @@ export function CrawlJobDrawer({
   isOpen,
   onClose,
   onJobUpdated,
+  onDataChanged,
   onToast,
 }: CrawlJobDrawerProps) {
   const [job, setJob] = useState<CrawlJob | null>(null)
@@ -161,8 +164,16 @@ export function CrawlJobDrawer({
       setJob(res.data)
       const nextStatus = res.data.status
       if (lastStatusRef.current !== nextStatus) {
+        const previousStatus = lastStatusRef.current
         lastStatusRef.current = nextStatus
         onJobUpdated?.()
+        if (
+          previousStatus
+          && ["RUNNING", "QUEUED"].includes(previousStatus)
+          && !["RUNNING", "QUEUED"].includes(nextStatus)
+        ) {
+          onDataChanged?.()
+        }
       }
     } else if (res.error) {
       if (res.status === 429) {
@@ -341,6 +352,10 @@ export function CrawlJobDrawer({
               {/* Stats KPI grid */}
               <div>
                 <h3 className="text-sm font-medium text-muted-foreground uppercase mb-3">Statistics</h3>
+                <p className="mb-3 text-xs text-muted-foreground">
+                  "URLs Handled" includes pages that were loaded and pages the crawler skipped on purpose. "Pages
+                  Loaded" counts only pages whose content was actually fetched.
+                </p>
                 <StatsGrid stats={job.stats} />
               </div>
 

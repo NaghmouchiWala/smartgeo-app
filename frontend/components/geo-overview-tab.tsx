@@ -12,9 +12,8 @@ import { GeoPageDetailDrawer } from "@/components/geo-page-detail"
 import { GeoOpportunitiesTable } from "@/components/geo-opportunities-table"
 import { GeoRadarChart } from "@/components/geo-radar-chart"
 import { GeoScoreCard } from "@/components/geo-score-card"
-import { fetchJSON } from "@/lib/api-client"
 import { formatActionType } from "@/lib/constants"
-import { getGeoOpportunities, getGeoOverview, getGeoPages } from "@/lib/geo-api"
+import { getGeoActionsSummary, getGeoOpportunities, getGeoOverview, getGeoPages } from "@/lib/geo-api"
 import type { GeoOpportunity, GeoOverview, GeoPageItem, PageIntent } from "@/lib/geo-types"
 import {
   AlertTriangle,
@@ -30,16 +29,6 @@ import {
 } from "lucide-react"
 
 type GeoView = "overview" | "pages" | "opportunities"
-
-interface ActionSummaryItem {
-  id: string
-  type: string
-  source?: string
-}
-
-interface PrioritizedActionsResponse {
-  items: ActionSummaryItem[]
-}
 
 const PAGE_SIZE = 20
 
@@ -87,12 +76,15 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
   const [sortBy, setSortBy] = useState<"geo_total_score" | "updated_at">("geo_total_score")
   const [order, setOrder] = useState<"asc" | "desc">("asc")
   const [offset, setOffset] = useState(0)
+  const [opportunitiesOffset, setOpportunitiesOffset] = useState(0)
 
   const [selectedPageId, setSelectedPageId] = useState<string | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
 
   const currentPage = Math.floor(offset / PAGE_SIZE) + 1
   const totalPages = Math.max(1, Math.ceil(pagesTotal / PAGE_SIZE))
+  const opportunitiesPage = Math.floor(opportunitiesOffset / PAGE_SIZE) + 1
+  const opportunitiesPages = Math.max(1, Math.ceil(opportunitiesTotal / PAGE_SIZE))
 
   useEffect(() => {
     const loadOverview = async () => {
@@ -137,7 +129,7 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
   useEffect(() => {
     const loadOpportunities = async () => {
       setLoadingOpportunities(true)
-      const response = await getGeoOpportunities(projectId, { limit: 20, offset: 0 })
+      const response = await getGeoOpportunities(projectId, { limit: PAGE_SIZE, offset: opportunitiesOffset })
       if (response.error || !response.data) {
         setError(response.error || "Failed to load visibility opportunities")
         setOpportunities([])
@@ -150,31 +142,18 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
     }
 
     void loadOpportunities()
-  }, [projectId])
+  }, [projectId, opportunitiesOffset])
 
   useEffect(() => {
     const loadGeoActionsSummary = async () => {
-      const response = await fetchJSON<PrioritizedActionsResponse>(
-        `/projects/${projectId}/actions/prioritized`,
-        { status: "PROPOSED", limit: 500, offset: 0 },
-      )
+      const response = await getGeoActionsSummary(projectId)
       if (response.error || !response.data) {
         setGeoActionsPending(0)
         setGeoActionTopTypes([])
         return
       }
-      const geoItems = (response.data.items || []).filter((item) => item.source === "geo_analyzer")
-      setGeoActionsPending(geoItems.length)
-
-      const byType: Record<string, number> = {}
-      for (const item of geoItems) {
-        byType[item.type] = (byType[item.type] || 0) + 1
-      }
-      const top = Object.entries(byType)
-        .map(([type, count]) => ({ type, count }))
-        .sort((a, b) => b.count - a.count)
-        .slice(0, 4)
-      setGeoActionTopTypes(top)
+      setGeoActionsPending(response.data.pendingGeoActions)
+      setGeoActionTopTypes(response.data.topGeoActionTypes)
     }
 
     void loadGeoActionsSummary()
@@ -641,9 +620,29 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
               ) : (
                 <>
                   <GeoOpportunitiesTable opportunities={opportunities} onViewDetail={openDetail} />
-                  <p className="mt-3 text-xs text-muted-foreground">
-                    Showing {opportunities.length} of {opportunitiesTotal} opportunities.
-                  </p>
+                  <div className="mt-4 flex items-center justify-between">
+                    <p className="text-xs text-muted-foreground">
+                      Page {opportunitiesPage} of {opportunitiesPages} ({opportunitiesTotal} total opportunities)
+                    </p>
+                    <div className="flex gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={opportunitiesOffset <= 0}
+                        onClick={() => setOpportunitiesOffset(Math.max(0, opportunitiesOffset - PAGE_SIZE))}
+                      >
+                        <ChevronLeft className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={opportunitiesOffset + PAGE_SIZE >= opportunitiesTotal}
+                        onClick={() => setOpportunitiesOffset(opportunitiesOffset + PAGE_SIZE)}
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  </div>
                 </>
               )}
             </CardContent>

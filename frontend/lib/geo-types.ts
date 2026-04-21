@@ -36,6 +36,17 @@ export interface GeoOverview {
   intentsDistribution: GeoIntentDistributionItem[]
 }
 
+export interface GeoActionTypeCount {
+  type: string
+  count: number
+}
+
+export interface GeoActionsSummary {
+  projectId: string
+  pendingGeoActions: number
+  topGeoActionTypes: GeoActionTypeCount[]
+}
+
 export interface GeoPageItem extends GeoScore {
   pageId: string
   url: string

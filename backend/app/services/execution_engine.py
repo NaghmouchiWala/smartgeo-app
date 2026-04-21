@@ -10,11 +10,19 @@ from pymongo.collection import Collection
 from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError
 
+from app.services.action_quality import mark_action_needs_reaudit
 from app.services.actions import STATUS_APPROVED
-from app.services.cms_companion import WORDPRESS_COMPANION_FAQ_CAPABILITIES
+from app.services.audit_engine import ENGINE_VERSION
+from app.services.auth import get_user_by_id
+from app.services.cms_companion import (
+    WORDPRESS_COMPANION_FAQ_CAPABILITIES,
+    is_wordpress_companion_seo_compatible,
+)
 from app.services.cms_connections import get_cms_mapping_by_page
+from app.services.cms_write_policy import MANUAL_REVIEW, resolve_action_write_policy
+from app.services.crawl_jobs import schedule_post_apply_recrawl
 from app.services.mongo import get_db
-from app.services.utils import parse_datetime_optional, stable_json, utc_now, validate_object_id, with_id
+from app.services.utils import get_logger, parse_datetime_optional, stable_json, utc_now, validate_object_id, with_id
 
 
 COLLECTION_EXECUTIONS = "action_executions"
@@ -45,6 +53,7 @@ UNSUPPORTED_ACTION_TYPES = {"SET_CANONICAL", "UPDATE_ROBOTS"}
 MIN_ALT_TEXT_RESOLUTION_RATIO = 0.5
 _utc_now = utc_now
 _with_id = with_id
+logger = get_logger(__name__)
 
 
 def _extract_current_field_value(resource: dict[str, Any], field: str) -> str:
@@ -175,6 +184,12 @@ def _supports_faq_companion_execution(cms_client: Any) -> bool:
     ) and callable(getattr(cms_client, "delete_companion_faq", None))
 
 
+def _supports_companion_seo_execution(cms_client: Any) -> bool:
+    return callable(getattr(cms_client, "get_companion_seo", None)) and callable(
+        getattr(cms_client, "update_companion_seo", None)
+    )
+
+
 def _extract_faq_payload(action: dict[str, Any]) -> dict[str, Any] | None:
     payload = action.get("payload") or {}
     faq_candidates = payload.get("faq_candidates") or []
@@ -255,8 +270,10 @@ class ExecutionEngine:
         error_detail: str | None = None,
         warning_detail: str | None = None,
         rollback_conflict_reason: str | None = None,
+        write_policy: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         now = _utc_now()
+        policy = write_policy or {}
         return {
             "project_id": self.project_id,
             "user_id": self.user_id,
@@ -279,6 +296,10 @@ class ExecutionEngine:
             "error_detail": error_detail,
             "warning_detail": warning_detail,
             "reconcile_needed": False,
+            "write_mode": policy.get("mode"),
+            "write_target": policy.get("write_target"),
+            "write_provider": policy.get("provider"),
+            "applies_to_visible_content": bool(policy.get("applies_to_visible_content")),
             "attempts": 1,
             "started_at": now if status == STATUS_APPLYING else None,
             "applied_at": now if status == STATUS_APPLIED else None,
@@ -335,6 +356,28 @@ class ExecutionEngine:
         doc = self._col_actions().find_one({"_id": oid, "project_id": self.project_id})
         return _with_id(doc)
 
+    def fetch_action_for_project(self, action_id: str) -> dict[str, Any] | None:
+        return self._fetch_action_for_project(action_id)
+
+    def _action_needs_reaudit(self, action: dict[str, Any]) -> bool:
+        if bool(action.get("needs_reaudit")):
+            return True
+        return mark_action_needs_reaudit(action, current_engine_version=ENGINE_VERSION)
+
+    def _find_active_execution_for_action(self, action_id: str) -> dict[str, Any] | None:
+        doc = self._col_executions().find_one(
+            {
+                "project_id": self.project_id,
+                "action_id": action_id,
+                "status": {"$in": [STATUS_SCHEDULED, STATUS_APPLYING]},
+            },
+            sort=[("updated_at", DESCENDING), ("created_at", DESCENDING)],
+        )
+        return _with_id(doc)
+
+    def faq_companion_support_error(self) -> str | None:
+        return self._faq_companion_support_error()
+
     def _load_mapping(self, page_id: str) -> dict[str, Any] | None:
         return get_cms_mapping_by_page(project_id=self.project_id, page_id=page_id, db=self.db)
 
@@ -355,6 +398,106 @@ class ExecutionEngine:
         if missing:
             return f"SmartGEO Companion is missing FAQ capabilities: {', '.join(sorted(missing))}"
         return None
+
+    def _seo_companion_support_error(self) -> str | None:
+        if self.cms_type != "wordpress":
+            return "Companion SEO execution is only supported for WordPress sites"
+        if not _supports_companion_seo_execution(self.cms_client):
+            return "SmartGEO Companion SEO endpoints are not available on this site"
+        if not bool(self.cms_connection.get("companion_installed")):
+            return "SmartGEO Companion is not installed on this site"
+        compatible, detail = is_wordpress_companion_seo_compatible(
+            version=str(self.cms_connection.get("companion_version") or "").strip() or None,
+            capabilities=list(self.cms_connection.get("companion_capabilities") or []),
+        )
+        return None if compatible else detail or "SmartGEO Companion SEO support is unavailable on this site"
+
+    def _resolve_write_policy(self, action: dict[str, Any], mapping: dict[str, Any] | None = None) -> dict[str, Any]:
+        resource_type = str((mapping or {}).get("cms_resource_type") or action.get("cms_resource_type") or "page")
+        policy = resolve_action_write_policy(
+            action=action,
+            cms_type=self.cms_type,
+            resource_type=resource_type,
+            cms_connection=self.cms_connection,
+            cms_client=self.cms_client,
+        )
+        if policy.get("write_target", "").startswith("companion_seo"):
+            support_error = self._seo_companion_support_error()
+            if support_error:
+                policy = dict(policy)
+                policy["mode"] = MANUAL_REVIEW
+                policy["safe"] = False
+                policy["warning"] = support_error
+        return policy
+
+    @staticmethod
+    def _companion_seo_payload_for_target(write_target: str, value: str) -> dict[str, str]:
+        if write_target == "companion_seo_title":
+            return {"seo_title": value}
+        if write_target == "companion_seo_meta_description":
+            return {"meta_description": value}
+        raise ValueError(f"Unsupported companion SEO target: {write_target}")
+
+    @staticmethod
+    def _companion_seo_value_for_target(write_target: str, seo_state: dict[str, Any]) -> str:
+        if write_target == "companion_seo_title":
+            return str(seo_state.get("seo_title") or "")
+        if write_target == "companion_seo_meta_description":
+            return str(seo_state.get("meta_description") or "")
+        raise ValueError(f"Unsupported companion SEO target: {write_target}")
+
+    async def _read_companion_seo_value(
+        self,
+        *,
+        write_target: str,
+        resource_type: str,
+        resource_id: str,
+    ) -> tuple[str, None]:
+        seo_state = await self.cms_client.get_companion_seo(resource_type, resource_id)
+        return self._companion_seo_value_for_target(write_target, seo_state), None
+
+    async def read_companion_seo_value(
+        self,
+        *,
+        write_target: str,
+        resource_type: str,
+        resource_id: str,
+    ) -> tuple[str, None]:
+        return await self._read_companion_seo_value(
+            write_target=write_target,
+            resource_type=resource_type,
+            resource_id=resource_id,
+        )
+
+    async def _apply_companion_seo_value(
+        self,
+        *,
+        write_target: str,
+        resource_type: str,
+        resource_id: str,
+        value: str,
+    ) -> tuple[str, None]:
+        seo_state = await self.cms_client.update_companion_seo(
+            resource_type,
+            resource_id,
+            self._companion_seo_payload_for_target(write_target, value),
+        )
+        return self._companion_seo_value_for_target(write_target, seo_state), None
+
+    async def apply_companion_seo_value(
+        self,
+        *,
+        write_target: str,
+        resource_type: str,
+        resource_id: str,
+        value: str,
+    ) -> tuple[str, None]:
+        return await self._apply_companion_seo_value(
+            write_target=write_target,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            value=value,
+        )
 
     def _mark_apply_reconcile_needed(self, execution_id: str | None, error_text: str) -> None:
         if not execution_id:
@@ -388,6 +531,24 @@ class ExecutionEngine:
             )
         except Exception:
             pass
+
+    def _schedule_post_apply_recrawl(self, *, page_url: str | None, applied_at: datetime | None = None) -> None:
+        normalized_page_url = str(page_url or "").strip()
+        if not normalized_page_url:
+            return
+        try:
+            user = get_user_by_id(self.user_id, db=self.db) or {}
+            schedule_post_apply_recrawl(
+                project_id=self.project_id,
+                created_by_user_id=self.user_id,
+                page_url=normalized_page_url,
+                base_url=normalized_page_url,
+                applied_at=applied_at,
+                plan=str(user.get("plan") or "free"),
+                db=self.db,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Post-apply recrawl scheduling failed for %s: %s", normalized_page_url, exc)
 
     async def _resolve_alt_text_targets(
         self,
@@ -489,6 +650,19 @@ class ExecutionEngine:
             raise last_error
         raise RuntimeError("Failed to persist meta description using available strategies")
 
+    async def update_meta_description(
+        self,
+        *,
+        resource_type: str,
+        resource_id: str,
+        proposed_value: str,
+    ) -> tuple[dict[str, Any], str | None]:
+        return await self._update_meta_description(
+            resource_type=resource_type,
+            resource_id=resource_id,
+            proposed_value=proposed_value,
+        )
+
     async def dry_run(self, action_ids: list[str]) -> dict[str, Any]:
         results: list[dict[str, Any]] = []
         for action_id in action_ids:
@@ -504,6 +678,28 @@ class ExecutionEngine:
 
             if action.get("status") != STATUS_APPROVED:
                 results.append({"action_id": action_id, "status": RESULT_SKIPPED_NOT_APPROVED, "error": None})
+                continue
+
+            if self._action_needs_reaudit(action):
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": "Action requires re-audit before execution preview.",
+                    }
+                )
+                continue
+
+            active_execution = self._find_active_execution_for_action(str(action["id"]))
+            if active_execution is not None:
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": RESULT_SKIPPED_ALREADY_CLAIMED,
+                        "execution_id": str(active_execution.get("id") or ""),
+                        "error": None,
+                    }
+                )
                 continue
 
             action_type = str(action.get("type") or "")
@@ -525,6 +721,11 @@ class ExecutionEngine:
                     dry_run=True,
                     execution_key=execution_key,
                     error_detail=f"Unsupported action type: {action_type}",
+                    write_policy={
+                        "mode": MANUAL_REVIEW,
+                        "write_target": "unsupported",
+                        "safe": False,
+                    },
                 )
                 inserted = self._insert_execution(doc)
                 results.append(
@@ -539,17 +740,59 @@ class ExecutionEngine:
                 continue
 
             if field == "faq_schema":
+                mapping = self._load_mapping(str(action.get("page_id") or ""))
+                if mapping is None:
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": RESULT_ERROR,
+                            "field": field,
+                            "error": "No CMS mapping found for action page",
+                        }
+                    )
+                    continue
+
+                policy = self._resolve_write_policy(action, mapping)
+                if policy.get("mode") == MANUAL_REVIEW or not bool(policy.get("safe")):
+                    warning = str(policy.get("warning") or "This change needs manual review before publishing.")
+                    doc = self._build_execution_doc(
+                        action=action,
+                        mapping=mapping,
+                        field=field,
+                        status=STATUS_SKIPPED_UNSUPPORTED,
+                        dry_run=True,
+                        execution_key=execution_key,
+                        error_detail=warning,
+                        write_policy=policy,
+                    )
+                    inserted = self._insert_execution(doc)
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_SKIPPED_UNSUPPORTED,
+                            "execution_id": inserted["id"],
+                            "field": field,
+                            "error": warning,
+                            "mode": policy.get("mode"),
+                            "write_target": policy.get("write_target"),
+                            "provider": policy.get("provider"),
+                            "applies_to_visible_content": bool(policy.get("applies_to_visible_content")),
+                        }
+                    )
+                    continue
+
                 support_error = self._faq_companion_support_error()
                 faq_payload = _extract_faq_payload(action)
                 if support_error or faq_payload is None:
                     doc = self._build_execution_doc(
                         action=action,
-                        mapping=None,
+                        mapping=mapping,
                         field=field,
                         status=STATUS_SKIPPED_UNSUPPORTED,
                         dry_run=True,
                         execution_key=execution_key,
                         error_detail=support_error or "FAQ schema payload is invalid or incomplete",
+                        write_policy=policy,
                     )
                     inserted = self._insert_execution(doc)
                     results.append(
@@ -559,18 +802,10 @@ class ExecutionEngine:
                             "execution_id": inserted["id"],
                             "field": field,
                             "error": inserted.get("error_detail"),
-                        }
-                    )
-                    continue
-
-                mapping = self._load_mapping(str(action.get("page_id") or ""))
-                if mapping is None:
-                    results.append(
-                        {
-                            "action_id": str(action["id"]),
-                            "status": RESULT_ERROR,
-                            "field": field,
-                            "error": "No CMS mapping found for action page",
+                            "mode": policy.get("mode"),
+                            "write_target": policy.get("write_target"),
+                            "provider": policy.get("provider"),
+                            "applies_to_visible_content": bool(policy.get("applies_to_visible_content")),
                         }
                     )
                     continue
@@ -603,6 +838,7 @@ class ExecutionEngine:
                         execution_key=execution_key,
                         before_snapshot=before,
                         after_snapshot=after,
+                        write_policy=policy,
                     )
                     inserted = self._insert_execution(doc)
                     results.append(
@@ -619,6 +855,10 @@ class ExecutionEngine:
                                 "proposed_items": faq_payload["faq_candidates"],
                                 "jsonld": faq_payload["jsonld"],
                             },
+                            "mode": policy.get("mode"),
+                            "write_target": policy.get("write_target"),
+                            "provider": policy.get("provider"),
+                            "applies_to_visible_content": bool(policy.get("applies_to_visible_content")),
                         }
                     )
                 except Exception as exc:  # noqa: BLE001
@@ -633,6 +873,7 @@ class ExecutionEngine:
                 continue
 
             if field == "alt_text":
+                policy = self._resolve_write_policy(action)
                 resolved_targets, warnings = await self._resolve_alt_text_targets(action=action)
                 if not resolved_targets:
                     doc = self._build_execution_doc(
@@ -643,6 +884,7 @@ class ExecutionEngine:
                         dry_run=True,
                         execution_key=execution_key,
                         error_detail="Alt text action requires manual review or unsupported CMS media resolution",
+                        write_policy=policy,
                     )
                     inserted = self._insert_execution(doc)
                     results.append(
@@ -653,6 +895,10 @@ class ExecutionEngine:
                             "field": field,
                             "warnings": warnings,
                             "error": inserted.get("error_detail"),
+                            "mode": policy.get("mode"),
+                            "write_target": policy.get("write_target"),
+                            "provider": policy.get("provider"),
+                            "applies_to_visible_content": bool(policy.get("applies_to_visible_content")),
                         }
                     )
                     continue
@@ -666,6 +912,7 @@ class ExecutionEngine:
                     execution_key=execution_key,
                     before_snapshot={"targets": resolved_targets},
                     after_snapshot={"targets": resolved_targets},
+                    write_policy=policy,
                 )
                 inserted = self._insert_execution(doc)
                 results.append(
@@ -677,6 +924,10 @@ class ExecutionEngine:
                         "warnings": warnings or None,
                         "diff_preview": _build_alt_text_diff_preview(resolved_targets),
                         "error": None,
+                        "mode": policy.get("mode"),
+                        "write_target": policy.get("write_target"),
+                        "provider": policy.get("provider"),
+                        "applies_to_visible_content": bool(policy.get("applies_to_visible_content")),
                     }
                 )
                 continue
@@ -694,12 +945,48 @@ class ExecutionEngine:
                 continue
 
             try:
-                resource = await self.cms_client.get_resource(
-                    str(mapping.get("cms_resource_type") or "page"),
-                    str(mapping.get("cms_resource_id") or ""),
-                )
-                current_value = _extract_current_field_value(resource, field)
-                remote_updated_at = _extract_resource_updated_at(resource)
+                policy = self._resolve_write_policy(action, mapping)
+                if policy.get("mode") == MANUAL_REVIEW or not bool(policy.get("safe")):
+                    warning = str(policy.get("warning") or "This change needs manual review before publishing.")
+                    doc = self._build_execution_doc(
+                        action=action,
+                        mapping=mapping,
+                        field=field,
+                        status=STATUS_SKIPPED_UNSUPPORTED,
+                        dry_run=True,
+                        execution_key=execution_key,
+                        error_detail=warning,
+                        write_policy=policy,
+                    )
+                    inserted = self._insert_execution(doc)
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_SKIPPED_UNSUPPORTED,
+                            "execution_id": inserted["id"],
+                            "field": field,
+                            "error": warning,
+                            "mode": policy.get("mode"),
+                            "write_target": policy.get("write_target"),
+                            "provider": policy.get("provider"),
+                            "applies_to_visible_content": bool(policy.get("applies_to_visible_content")),
+                        }
+                    )
+                    continue
+
+                if str(policy.get("write_target") or "").startswith("companion_seo"):
+                    current_value, remote_updated_at = await self._read_companion_seo_value(
+                        write_target=str(policy.get("write_target") or ""),
+                        resource_type=str(mapping.get("cms_resource_type") or "page"),
+                        resource_id=str(mapping.get("cms_resource_id") or ""),
+                    )
+                else:
+                    resource = await self.cms_client.get_resource(
+                        str(mapping.get("cms_resource_type") or "page"),
+                        str(mapping.get("cms_resource_id") or ""),
+                    )
+                    current_value = _extract_current_field_value(resource, field)
+                    remote_updated_at = _extract_resource_updated_at(resource)
                 before = {
                     "value": current_value,
                     "remote_updated_at": remote_updated_at,
@@ -718,8 +1005,10 @@ class ExecutionEngine:
                     execution_key=execution_key,
                     before_snapshot=before,
                     after_snapshot=after,
+                    write_policy=policy,
                 )
                 inserted = self._insert_execution(doc)
+                display_current = str((action.get("payload") or {}).get("current") or current_value)
                 results.append(
                     {
                         "action_id": str(action["id"]),
@@ -727,8 +1016,13 @@ class ExecutionEngine:
                         "execution_id": inserted["id"],
                         "field": field,
                         "error": None,
-                        "current_value": current_value,
+                        "current_value": display_current,
                         "proposed_value": proposed_value,
+                        "warnings": [str(policy.get("warning"))] if policy.get("warning") else None,
+                        "mode": policy.get("mode"),
+                        "write_target": policy.get("write_target"),
+                        "provider": policy.get("provider"),
+                        "applies_to_visible_content": bool(policy.get("applies_to_visible_content")),
                     }
                 )
             except Exception as exc:  # noqa: BLE001
@@ -755,6 +1049,28 @@ class ExecutionEngine:
 
             if not action:
                 results.append({"action_id": action_id, "status": RESULT_ERROR, "error": "Action not found"})
+                continue
+
+            if self._action_needs_reaudit(action):
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": "Action requires re-audit before execution.",
+                    }
+                )
+                continue
+
+            active_execution = self._find_active_execution_for_action(str(action["id"]))
+            if active_execution is not None:
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": RESULT_SKIPPED_ALREADY_CLAIMED,
+                        "execution_id": str(active_execution.get("id") or ""),
+                        "error": None,
+                    }
+                )
                 continue
 
             action_type = str(action.get("type") or "")
@@ -965,6 +1281,11 @@ class ExecutionEngine:
                                 "execution_claimed_at": "",
                             },
                         },
+                    )
+
+                    self._schedule_post_apply_recrawl(
+                        page_url=str(action.get("url") or mapping.get("url") or ""),
+                        applied_at=applied_now,
                     )
 
                     results.append(
@@ -1275,11 +1596,58 @@ class ExecutionEngine:
                 if mapping is None:
                     raise RuntimeError("No CMS mapping found for action page")
 
+                policy = self._resolve_write_policy(action, mapping)
+                if policy.get("mode") == MANUAL_REVIEW or not bool(policy.get("safe")):
+                    warning = str(policy.get("warning") or "This change needs manual review before publishing.")
+                    doc = self._build_execution_doc(
+                        action=action,
+                        mapping=mapping,
+                        field=field,
+                        status=STATUS_SKIPPED_UNSUPPORTED,
+                        dry_run=False,
+                        execution_key=execution_key,
+                        error_detail=warning,
+                        write_policy=policy,
+                    )
+                    inserted = self._insert_execution(doc)
+                    inserted_execution_id = inserted["id"]
+                    self._col_actions().update_one(
+                        {
+                            "_id": validate_object_id(str(action["id"]), "action_id"),
+                            "project_id": self.project_id,
+                            "execution_claim_key": execution_key,
+                        },
+                        {
+                            "$unset": {
+                                "execution_claim_key": "",
+                                "execution_claimed_at": "",
+                            },
+                            "$set": {"updated_at": _utc_now()},
+                        },
+                    )
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_SKIPPED_UNSUPPORTED,
+                            "execution_id": inserted_execution_id,
+                            "error": warning,
+                        }
+                    )
+                    await asyncio.sleep(1)
+                    continue
+
                 resource_type = str(mapping.get("cms_resource_type") or "page")
                 resource_id = str(mapping.get("cms_resource_id") or "")
-                resource_before = await self.cms_client.get_resource(resource_type, resource_id)
-                current_value = _extract_current_field_value(resource_before, field)
-                before_remote = _extract_resource_updated_at(resource_before)
+                if str(policy.get("write_target") or "").startswith("companion_seo"):
+                    current_value, before_remote = await self._read_companion_seo_value(
+                        write_target=str(policy.get("write_target") or ""),
+                        resource_type=resource_type,
+                        resource_id=resource_id,
+                    )
+                else:
+                    resource_before = await self.cms_client.get_resource(resource_type, resource_id)
+                    current_value = _extract_current_field_value(resource_before, field)
+                    before_remote = _extract_resource_updated_at(resource_before)
 
                 applying_doc = self._build_execution_doc(
                     action=action,
@@ -1297,25 +1665,35 @@ class ExecutionEngine:
                         "value": proposed_value,
                         "remote_updated_at": None,
                     },
+                    write_policy=policy,
                 )
                 inserted = self._insert_execution(applying_doc)
                 inserted_execution_id = inserted["id"]
 
                 warning: str | None = None
-                if field == "meta_description":
+                if str(policy.get("write_target") or "").startswith("companion_seo"):
+                    after_value, after_remote = await self._apply_companion_seo_value(
+                        write_target=str(policy.get("write_target") or ""),
+                        resource_type=resource_type,
+                        resource_id=resource_id,
+                        value=proposed_value,
+                    )
+                    remote_apply_succeeded = True
+                elif field == "meta_description":
                     resource_after, warning = await self._update_meta_description(
                         resource_type=resource_type,
                         resource_id=resource_id,
                         proposed_value=proposed_value,
                     )
                     remote_apply_succeeded = True
+                    after_value = _extract_current_field_value(resource_after, field)
+                    after_remote = _extract_resource_updated_at(resource_after)
                 else:
                     await self.cms_client.update_resource(resource_type, resource_id, {field: proposed_value})
                     remote_apply_succeeded = True
                     resource_after = await self.cms_client.get_resource(resource_type, resource_id)
-
-                after_value = _extract_current_field_value(resource_after, field)
-                after_remote = _extract_resource_updated_at(resource_after)
+                    after_value = _extract_current_field_value(resource_after, field)
+                    after_remote = _extract_resource_updated_at(resource_after)
                 applied_now = _utc_now()
 
                 self._col_executions().update_one(
@@ -1354,6 +1732,11 @@ class ExecutionEngine:
                             "execution_claimed_at": "",
                         },
                     },
+                )
+
+                self._schedule_post_apply_recrawl(
+                    page_url=str(action.get("url") or mapping.get("url") or ""),
+                    applied_at=applied_now,
                 )
 
                 results.append(
@@ -1434,6 +1817,7 @@ class ExecutionEngine:
         field = str(execution.get("field") or "")
         resource_type = str(execution.get("cms_resource_type") or "")
         resource_id = str(execution.get("cms_resource_id") or "")
+        write_target = str(execution.get("write_target") or "")
         before_value = str((execution.get("before_snapshot") or {}).get("value") or "")
         after_value = str((execution.get("after_snapshot") or {}).get("value") or "")
         after_remote = parse_datetime_optional((execution.get("after_snapshot") or {}).get("remote_updated_at"))
@@ -1523,6 +1907,74 @@ class ExecutionEngine:
                     self._mark_rollback_reconcile_needed(execution_id, str(exc))
                     return {"execution_id": execution_id, "status": STATUS_ROLLBACK_CONFLICT, "error": reason}
                 raise
+
+            return {"execution_id": execution_id, "status": STATUS_ROLLED_BACK, "error": None}
+
+        if write_target in {"companion_seo_title", "companion_seo_meta_description"}:
+            support_error = self._seo_companion_support_error()
+            if support_error:
+                raise ValueError(support_error)
+
+            current_value, _ = await self._read_companion_seo_value(
+                write_target=write_target,
+                resource_type=resource_type,
+                resource_id=resource_id,
+            )
+            if current_value != after_value and not force:
+                reason = "CMS SEO field changed since apply"
+                self._col_executions().update_one(
+                    {"_id": oid},
+                    {
+                        "$set": {
+                            "status": STATUS_ROLLBACK_CONFLICT,
+                            "rollback_conflict_reason": reason,
+                            "updated_at": _utc_now(),
+                        }
+                    },
+                )
+                return {"execution_id": execution_id, "status": STATUS_ROLLBACK_CONFLICT, "error": reason}
+
+            try:
+                await self._apply_companion_seo_value(
+                    write_target=write_target,
+                    resource_type=resource_type,
+                    resource_id=resource_id,
+                    value=before_value,
+                )
+                self._col_executions().update_one(
+                    {"_id": oid},
+                    {
+                        "$set": {
+                            "status": STATUS_ROLLED_BACK,
+                            "rolled_back_at": _utc_now(),
+                            "updated_at": _utc_now(),
+                        }
+                    },
+                )
+
+                if action_id:
+                    self._col_actions().update_one(
+                        {
+                            "_id": validate_object_id(action_id, "action_id"),
+                            "project_id": self.project_id,
+                            "status": STATUS_APPLIED,
+                        },
+                        {
+                            "$set": {
+                                "status": STATUS_APPROVED,
+                                "updated_at": _utc_now(),
+                            },
+                            "$unset": {
+                                "applied_at": "",
+                                "execution_claim_key": "",
+                                "execution_claimed_at": "",
+                            },
+                        },
+                    )
+            except Exception as exc:  # noqa: BLE001
+                reason = f"{REMOTE_ROLLBACK_RECONCILE_MESSAGE} Original error: {exc}"
+                self._mark_rollback_reconcile_needed(execution_id, str(exc))
+                return {"execution_id": execution_id, "status": STATUS_ROLLBACK_CONFLICT, "error": reason}
 
             return {"execution_id": execution_id, "status": STATUS_ROLLED_BACK, "error": None}
 
@@ -1706,6 +2158,16 @@ class ExecutionEngine:
                 results.append({"action_id": str(action["id"]), "status": RESULT_SKIPPED_NOT_APPROVED, "error": None})
                 continue
 
+            if self._action_needs_reaudit(action):
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": "Action requires re-audit before scheduling.",
+                    }
+                )
+                continue
+
             action_type = str(action.get("type") or "")
             field = _action_to_field_for_apply(action_type)
             proposed_value = _extract_proposed_value(action)
@@ -1748,6 +2210,18 @@ class ExecutionEngine:
                 )
                 continue
 
+            policy = self._resolve_write_policy(action, mapping)
+            if policy.get("mode") == MANUAL_REVIEW or not bool(policy.get("safe")):
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "field": field,
+                        "error": str(policy.get("warning") or "This change needs manual review before scheduling."),
+                    }
+                )
+                continue
+
             scheduled_payload: dict[str, Any] | None = None
             if field == "faq_schema":
                 scheduled_payload = _extract_faq_payload(action)
@@ -1769,10 +2243,69 @@ class ExecutionEngine:
                 status=STATUS_SCHEDULED,
                 dry_run=False,
                 execution_key=schedule_key,
+                write_policy=policy,
             )
             doc["scheduled_at"] = scheduled_for
             if scheduled_payload is not None:
                 doc["scheduled_payload"] = scheduled_payload
+
+            active_execution = self._find_active_execution_for_action(str(action["id"]))
+            if active_execution is not None:
+                active_status = str(active_execution.get("status") or "")
+                if active_status == STATUS_APPLYING:
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": RESULT_SKIPPED_ALREADY_CLAIMED,
+                            "execution_id": str(active_execution.get("id") or ""),
+                            "error": None,
+                        }
+                    )
+                    continue
+                if str(active_execution.get("execution_key") or "") == schedule_key:
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": RESULT_SKIPPED_IDEMPOTENT,
+                            "execution_id": str(active_execution.get("id") or ""),
+                            "error": None,
+                        }
+                    )
+                    continue
+
+                update_doc = dict(doc)
+                update_doc.pop("id", None)
+                update_doc.pop("_id", None)
+                update_doc["created_at"] = active_execution.get("created_at") or doc.get("created_at")
+                update_doc["updated_at"] = _utc_now()
+                update_result = self._col_executions().update_one(
+                    {
+                        "_id": validate_object_id(str(active_execution["id"]), "execution_id"),
+                        "project_id": self.project_id,
+                        "status": STATUS_SCHEDULED,
+                    },
+                    {"$set": update_doc},
+                )
+                if update_result.matched_count != 1:
+                    latest_active = self._find_active_execution_for_action(str(action["id"]))
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": RESULT_SKIPPED_ALREADY_CLAIMED,
+                            "execution_id": str((latest_active or {}).get("id") or ""),
+                            "error": None,
+                        }
+                    )
+                    continue
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SCHEDULED,
+                        "execution_id": str(active_execution.get("id") or ""),
+                        "error": None,
+                    }
+                )
+                continue
 
             try:
                 inserted = self._insert_execution(doc, raise_on_duplicate=True)
@@ -1955,20 +2488,7 @@ class ExecutionEngine:
         )
         if not doc:
             raise ValueError("Scheduled execution not found or not in SCHEDULED state")
-        
-        # Also update the action status back to APPROVED
-        action_id = doc.get("action_id")
-        if action_id:
-            try:
-                action_oid = validate_object_id(str(action_id), "action_id")
-            except ValueError:
-                action_oid = None
-            if action_oid is not None:
-                self._col_actions().update_one(
-                    {"_id": action_oid, "project_id": self.project_id},
-                    {"$set": {"status": "APPROVED", "updated_at": _utc_now()}},
-                )
-            
+
         doc["id"] = str(doc.pop("_id"))
         return doc
 

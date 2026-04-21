@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from urllib.parse import urlparse, unquote
 
@@ -12,6 +13,31 @@ from app.services.utils import parse_datetime_optional
 
 TIMEOUT_SECONDS = 20.0
 MAX_PER_PAGE = 100
+SEO_PROVIDER_UNKNOWN = "unknown"
+SEO_PROVIDER_NATIVE = "native"
+SEO_PROVIDER_YOAST = "yoast"
+SEO_PROVIDER_RANKMATH = "rankmath"
+SEO_PROVIDER_SEOPRESS = "seopress"
+SEO_PROVIDER_AIOSEO = "aioseo"
+
+_SEO_PROVIDER_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
+    (
+        SEO_PROVIDER_YOAST,
+        re.compile(r"optimized with the Yoast SEO plugin", re.IGNORECASE),
+    ),
+    (
+        SEO_PROVIDER_RANKMATH,
+        re.compile(r"rank\s*math", re.IGNORECASE),
+    ),
+    (
+        SEO_PROVIDER_SEOPRESS,
+        re.compile(r"seopress", re.IGNORECASE),
+    ),
+    (
+        SEO_PROVIDER_AIOSEO,
+        re.compile(r"all in one seo|aioseo", re.IGNORECASE),
+    ),
+]
 
 
 def is_wordpress_com_host(base_url: str) -> bool:
@@ -88,6 +114,12 @@ class WordPressClient:
         parsed = response.json()
         return parsed if isinstance(parsed, dict) else {}
 
+    async def _public_get(self, url: str) -> httpx.Response:
+        client = self._get_client()
+        response = await client.get(url)
+        response.raise_for_status()
+        return response
+
     async def get_companion_health(self) -> dict[str, Any] | None:
         try:
             return await self._companion_request("GET", "/health")
@@ -110,6 +142,121 @@ class WordPressClient:
                 None,
                 error=f"Companion health check failed: {type(exc).__name__}",
             )
+
+    async def get_companion_seo(self, resource_type: str, resource_id: str) -> dict[str, Any]:
+        return await self._companion_request(
+            "GET",
+            f"/resources/{resource_type}/{self._parse_resource_id(resource_id)}/seo",
+        )
+
+    async def update_companion_seo(self, resource_type: str, resource_id: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._companion_request(
+            "POST",
+            f"/resources/{resource_type}/{self._parse_resource_id(resource_id)}/seo",
+            payload=payload,
+        )
+
+    async def detect_seo_provider(self) -> dict[str, Any]:
+        details: dict[str, Any] = {"source": "homepage_html"}
+        try:
+            response = await self._public_get(self.base_url)
+            html = response.text or ""
+        except httpx.HTTPError as exc:
+            return {
+                "seo_provider": SEO_PROVIDER_UNKNOWN,
+                "seo_provider_details": {
+                    **details,
+                    "error": type(exc).__name__,
+                },
+            }
+
+        for provider, pattern in _SEO_PROVIDER_PATTERNS:
+            if pattern.search(html):
+                return {
+                    "seo_provider": provider,
+                    "seo_provider_details": {
+                        **details,
+                        "matched_via": provider,
+                    },
+                }
+
+        return {
+            "seo_provider": SEO_PROVIDER_UNKNOWN,
+            "seo_provider_details": details,
+        }
+
+    @staticmethod
+    def resolve_title_target(
+        resource_type: str,
+        *,
+        seo_provider: str | None = None,
+        companion_seo_enabled: bool = False,
+    ) -> dict[str, Any]:
+        resource_kind = str(resource_type or "").strip().lower()
+        provider = str(seo_provider or SEO_PROVIDER_UNKNOWN).strip().lower() or SEO_PROVIDER_UNKNOWN
+        if resource_kind == "product":
+            if companion_seo_enabled and provider in {SEO_PROVIDER_YOAST, SEO_PROVIDER_RANKMATH}:
+                return {
+                    "target": "companion_seo_title",
+                    "safe": True,
+                    "provider": provider,
+                    "applies_to_visible_content": False,
+                }
+            return {
+                "target": "product_name",
+                "safe": False,
+                "provider": SEO_PROVIDER_NATIVE,
+                "warning": "Publishing this title directly would change the visible WooCommerce product name, not only the SEO title.",
+                "applies_to_visible_content": True,
+            }
+
+        if companion_seo_enabled and provider in {SEO_PROVIDER_YOAST, SEO_PROVIDER_RANKMATH}:
+            return {
+                "target": "companion_seo_title",
+                "safe": True,
+                "provider": provider,
+                "applies_to_visible_content": False,
+            }
+
+        return {
+            "target": "wp_title",
+            "safe": True,
+            "provider": SEO_PROVIDER_NATIVE,
+            "applies_to_visible_content": False,
+        }
+
+    @staticmethod
+    def resolve_meta_description_target(
+        resource_type: str,
+        *,
+        seo_provider: str | None = None,
+        companion_seo_enabled: bool = False,
+    ) -> dict[str, Any]:
+        resource_kind = str(resource_type or "").strip().lower()
+        provider = str(seo_provider or SEO_PROVIDER_UNKNOWN).strip().lower() or SEO_PROVIDER_UNKNOWN
+        if companion_seo_enabled and provider in {SEO_PROVIDER_YOAST, SEO_PROVIDER_RANKMATH}:
+            return {
+                "target": "companion_seo_meta_description",
+                "safe": True,
+                "provider": provider,
+                "applies_to_visible_content": False,
+            }
+
+        if resource_kind == "product":
+            return {
+                "target": "manual_only",
+                "safe": False,
+                "provider": provider,
+                "warning": "Publishing this meta description directly is blocked because WooCommerce products would otherwise fall back to visible short description fields.",
+                "applies_to_visible_content": False,
+            }
+
+        return {
+            "target": "wp_meta_description_chain",
+            "safe": True,
+            "provider": provider if provider != SEO_PROVIDER_UNKNOWN else SEO_PROVIDER_NATIVE,
+            "applies_to_visible_content": False,
+        }
 
     @staticmethod
     def _parse_resource_id(resource_id: str) -> int:
@@ -176,26 +323,61 @@ class WordPressClient:
             except httpx.HTTPError:
                 pass
 
+        provider_info = await self.detect_seo_provider()
+        companion_state = await self.get_companion_status()
+
         connection = {
             "connected": True,
             "user": payload.get("name") or payload.get("slug") or "",
             "capabilities": capabilities,
         }
-        connection.update(await self.get_companion_status())
+        connection.update(provider_info)
+        connection.update(companion_state)
+        companion_provider = str(companion_state.get("seo_provider") or "").strip().lower()
+        if companion_provider and companion_provider != SEO_PROVIDER_UNKNOWN:
+            connection["seo_provider"] = companion_provider
+            connection["seo_provider_details"] = dict(companion_state.get("seo_provider_details") or {})
+        elif not connection.get("seo_provider"):
+            connection["seo_provider"] = provider_info.get("seo_provider")
+            connection["seo_provider_details"] = dict(provider_info.get("seo_provider_details") or {})
         return connection
 
     async def list_posts(self, *, page: int = 1, per_page: int = MAX_PER_PAGE) -> tuple[list[dict[str, Any]], int]:
-        payload, response = await self._get("/posts", {"status": "publish", "page": page, "per_page": per_page})
+        payload, response = await self._get(
+            "/posts",
+            {
+                "status": "publish",
+                "page": page,
+                "per_page": per_page,
+                "_fields": "id,slug,modified,modified_gmt,link,title",
+            },
+        )
         total_pages = int(response.headers.get("X-WP-TotalPages", "1") or 1)
         return [item for item in payload if isinstance(item, dict)], total_pages
 
     async def list_pages(self, *, page: int = 1, per_page: int = MAX_PER_PAGE) -> tuple[list[dict[str, Any]], int]:
-        payload, response = await self._get("/pages", {"status": "publish", "page": page, "per_page": per_page})
+        payload, response = await self._get(
+            "/pages",
+            {
+                "status": "publish",
+                "page": page,
+                "per_page": per_page,
+                "_fields": "id,slug,modified,modified_gmt,link,title",
+            },
+        )
         total_pages = int(response.headers.get("X-WP-TotalPages", "1") or 1)
         return [item for item in payload if isinstance(item, dict)], total_pages
 
     async def list_products(self, *, page: int = 1, per_page: int = MAX_PER_PAGE) -> tuple[list[dict[str, Any]], int]:
-        payload, response = await self._wc_get("/products", {"status": "publish", "page": page, "per_page": per_page})
+        payload, response = await self._wc_get(
+            "/products",
+            {
+                "status": "publish",
+                "page": page,
+                "per_page": per_page,
+                "_fields": "id,slug,date_modified,date_modified_gmt,permalink,name",
+            },
+        )
         total_pages = int(response.headers.get("X-WP-TotalPages", "1") or 1)
         return [item for item in payload if isinstance(item, dict)], total_pages
 

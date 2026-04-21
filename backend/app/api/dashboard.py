@@ -4,6 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import rate_limit_current_user
 from app.services.actions import (
+    SCAN_SCOPE_ALL_CURRENT,
+    SCAN_SCOPE_LATEST_COMPLETED,
     STATUS_APPLIED,
     STATUS_APPROVED,
     STATUS_PROPOSED,
@@ -30,14 +32,22 @@ from app.services.serializers import isoify
 router = APIRouter(prefix="/projects/{project_id}", tags=["dashboard"])
 _ALLOWED_STATUSES = {STATUS_PROPOSED, STATUS_APPROVED, STATUS_REJECTED, STATUS_APPLIED}
 _ALLOWED_STATUS_QUERY = _ALLOWED_STATUSES | {"ALL"}
+_ALLOWED_SORT_FIELDS = {"priority_score", "updated_at", "clicks"}
+_ALLOWED_SORT_DIRS = {"asc", "desc"}
+_ALLOWED_SCAN_SCOPES = {SCAN_SCOPE_LATEST_COMPLETED, SCAN_SCOPE_ALL_CURRENT}
 
 
 @router.get("/actions/prioritized")
 def project_prioritized_actions(
     project_id: str,
     status: str | None = Query(default=None, description="Filter by status (default: PROPOSED, use ALL for all statuses)"),
-    limit: int = Query(default=20, ge=1, le=5000),
+    limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    search: str | None = Query(default=None, max_length=200),
+    action_type: str | None = Query(default=None, max_length=120),
+    sort_by: str = Query(default="priority_score"),
+    sort_dir: str = Query(default="desc"),
+    scan_scope: str = Query(default=SCAN_SCOPE_LATEST_COMPLETED),
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
 ):
@@ -45,12 +55,23 @@ def project_prioritized_actions(
 
     if status and status not in _ALLOWED_STATUS_QUERY:
         raise HTTPException(status_code=422, detail="Invalid status")
+    if sort_by not in _ALLOWED_SORT_FIELDS:
+        raise HTTPException(status_code=422, detail="Invalid sort_by")
+    if sort_dir not in _ALLOWED_SORT_DIRS:
+        raise HTTPException(status_code=422, detail="Invalid sort_dir")
+    if scan_scope not in _ALLOWED_SCAN_SCOPES:
+        raise HTTPException(status_code=422, detail="Invalid scan_scope")
 
     payload = build_prioritized_actions_payload(
         project_id=project_id,
         status=status,
         limit=limit,
         offset=offset,
+        search=search,
+        action_type=action_type,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        scan_scope=scan_scope,
         include_status_counts=True,
     )
     return isoify(payload)

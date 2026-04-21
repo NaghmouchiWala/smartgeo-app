@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime, timezone
 from bson import ObjectId
 
 from app.services.mongo import get_db
@@ -37,6 +37,38 @@ def _extract_and_audit(client, *, token: str, page_id: str) -> None:
 
     audit_res = client.post(f"/audit/pages/{page_id}", headers=_auth_headers(token))
     assert audit_res.status_code == 200, audit_res.text
+
+
+def _insert_prioritized_action(
+    *,
+    project_id: str,
+    page_id: str,
+    url: str,
+    status: str,
+    updated_at: datetime,
+    action_type: str = "UPDATE_TITLE",
+    rationale: str | None = None,
+    problem_summary: str | None = None,
+    value_summary: str | None = None,
+) -> str:
+    action_id = ObjectId()
+    get_db()["actions"].insert_one(
+        {
+            "_id": action_id,
+            "project_id": project_id,
+            "page_id": page_id,
+            "url": url,
+            "type": action_type,
+            "status": status,
+            "payload": {"current": "Old", "proposed": "New"},
+            "rationale": rationale,
+            "problem_summary": problem_summary,
+            "value_summary": value_summary,
+            "created_at": updated_at,
+            "updated_at": updated_at,
+        }
+    )
+    return str(action_id)
 
 
 def test_actions_prioritized_supports_status_all(client):
@@ -125,6 +157,9 @@ def test_project_dashboard_endpoints_return_expected_shapes(client):
     pages_payload = pages_res.json()
     assert "items" in pages_payload
     assert "total" in pages_payload
+    assert "summary" in pages_payload
+    assert "limit" in pages_payload
+    assert "offset" in pages_payload
     assert pages_payload["items"], "Expected at least one page in project snapshot"
     first_page = pages_payload["items"][0]
     for expected in ("id", "url", "title", "seo_score", "health_status", "issues_count", "clicks", "impressions"):
@@ -210,6 +245,90 @@ def test_actions_prioritized_includes_cms_resource_type_when_mapping_exists(clie
     payload = prioritized_res.json()
     assert payload["items"], "Expected prioritized actions"
     assert any(item.get("cms_resource_type") == "product" for item in payload["items"])
+
+
+def test_project_prioritized_actions_support_search_sort_and_pagination(client):
+    token = _signup(client, name="Dashboard F", email="dashboard_f@example.com", password="password123")
+    project_id = _create_project(client, token=token, name="Dash Project F", base_url="https://example.search")
+
+    page_a = str(ObjectId())
+    page_b = str(ObjectId())
+    page_c = str(ObjectId())
+    now = datetime.now(timezone.utc)
+
+    _insert_prioritized_action(
+        project_id=project_id,
+        page_id=page_a,
+        url="https://example.search/blog/beats-battery-life",
+        status="PROPOSED",
+        updated_at=now - timedelta(hours=3),
+        problem_summary="Battery life entity is missing from the title",
+        value_summary="Add battery life to better match the article intent",
+    )
+    _insert_prioritized_action(
+        project_id=project_id,
+        page_id=page_b,
+        url="https://example.search/guides/payment-tracking",
+        status="PROPOSED",
+        updated_at=now - timedelta(hours=1),
+        problem_summary="Tracking guide title could be clearer",
+        value_summary="Highlight the payment tracking workflow",
+    )
+    _insert_prioritized_action(
+        project_id=project_id,
+        page_id=page_c,
+        url="https://example.search/category/headphones",
+        status="APPROVED",
+        updated_at=now - timedelta(hours=2),
+        problem_summary="Category title needs stronger commercial framing",
+        value_summary="Improve category title click-through",
+    )
+
+    get_db()["gsc_metrics_latest"].insert_many(
+        [
+            {"_id": ObjectId(), "project_id": project_id, "page_id": page_a, "clicks": 33, "impressions": 400, "position": 8.2},
+            {"_id": ObjectId(), "project_id": project_id, "page_id": page_b, "clicks": 8, "impressions": 120, "position": 10.4},
+            {"_id": ObjectId(), "project_id": project_id, "page_id": page_c, "clicks": 19, "impressions": 250, "position": 5.1},
+        ]
+    )
+
+    search_res = client.get(
+        f"/projects/{project_id}/actions/prioritized",
+        headers=_auth_headers(token),
+        params={
+            "status": "PROPOSED",
+            "search": "battery",
+            "sort_by": "clicks",
+            "sort_dir": "desc",
+            "limit": 10,
+            "offset": 0,
+        },
+    )
+    assert search_res.status_code == 200, search_res.text
+    search_payload = search_res.json()
+    assert search_payload["total"] == 1
+    assert len(search_payload["items"]) == 1
+    assert search_payload["items"][0]["url"] == "https://example.search/blog/beats-battery-life"
+    assert search_payload["sorted_by"] == "clicks"
+    assert search_payload["sort_dir"] == "desc"
+    assert search_payload["status_counts"]["ALL"] == 3
+
+    paged_res = client.get(
+        f"/projects/{project_id}/actions/prioritized",
+        headers=_auth_headers(token),
+        params={
+            "status": "ALL",
+            "sort_by": "updated_at",
+            "sort_dir": "desc",
+            "limit": 1,
+            "offset": 1,
+        },
+    )
+    assert paged_res.status_code == 200, paged_res.text
+    paged_payload = paged_res.json()
+    assert paged_payload["total"] == 3
+    assert len(paged_payload["items"]) == 1
+    assert paged_payload["items"][0]["url"] == "https://example.search/category/headphones"
 
 
 def test_project_dashboard_endpoints_are_isolated(client):

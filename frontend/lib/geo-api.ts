@@ -1,6 +1,7 @@
 import { fetchJSON, type ApiResponse } from "@/lib/api-client"
 import type {
   GeoActionSummary,
+  GeoActionsSummary,
   GeoOpportunitiesResponse,
   GeoOpportunity,
   GeoOverview,
@@ -45,6 +46,12 @@ interface RawGeoPageItem {
   geo_actions_count?: number
   geo_action_types?: string[]
   updated_at?: string | null
+}
+
+interface RawGeoActionsSummaryResponse {
+  project_id: string
+  pending_geo_actions: number
+  top_geo_action_types: Array<{ type: string; count: number }>
 }
 
 interface RawGeoPageListResponse {
@@ -207,6 +214,15 @@ export async function getGeoOverview(projectId: string): Promise<ApiResponse<Geo
         intent: normalizeIntent(row.intent),
         count: row.count,
       })) ?? [],
+  }))
+}
+
+export async function getGeoActionsSummary(projectId: string): Promise<ApiResponse<GeoActionsSummary>> {
+  const response = await fetchJSON<RawGeoActionsSummaryResponse>(`/projects/${projectId}/geo/actions/summary`)
+  return mapApiResponse(response, (payload) => ({
+    projectId: payload.project_id,
+    pendingGeoActions: payload.pending_geo_actions ?? 0,
+    topGeoActionTypes: payload.top_geo_action_types ?? [],
   }))
 }
 

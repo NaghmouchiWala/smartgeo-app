@@ -1,0 +1,22 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends
+
+from app.api.deps import rate_limit_current_user
+from app.services.auth import get_current_user
+from app.services.observability import get_project_observability_summary
+from app.services.projects import ensure_user_has_access
+from app.services.serializers import isoify
+
+
+router = APIRouter(prefix="/projects/{project_id}/observability", tags=["observability"])
+
+
+@router.get("/summary")
+def observability_summary(
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    return isoify(get_project_observability_summary(project_id=project_id))

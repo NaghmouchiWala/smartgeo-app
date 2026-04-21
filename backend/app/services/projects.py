@@ -22,10 +22,65 @@ logger = get_logger(__name__)
 
 COLLECTION = "projects"
 
+DEFAULT_RECOMMENDATION_CONFIG: dict[str, object] = {
+    "enabled_action_types": [],
+    "disabled_action_types": [],
+    "custom_thresholds": {},
+    "locale_preference": None,
+    "suppression_strictness": "balanced",
+    "quotas": {
+        "max_actions_per_audit": None,
+        "max_syncs_per_day": None,
+    },
+}
+
 
 def _col(db: Optional[Database] = None):
     database = db if db is not None else get_db()
     return database[COLLECTION]
+
+
+def normalize_recommendation_config(config: dict | None) -> dict:
+    merged = {
+        "enabled_action_types": [],
+        "disabled_action_types": [],
+        "custom_thresholds": {},
+        "locale_preference": None,
+        "suppression_strictness": "balanced",
+        "quotas": {
+            "max_actions_per_audit": None,
+            "max_syncs_per_day": None,
+        },
+    }
+    if isinstance(config, dict):
+        merged["enabled_action_types"] = list(config.get("enabled_action_types") or [])
+        merged["disabled_action_types"] = list(config.get("disabled_action_types") or [])
+        merged["custom_thresholds"] = dict(config.get("custom_thresholds") or {})
+        merged["locale_preference"] = config.get("locale_preference")
+        strictness = str(config.get("suppression_strictness") or "balanced").strip().lower()
+        merged["suppression_strictness"] = strictness if strictness in {"conservative", "balanced", "aggressive"} else "balanced"
+        quotas = dict(config.get("quotas") or {})
+        merged["quotas"] = {
+            "max_actions_per_audit": quotas.get("max_actions_per_audit"),
+            "max_syncs_per_day": quotas.get("max_syncs_per_day"),
+        }
+    return merged
+
+
+def get_project_recommendation_config(project_id: str, db: Optional[Database] = None) -> dict:
+    oid = validate_object_id(project_id, "project_id")
+    doc = _col(db).find_one({"_id": oid}, {"recommendation_config": 1})
+    return normalize_recommendation_config((doc or {}).get("recommendation_config"))
+
+
+def update_project_recommendation_config(project_id: str, config: dict, db: Optional[Database] = None) -> dict:
+    oid = validate_object_id(project_id, "project_id")
+    normalized = normalize_recommendation_config(config)
+    _col(db).update_one(
+        {"_id": oid},
+        {"$set": {"recommendation_config": normalized, "updated_at": utc_now()}},
+    )
+    return normalized
 
 def normalize_base_url(url: str) -> str:
     """
@@ -111,6 +166,7 @@ def create_project(
         "name": name.strip(),
         "base_url": normalized_url,
         "owner_user_id": owner_user_id,  # Store as string for simplicity
+        "recommendation_config": normalize_recommendation_config(None),
         "created_at": now,
         "updated_at": now,
     }
@@ -127,6 +183,7 @@ def create_project(
         "name": doc["name"],
         "base_url": doc["base_url"],
         "owner_user_id": doc["owner_user_id"],
+        "recommendation_config": doc["recommendation_config"],
         "created_at": doc["created_at"],
         "updated_at": doc["updated_at"],
     }
@@ -149,6 +206,7 @@ def list_projects_for_user(user_id: str, db: Optional[Database] = None) -> list[
             "name": doc["name"],
             "base_url": doc["base_url"],
             "owner_user_id": doc["owner_user_id"],
+            "recommendation_config": normalize_recommendation_config(doc.get("recommendation_config")),
             "created_at": doc["created_at"],
             "updated_at": doc["updated_at"],
         }
@@ -171,6 +229,7 @@ def get_project(project_id: str, db: Optional[Database] = None) -> dict | None:
         "name": doc["name"],
         "base_url": doc["base_url"],
         "owner_user_id": doc["owner_user_id"],
+        "recommendation_config": normalize_recommendation_config(doc.get("recommendation_config")),
         "created_at": doc["created_at"],
         "updated_at": doc["updated_at"],
     }

@@ -10,9 +10,10 @@ import type { CrawlJob, CreateCrawlJobPayload } from "@/lib/crawl-types"
 
 interface DashboardCrawlTabProps {
   projectId: string
+  onDataChanged?: () => void
 }
 
-export function DashboardCrawlTab({ projectId }: DashboardCrawlTabProps) {
+export function DashboardCrawlTab({ projectId, onDataChanged }: DashboardCrawlTabProps) {
   const [jobs, setJobs] = useState<CrawlJob[]>([])
   const [loadingJobs, setLoadingJobs] = useState(true)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -24,16 +25,40 @@ export function DashboardCrawlTab({ projectId }: DashboardCrawlTabProps) {
   const fetchJobs = useCallback(async () => {
     const res = await listCrawlJobs(projectId)
     if (res.data) {
-      setJobs(Array.isArray(res.data) ? res.data : [])
+      const nextJobs = Array.isArray(res.data) ? res.data : []
+      setJobs((prevJobs) => {
+        const previousById = new Map(prevJobs.map((job) => [job.id, job.status]))
+        const hasTerminalTransition = nextJobs.some((job) => {
+          const previousStatus = previousById.get(job.id)
+          return (
+            (previousStatus === "RUNNING" || previousStatus === "QUEUED")
+            && !["RUNNING", "QUEUED"].includes(job.status)
+          )
+        })
+        if (hasTerminalTransition) {
+          onDataChanged?.()
+        }
+        return nextJobs
+      })
     } else if (res.error) {
       toast({ title: "Failed to load crawl jobs", description: res.error, variant: "destructive" })
     }
     setLoadingJobs(false)
-  }, [projectId, toast])
+  }, [onDataChanged, projectId, toast])
 
   useEffect(() => {
     void fetchJobs()
   }, [fetchJobs])
+
+  useEffect(() => {
+    if (!jobs.some((job) => job.status === "RUNNING" || job.status === "QUEUED")) {
+      return
+    }
+    const interval = window.setInterval(() => {
+      void fetchJobs()
+    }, 5000)
+    return () => window.clearInterval(interval)
+  }, [fetchJobs, jobs])
 
   const handleCreateJob = async (payload: CreateCrawlJobPayload) => {
     setIsSubmitting(true)
@@ -90,6 +115,7 @@ export function DashboardCrawlTab({ projectId }: DashboardCrawlTabProps) {
         isOpen={drawerOpen}
         onClose={handleDrawerClose}
         onJobUpdated={fetchJobs}
+        onDataChanged={onDataChanged}
         onToast={handleToast}
       />
     </div>

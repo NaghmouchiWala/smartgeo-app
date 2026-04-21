@@ -4,15 +4,21 @@ from typing import Any
 
 WORDPRESS_COMPANION_SLUG = "smartgeo-companion"
 WORDPRESS_COMPANION_NAMESPACE = "smartgeo/v1"
-WORDPRESS_COMPANION_VERSION = "0.1.0"
+WORDPRESS_COMPANION_VERSION = "0.2.0"
 WORDPRESS_COMPANION_MIN_VERSION = "0.1.0"
+WORDPRESS_COMPANION_SEO_MIN_VERSION = "0.2.0"
 WORDPRESS_COMPANION_FAQ_CAPABILITIES = [
     "companion_faq_render",
     "companion_jsonld_render",
 ]
+WORDPRESS_COMPANION_SEO_CAPABILITIES = [
+    "companion_seo_read",
+    "companion_seo_write",
+]
 WORDPRESS_COMPANION_ALL_CAPABILITIES = [
     "companion_installed",
     *WORDPRESS_COMPANION_FAQ_CAPABILITIES,
+    *WORDPRESS_COMPANION_SEO_CAPABILITIES,
     "companion_meta_sync",
     "companion_media_hooks",
 ]
@@ -50,6 +56,27 @@ def is_wordpress_companion_compatible(
     return True, None
 
 
+def is_wordpress_companion_seo_compatible(
+    *,
+    version: str | None,
+    capabilities: list[str] | None,
+) -> tuple[bool, str | None]:
+    version_value = str(version or "").strip()
+    capability_list = [str(item or "").strip() for item in list(capabilities or []) if str(item or "").strip()]
+
+    missing = [cap for cap in WORDPRESS_COMPANION_SEO_CAPABILITIES if cap not in capability_list]
+    if missing:
+        return False, f"Missing companion SEO capabilities: {', '.join(sorted(missing))}"
+
+    if _parse_semver(version_value) < _parse_semver(WORDPRESS_COMPANION_SEO_MIN_VERSION):
+        return (
+            False,
+            f"Companion version {version_value or 'unknown'} is below required {WORDPRESS_COMPANION_SEO_MIN_VERSION} for SEO writes",
+        )
+
+    return True, None
+
+
 def build_wordpress_companion_state(
     health: dict[str, Any] | None,
     *,
@@ -62,6 +89,8 @@ def build_wordpress_companion_state(
             "companion_version": None,
             "companion_capabilities": [],
             "companion_error": error,
+            "seo_provider": None,
+            "seo_provider_details": {},
         }
 
     version = str(health.get("version") or "").strip() or None
@@ -80,4 +109,6 @@ def build_wordpress_companion_state(
         "companion_version": version,
         "companion_capabilities": capabilities,
         "companion_error": error or compatibility_error,
+        "seo_provider": str(health.get("seo_provider") or "").strip() or None,
+        "seo_provider_details": dict(health.get("seo_provider_details") or {}),
     }

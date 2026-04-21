@@ -17,6 +17,8 @@ from app.services.projects import (
     list_projects_for_user,
     get_project,
     ensure_user_has_access,
+    get_project_recommendation_config,
+    update_project_recommendation_config,
 )
 from app.services.auth import get_current_user
 from app.services.utils import get_logger
@@ -53,8 +55,18 @@ class ProjectResponse(BaseModel):
 
 class ProjectDetailResponse(ProjectResponse):
     owner_user_id: str
+    recommendation_config: dict
     created_at: datetime
     updated_at: datetime
+
+
+class RecommendationConfigRequest(BaseModel):
+    enabled_action_types: list[str] = Field(default_factory=list)
+    disabled_action_types: list[str] = Field(default_factory=list)
+    custom_thresholds: dict[str, float] = Field(default_factory=dict)
+    locale_preference: str | None = None
+    suppression_strictness: str = Field(default="balanced")
+    quotas: dict[str, int | None] = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------
@@ -137,9 +149,29 @@ def get_project_details(
         name=project["name"],
         base_url=project["base_url"],
         owner_user_id=project["owner_user_id"],
+        recommendation_config=project.get("recommendation_config") or {},
         created_at=project["created_at"],
         updated_at=project["updated_at"],
     )
+
+
+@router.get("/{project_id}/recommendation-config")
+def get_recommendation_config(
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    return get_project_recommendation_config(project_id)
+
+
+@router.put("/{project_id}/recommendation-config")
+def put_recommendation_config(
+    project_id: str,
+    body: RecommendationConfigRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    return update_project_recommendation_config(project_id, body.model_dump())
 
 
 # ---------------------------------------------------------------------------
@@ -354,7 +386,8 @@ async def bootstrap_project(
         "url": normalized_url,
         **extracted,
     }
-    audit = run_audit(features_for_audit)
+    audit = run_audit(features_for_audit, project_config=project.get("recommendation_config"))
+    
     
     # 7) Store audit
     history_id = upsert_audit(audit=audit, project_id=project_id)

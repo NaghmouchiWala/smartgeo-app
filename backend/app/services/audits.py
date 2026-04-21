@@ -161,4 +161,77 @@ def list_audit_history(page_id: str, limit: int = 20, db: Optional[Database] = N
     for doc in cursor:
         doc["id"] = str(doc.pop("_id"))
         items.append(doc)
+    for index, item in enumerate(items):
+        previous = items[index + 1] if index + 1 < len(items) else None
+        if previous is None:
+            item["score_delta_from_previous"] = None
+            item["issues_delta_from_previous"] = None
+            item["actions_delta_from_previous"] = None
+            continue
+        current_score = int(item.get("score") or 0)
+        previous_score = int(previous.get("score") or 0)
+        item["score_delta_from_previous"] = current_score - previous_score
+        item["issues_delta_from_previous"] = len(item.get("issues") or []) - len(previous.get("issues") or [])
+        item["actions_delta_from_previous"] = len(item.get("actions") or []) - len(previous.get("actions") or [])
     return items
+
+
+def get_audit_history_context(history_id: str, limit: int = 20, db: Optional[Database] = None) -> dict | None:
+    validate_object_id(history_id, "history_id")
+    history_col = _history_collection(db)
+    anchor = history_col.find_one({"_id": validate_object_id(history_id, "history_id")})
+    if anchor is None:
+        return None
+
+    page_id = str(anchor.get("page_id") or "")
+    created_at = anchor.get("created_at")
+    if not page_id or not isinstance(created_at, datetime):
+        anchor["id"] = str(anchor.pop("_id"))
+        return {
+            "anchor": anchor,
+            "items": [anchor],
+            "series": build_audit_history_series([anchor]),
+        }
+
+    cursor = (
+        history_col.find({"page_id": page_id, "created_at": {"$lte": created_at}})
+        .sort("created_at", DESCENDING)
+        .limit(limit)
+    )
+    items: list[dict] = []
+    for doc in cursor:
+        doc["id"] = str(doc.pop("_id"))
+        items.append(doc)
+    for index, item in enumerate(items):
+        previous = items[index + 1] if index + 1 < len(items) else None
+        if previous is None:
+            item["score_delta_from_previous"] = None
+            item["issues_delta_from_previous"] = None
+            item["actions_delta_from_previous"] = None
+            continue
+        current_score = int(item.get("score") or 0)
+        previous_score = int(previous.get("score") or 0)
+        item["score_delta_from_previous"] = current_score - previous_score
+        item["issues_delta_from_previous"] = len(item.get("issues") or []) - len(previous.get("issues") or [])
+        item["actions_delta_from_previous"] = len(item.get("actions") or []) - len(previous.get("actions") or [])
+
+    return {
+        "anchor": next((item for item in items if item.get("id") == history_id), items[0] if items else None),
+        "items": items,
+        "series": build_audit_history_series(items),
+    }
+
+
+def build_audit_history_series(items: list[dict]) -> list[dict]:
+    series: list[dict] = []
+    for item in reversed(items):
+        series.append(
+            {
+                "created_at": item.get("created_at"),
+                "score": int(item.get("score") or 0),
+                "score_delta_from_previous": item.get("score_delta_from_previous"),
+                "issues_count": len(item.get("issues") or []),
+                "actions_count": len(item.get("actions") or []),
+            }
+        )
+    return series

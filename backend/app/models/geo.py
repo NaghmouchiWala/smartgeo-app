@@ -28,6 +28,11 @@ class GeoOverviewIntentItem(BaseModel):
     count: int
 
 
+class GeoActionTypeCountItem(BaseModel):
+    type: str
+    count: int
+
+
 class GeoOverviewResponse(BaseModel):
     project_id: str
     pages_analyzed: int = 0
@@ -42,6 +47,7 @@ class GeoPageItem(BaseModel):
     page_id: str
     url: str
     intent: GeoIntent = "other"
+    page_type: str = "other"
     geo_total_score: int = Field(default=0, ge=0, le=100)
     answer_first_score: float = Field(default=0.0, ge=0.0, le=1.0)
     citation_readiness_score: float = Field(default=0.0, ge=0.0, le=1.0)
@@ -70,6 +76,7 @@ class GeoPageDetailResponse(BaseModel):
     project_id: str
     url: str
     intent: GeoIntent = "other"
+    page_type: str = "other"
     geo_total_score: int = Field(default=0, ge=0, le=100)
     answer_first_score: float = Field(default=0.0, ge=0.0, le=1.0)
     citation_readiness_score: float = Field(default=0.0, ge=0.0, le=1.0)
@@ -94,6 +101,7 @@ class GeoOpportunityItem(BaseModel):
     page_id: str
     url: str
     intent: GeoIntent = "other"
+    page_type: str = "other"
     geo_total_score: int = Field(default=0, ge=0, le=100)
     seo_score: int = Field(default=0, ge=0, le=100)
     impressions: int = Field(default=0, ge=0)
@@ -111,3 +119,9 @@ class GeoOpportunitiesResponse(BaseModel):
     total: int = 0
     limit: int = 20
     offset: int = 0
+
+
+class GeoActionSummaryResponse(BaseModel):
+    project_id: str
+    pending_geo_actions: int = 0
+    top_geo_action_types: list[GeoActionTypeCountItem] = Field(default_factory=list)

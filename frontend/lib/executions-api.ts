@@ -1,4 +1,5 @@
 import { fetchJSON } from "./api-client"
+import type { WritePolicyMode } from "./action-types"
 
 export interface ExecutionResult {
   execution_id?: string
@@ -22,7 +23,7 @@ export interface ExecutionResult {
 
 export interface DryRunResult {
   action_id: string
-  status: "DRY_RUN_OK" | "SKIPPED_UNSUPPORTED" | "SKIPPED_NOT_APPROVED" | "ERROR"
+  status: "DRY_RUN_OK" | "SKIPPED_UNSUPPORTED" | "SKIPPED_NOT_APPROVED" | "SKIPPED_ALREADY_CLAIMED" | "ERROR"
   field?: string
   execution_id?: string
   current_value?: string
@@ -30,6 +31,10 @@ export interface DryRunResult {
   diff_preview?: string
   warnings?: string[]
   error?: string
+  mode?: WritePolicyMode
+  write_target?: string
+  provider?: string
+  applies_to_visible_content?: boolean
   faq_preview?: {
     current_enabled?: boolean
     current_items?: Array<{
@@ -76,6 +81,34 @@ export interface ExecutionTimelineEvent {
   error_detail?: string | null
   warning_detail?: string | null
   reconcile_needed?: boolean
+  write_mode?: string
+  write_target?: string
+  write_provider?: string
+  applies_to_visible_content?: boolean
+}
+
+export async function getProjectExecutions(
+  projectId: string,
+  {
+    status,
+    limit = 100,
+    offset = 0,
+  }: {
+    status?: string
+    limit?: number
+    offset?: number
+  } = {},
+): Promise<{ items: ExecutionTimelineEvent[]; total: number }> {
+  const res = await fetchJSON<{ items: ExecutionTimelineEvent[]; total: number }>(
+    `/projects/${projectId}/executions`,
+    {
+      ...(status ? { status } : {}),
+      limit,
+      offset,
+    },
+  )
+  if (res.error) throw new Error(res.error)
+  return res.data || { items: [], total: 0 }
 }
 
 export async function dryRunActions(projectId: string, actionIds: string[]): Promise<{ results: DryRunResult[] }> {

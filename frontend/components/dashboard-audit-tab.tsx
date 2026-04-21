@@ -7,6 +7,8 @@ import { Progress } from "@/components/ui/progress"
 import { fetchJSON } from "@/lib/api-client"
 import { formatIssueLabel } from "@/lib/constants"
 import { Skeleton } from "@/components/ui/skeleton"
+import type { AuditSummary } from "@/lib/audit-types"
+import type { PrioritizedActionsResponse } from "@/lib/action-types"
 import {
   AlertTriangle,
   AlertCircle,
@@ -44,28 +46,6 @@ interface Action {
   payload?: {
     current?: string
     proposed?: string
-  }
-}
-
-interface ActionsResponse {
-  items: Action[]
-  total?: number
-}
-
-interface AuditSummary {
-  audit_score: number
-  issues_by_severity: Array<{ severity: string; count: number }>
-  issue_details: Array<{
-    id: string
-    type: string
-    severity: string
-    affected_pages: number
-    description: string
-  }>
-  indexability_summary?: {
-    blocked: number
-    at_risk: number
-    indexable: number
   }
 }
 
@@ -147,28 +127,31 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
         setLoading(true)
         setError(null)
 
-        const [actionsRes, auditRes] = await Promise.all([
-          fetchJSON<ActionsResponse>(
-            `/projects/${projectId}/actions/prioritized`,
-            {
-              status: "PROPOSED",
-              limit: 2000,
-              offset: 0,
-            },
-          ),
-          fetchJSON<AuditSummary>(
-            `/projects/${projectId}/audit/summary`,
-          ),
-        ])
-
-        if (actionsRes.error) {
-          throw new Error(actionsRes.error)
-        }
-
-        setActions(actionsRes.data?.items || [])
+        const auditRes = await fetchJSON<AuditSummary>(
+          `/projects/${projectId}/audit/summary`,
+        )
 
         if (!auditRes.error && auditRes.data) {
           setAuditSummary(auditRes.data)
+          if (auditRes.data.issue_details?.length) {
+            setActions([])
+          } else {
+            const actionsRes = await fetchJSON<PrioritizedActionsResponse>(
+              `/projects/${projectId}/actions/prioritized`,
+              {
+                status: "PROPOSED",
+                limit: 50,
+                offset: 0,
+                scan_scope: "latest_completed",
+              },
+            )
+            if (actionsRes.error) {
+              throw new Error(actionsRes.error)
+            }
+            setActions(actionsRes.data?.items || [])
+          }
+        } else if (auditRes.error) {
+          throw new Error(auditRes.error)
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to load audit data")
@@ -242,10 +225,6 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
   // Use backend counts when available — sum critical+high into one bucket
   const _sevCount = (sev: string) =>
     auditSummary?.issues_by_severity.find((s) => s.severity === sev)?.count ?? 0
-
-  const totalIssues = auditSummary
-    ? _sevCount("fatal") + _sevCount("critical") + _sevCount("high") + _sevCount("medium") + _sevCount("low")
-    : actions.length
   const fatalSeverity = auditSummary ? _sevCount("fatal") : issues.filter((i) => i.severity === "FATAL").length
   const highSeverity = auditSummary
     ? _sevCount("critical") + _sevCount("high")
@@ -260,6 +239,11 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
   const blockedPages = indexabilitySummary?.blocked ?? fatalSeverity
   const atRiskPages = indexabilitySummary?.at_risk ?? 0
   const indexablePages = indexabilitySummary?.indexable ?? 0
+  const surfacedRecommendations = auditSummary?.action_surfaced_total ?? actions.length
+  const candidateRecommendations =
+    auditSummary?.action_candidates_total ?? surfacedRecommendations + (auditSummary?.action_suppressed_total ?? 0)
+  const suppressedRecommendations =
+    auditSummary?.action_suppressed_total ?? Math.max(0, candidateRecommendations - surfacedRecommendations)
 
   // Use real audit score from backend (average of per-page audit scores)
   const auditScore = auditSummary?.audit_score ?? 0
@@ -317,12 +301,27 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Improvements Found</CardTitle>
+                <div className="flex items-center gap-2">
+                  <CardTitle className="text-sm font-medium">Recommendations</CardTitle>
+                  <Badge variant="outline" className="text-[10px] uppercase tracking-wide">
+                    Surfaced vs suppressed
+                  </Badge>
+                </div>
                 <AlertCircle className="h-4 w-4 text-muted-foreground" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{totalIssues}</div>
-                <p className="mt-1 text-xs text-muted-foreground">Items detected in your latest scan</p>
+                <div className="text-3xl font-bold font-data">{surfacedRecommendations}</div>
+                <p className="mt-1 text-xs text-muted-foreground">Surfaced for review in the latest audit</p>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <div className="rounded-md border border-border bg-muted/20 p-2">
+                    <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Suppressed</p>
+                    <p className="mt-1 text-lg font-bold font-data">{suppressedRecommendations}</p>
+                  </div>
+                  <div className="rounded-md border border-border bg-muted/20 p-2">
+                    <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Detected</p>
+                    <p className="mt-1 text-lg font-bold font-data">{candidateRecommendations}</p>
+                  </div>
+                </div>
               </CardContent>
             </Card>
 

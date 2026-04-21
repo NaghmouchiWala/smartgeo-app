@@ -9,9 +9,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.services.actions import (
+    SCAN_SCOPE_ALL_CURRENT,
+    SCAN_SCOPE_LATEST_COMPLETED,
     list_actions,
     build_prioritized_actions_payload,
     get_action,
+    enrich_actions_with_write_policy,
     approve_action,
     reject_action,
     batch_approve_actions,
@@ -34,6 +37,9 @@ router = APIRouter(prefix="/actions", tags=["actions"])
 
 _ALLOWED_STATUSES = {STATUS_PROPOSED, STATUS_APPROVED, STATUS_REJECTED, STATUS_APPLIED}
 _ALLOWED_STATUS_QUERY = _ALLOWED_STATUSES | {"ALL"}
+_ALLOWED_SORT_FIELDS = {"priority_score", "updated_at", "clicks"}
+_ALLOWED_SORT_DIRS = {"asc", "desc"}
+_ALLOWED_SCAN_SCOPES = {SCAN_SCOPE_LATEST_COMPLETED, SCAN_SCOPE_ALL_CURRENT}
 
 def _ensure_action_access(action_id: str, current_user: dict) -> dict:
     try:
@@ -70,8 +76,13 @@ def get_action_counts(
 def list_prioritized_actions(
     project_id: str = Query(..., min_length=1, description="Project ID (required for multi-tenant)"),
     status: str | None = Query(default=None, description="Filter by status (default: PROPOSED, use ALL for all statuses)"),
-    limit: int = Query(default=20, ge=1, le=5000),
+    limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0, description="Pagination offset"),
+    search: str | None = Query(default=None, max_length=200),
+    action_type: str | None = Query(default=None, max_length=120),
+    sort_by: str = Query(default="priority_score"),
+    sort_dir: str = Query(default="desc"),
+    scan_scope: str = Query(default=SCAN_SCOPE_ALL_CURRENT),
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
 ):
@@ -92,11 +103,22 @@ def list_prioritized_actions(
     
     if status and status not in _ALLOWED_STATUS_QUERY:
         raise HTTPException(status_code=422, detail="Invalid status")
+    if sort_by not in _ALLOWED_SORT_FIELDS:
+        raise HTTPException(status_code=422, detail="Invalid sort_by")
+    if sort_dir not in _ALLOWED_SORT_DIRS:
+        raise HTTPException(status_code=422, detail="Invalid sort_dir")
+    if scan_scope not in _ALLOWED_SCAN_SCOPES:
+        raise HTTPException(status_code=422, detail="Invalid scan_scope")
     payload = build_prioritized_actions_payload(
         project_id=project_id,
         status=status,
         limit=limit,
         offset=offset,
+        search=search,
+        action_type=action_type,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        scan_scope=scan_scope,
     )
     return isoify(payload)
 
@@ -117,6 +139,7 @@ def list_actions_endpoint(
         raise HTTPException(status_code=422, detail="Invalid status")
     normalized_status = None if status == "ALL" else status
     items = list_actions(status=normalized_status, project_id=project_id, limit=limit, offset=offset)
+    items = enrich_actions_with_write_policy(project_id=project_id, items=items)
     return {
         "items": isoify(items),
         "limit": limit,
@@ -174,7 +197,9 @@ def get_action_endpoint(
 ):
     """Get action by ID. Verifies user owns the project this action belongs to."""
     doc = _ensure_action_access(action_id, current_user)
-    return isoify(doc)
+    project_id = str(doc.get("project_id") or "")
+    enriched = enrich_actions_with_write_policy(project_id=project_id, items=[doc])[0]
+    return isoify(enriched)
 
 
 @router.post("/{action_id}/approve")

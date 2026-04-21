@@ -149,6 +149,13 @@ def ensure_indexes() -> None:
             name="ix_actions_status_updated_at_desc",
         )
 
+        # Scan provenance: filter actions by source crawl job
+        # Used by _latest_completed_scan_action_match, _backfill_action_job_completion
+        actions.create_index(
+            [("project_id", ASCENDING), ("source_job_id", ASCENDING)],
+            name="ix_actions_project_source_job_id",
+        )
+
         # --- GSC METRICS (Sprint 4) ---
         gsc_latest = db["gsc_metrics_latest"]
         gsc_latest.create_index(
@@ -237,8 +244,25 @@ def ensure_indexes() -> None:
             name="ux_users_email",
         )
         users.create_index(
+            [("google_sub", ASCENDING)],
+            unique=True,
+            sparse=True,
+            name="ux_users_google_sub",
+        )
+        users.create_index(
             [("created_at", DESCENDING)],
             name="ix_users_created_at_desc",
+        )
+
+        verification_codes = db["verification_codes"]
+        verification_codes.create_index(
+            [("expires_at", ASCENDING)],
+            expireAfterSeconds=0,
+            name="ix_verification_codes_expires_at_ttl",
+        )
+        verification_codes.create_index(
+            [("user_id", ASCENDING), ("type", ASCENDING), ("created_at", DESCENDING)],
+            name="ix_verification_codes_user_type_created_at_desc",
         )
 
         # ----------------------------------------------------------------

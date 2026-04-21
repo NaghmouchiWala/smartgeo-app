@@ -27,6 +27,7 @@ from app.api.geo import router as geo_router
 from app.api.google_auth import router as google_auth_router
 from app.api.gsc import router as gsc_router
 from app.api.onboarding import router as onboarding_router
+from app.api.observability import router as observability_router
 from app.api.pages import router as pages_router
 from app.api.projects import router as projects_router
 from app.middleware.rate_limit import close_redis, get_redis
@@ -178,6 +179,7 @@ app.include_router(actions_router)
 app.include_router(gsc_router)
 app.include_router(crawl_jobs_router)
 app.include_router(onboarding_router)
+app.include_router(observability_router)
 app.include_router(dashboard_router)
 app.include_router(geo_router)
 app.include_router(google_auth_router)

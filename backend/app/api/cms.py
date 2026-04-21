@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 import zipfile
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -34,15 +35,17 @@ from app.services.cms_connections import (
 )
 from app.services.cms_factory import build_cms_client, build_cms_client_from_credentials
 from app.services.cms_preview import generate_preview
+from app.services.cms_write_policy import resolve_action_write_policy
 from app.services.cms_wordpress import WordPressClient, WordPressComClient, is_wordpress_com_host
 from app.services.mongo import get_db
 from app.services.projects import ensure_user_has_access, normalize_base_url
 from app.services.ssrf import assert_safe_public_http_url
-from app.services.utils import normalize_url, validate_object_id
+from app.services.utils import normalize_url, parse_datetime_optional, validate_object_id
 
 
 router = APIRouter(prefix="/projects/{project_id}/cms", tags=["cms"])
 WORDPRESS_COMPANION_DIR = Path(__file__).resolve().parents[3] / "wordpress-companion"
+TRACKING_QUERY_KEYS = {"fbclid", "gclid", "mc_cid", "mc_eid", "msclkid"}
 
 
 async def _close_cms_client(client: Any) -> None:
@@ -58,12 +61,103 @@ def _sanitize_cms_base_url(url: str) -> str:
     return urlunparse((parsed.scheme, parsed.netloc, cleaned_path, "", "", ""))
 
 
-def _project_pages_map(project_id: str) -> dict[str, str]:
+def _www_variant(host: str) -> str | None:
+    if not host:
+        return None
+    if host.startswith("www."):
+        return host[4:] or None
+    return f"www.{host}"
+
+
+def _canonical_mapping_site(project_base_url: str, cms_base_url: str) -> tuple[str | None, str | None]:
+    project = urlparse(normalize_url(project_base_url))
+    cms = urlparse(normalize_url(cms_base_url))
+    project_host = (project.hostname or "").lower()
+    cms_host = (cms.hostname or "").lower()
+    project_scheme = (project.scheme or "").lower()
+    cms_scheme = (cms.scheme or "").lower()
+
+    canonical_host: str | None = None
+    canonical_scheme: str | None = None
+
+    if project_host and cms_host:
+        if project_host == cms_host:
+            canonical_host = project_host
+        else:
+            project_www = _www_variant(project_host)
+            cms_www = _www_variant(cms_host)
+            if project_www and cms_host == project_www:
+                canonical_host = project_host
+            elif cms_www and project_host == cms_www:
+                canonical_host = project_host
+
+    if canonical_host and project_scheme in {"http", "https"} and cms_scheme in {"http", "https"}:
+        canonical_scheme = project_scheme
+
+    return canonical_scheme, canonical_host
+
+
+def _strip_tracking_query(query: str) -> str:
+    if not query:
+        return ""
+    filtered = [
+        (key, value)
+        for key, value in parse_qsl(query, keep_blank_values=True)
+        if key.lower() not in TRACKING_QUERY_KEYS and not key.lower().startswith("utm_")
+    ]
+    return urlencode(filtered, doseq=True)
+
+
+def _mapping_lookup_url(
+    url: str,
+    *,
+    canonical_scheme: str | None = None,
+    canonical_host: str | None = None,
+) -> str:
+    normalized = normalize_url(url)
+    if not normalized:
+        return normalized
+    parsed = urlparse(normalized)
+
+    scheme = parsed.scheme
+    host = (parsed.hostname or "").lower()
+    port = parsed.port
+    path = parsed.path or ""
+    query = _strip_tracking_query(parsed.query)
+
+    if canonical_host:
+        host_alias = _www_variant(canonical_host)
+        if host == canonical_host or (host_alias and host == host_alias):
+            host = canonical_host
+            if canonical_scheme:
+                scheme = canonical_scheme
+
+    if path and path != "/":
+        path = path.rstrip("/")
+
+    netloc = host
+    if port is not None:
+        if not ((scheme == "https" and port == 443) or (scheme == "http" and port == 80)):
+            netloc = f"{host}:{port}"
+
+    return urlunparse((scheme, netloc, path, parsed.params, query, ""))
+
+
+def _project_pages_map(
+    project_id: str,
+    *,
+    canonical_scheme: str | None = None,
+    canonical_host: str | None = None,
+) -> dict[str, str]:
     validate_object_id(project_id, "project_id")
     db = get_db()
     out: dict[str, str] = {}
     for row in db["pages"].find({"project_id": project_id}, {"_id": 1, "url": 1}):
-        normalized = normalize_url(str(row.get("url") or ""))
+        normalized = _mapping_lookup_url(
+            str(row.get("url") or ""),
+            canonical_scheme=canonical_scheme,
+            canonical_host=canonical_host,
+        )
         if normalized:
             out[normalized] = str(row["_id"])
     return out
@@ -168,9 +262,12 @@ def _to_status_response(project_id: str) -> CmsStatusResponse:
         status=connection.get("status", "NOT_CONNECTED"),
         cms_type=connection.get("cms_type"),
         base_url=connection.get("base_url"),
+        updated_at=connection.get("updated_at"),
         last_sync_at=connection.get("last_sync_at"),
         sync_error=connection.get("sync_error"),
         capabilities=connection.get("capabilities") or [],
+        seo_provider=connection.get("seo_provider"),
+        seo_provider_details=connection.get("seo_provider_details") or {},
         companion_installed=bool(connection.get("companion_installed")),
         companion_compatible=bool(connection.get("companion_compatible")),
         companion_version=connection.get("companion_version"),
@@ -201,6 +298,8 @@ async def _refresh_wordpress_companion_status(*, project_id: str) -> CmsStatusRe
             companion_version=companion_state.get("companion_version"),
             companion_capabilities=companion_state.get("companion_capabilities") or [],
             companion_error=companion_state.get("companion_error"),
+            seo_provider=companion_state.get("seo_provider"),
+            seo_provider_details=companion_state.get("seo_provider_details") or {},
         )
         return await asyncio.to_thread(_to_status_response, project_id)
     finally:
@@ -323,6 +422,8 @@ async def cms_connect(
             else credentials
         ),
         capabilities=health.get("capabilities") or [],
+        seo_provider=health.get("seo_provider"),
+        seo_provider_details=health.get("seo_provider_details") or {},
         companion_installed=bool(health.get("companion_installed")),
         companion_compatible=bool(health.get("companion_compatible")),
         companion_version=health.get("companion_version"),
@@ -376,7 +477,7 @@ async def cms_sync(
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
 ):
-    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
+    project = await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
     connection = await asyncio.to_thread(get_cms_connection, project_id)
     if connection is None or connection.get("status") == "DISCONNECTED":
         raise HTTPException(status_code=404, detail="CMS connection not found")
@@ -387,7 +488,16 @@ async def cms_sync(
 
     base_url = str(connection.get("base_url") or "")
     client = build_cms_client_from_credentials(connection=connection, credentials=credentials)
-    pages_map = await asyncio.to_thread(_project_pages_map, project_id)
+    canonical_scheme, canonical_host = _canonical_mapping_site(
+        str(project.get("base_url") or ""),
+        str(connection.get("base_url") or ""),
+    )
+    pages_map = await asyncio.to_thread(
+        _project_pages_map,
+        project_id,
+        canonical_scheme=canonical_scheme,
+        canonical_host=canonical_host,
+    )
     total_wp = 0
     matched = 0
     updated = 0
@@ -413,7 +523,13 @@ async def cms_sync(
             if not resource_url:
                 unmatched += 1
                 continue
-            page_id = pages_map.get(normalize_url(resource_url))
+            page_id = pages_map.get(
+                _mapping_lookup_url(
+                    resource_url,
+                    canonical_scheme=canonical_scheme,
+                    canonical_host=canonical_host,
+                )
+            )
             if not page_id:
                 unmatched += 1
                 continue
@@ -427,11 +543,26 @@ async def cms_sync(
             )
             updated += 1
 
-        await asyncio.to_thread(set_cms_sync_result, project_id=project_id, success=True)
+        seo_provider_info = (
+            await client.detect_seo_provider()
+            if callable(getattr(client, "detect_seo_provider", None))
+            else {
+                "seo_provider": connection.get("seo_provider"),
+                "seo_provider_details": connection.get("seo_provider_details") or {},
+            }
+        )
+        await asyncio.to_thread(
+            set_cms_sync_result,
+            project_id=project_id,
+            success=True,
+            seo_provider=seo_provider_info.get("seo_provider"),
+            seo_provider_details=seo_provider_info.get("seo_provider_details") or {},
+        )
         return CmsSyncResponse(total_wp=total_wp, matched=matched, updated=updated, unmatched=unmatched)
     except Exception as exc:  # noqa: BLE001
-        await asyncio.to_thread(set_cms_sync_result, project_id=project_id, success=False, sync_error=str(exc))
-        raise HTTPException(status_code=502, detail=f"CMS sync failed: {type(exc).__name__}") from exc
+        sync_error = str(exc).strip() or type(exc).__name__
+        await asyncio.to_thread(set_cms_sync_result, project_id=project_id, success=False, sync_error=sync_error)
+        raise HTTPException(status_code=502, detail=f"CMS sync failed: {sync_error}") from exc
     finally:
         await _close_cms_client(client)
 
@@ -480,11 +611,49 @@ async def cms_preview(
             offset=0,
         )
         approved_for_page = [action for action in approved_actions if action.get("page_id") == page_id]
-        preview = generate_preview(cms_current=resource, approved_actions=approved_for_page)
+        enriched_actions: list[dict[str, Any]] = []
+        for action in approved_for_page:
+            enriched = dict(action)
+            enriched["write_policy"] = resolve_action_write_policy(
+                action=action,
+                cms_type=str(connection.get("cms_type") or "wordpress"),
+                resource_type=str(mapping.get("cms_resource_type") or "page"),
+                cms_connection=connection,
+                cms_client=client,
+            )
+            enriched_actions.append(enriched)
+
+        companion_seo_current: dict[str, Any] | None = None
+        if any(
+            str((item.get("write_policy") or {}).get("write_target") or "").startswith("companion_seo_")
+            for item in enriched_actions
+        ) and callable(getattr(client, "get_companion_seo", None)):
+            companion_seo_current = await client.get_companion_seo(
+                resource_type=str(mapping.get("cms_resource_type") or "page"),
+                resource_id=str(mapping.get("cms_resource_id") or ""),
+            )
+
+        preview = generate_preview(
+            cms_current=resource,
+            approved_actions=enriched_actions,
+            companion_seo_current=companion_seo_current,
+        )
+        now = datetime.now(timezone.utc)
+        last_sync_at = parse_datetime_optional(connection.get("last_sync_at"))
+        connection_updated_at = parse_datetime_optional(connection.get("updated_at"))
         preview["metadata"] = {
             "page_id": page_id,
             "cms_resource_type": mapping.get("cms_resource_type"),
             "cms_resource_id": mapping.get("cms_resource_id"),
+            "warnings": preview.get("warnings") or [],
+            "last_sync_at": last_sync_at,
+            "connection_updated_at": connection_updated_at,
+            "seo_provider": connection.get("seo_provider"),
+            "companion_version": connection.get("companion_version"),
+            "companion_installed": bool(connection.get("companion_installed")),
+            "companion_compatible": bool(connection.get("companion_compatible")),
+            "stale_sync": bool(last_sync_at and last_sync_at < now - timedelta(days=7)),
+            "stale_provider": bool(connection_updated_at and connection_updated_at < now - timedelta(days=7)),
         }
         return CmsPreviewResponse(**preview)
     finally:

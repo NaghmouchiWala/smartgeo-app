@@ -1,62 +1,19 @@
 "use client"
 
-import { useEffect, useCallback } from "react"
+import { useEffect, useCallback, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
+import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { X, Loader2, ArrowRight } from "lucide-react"
 import { StatusBadge } from "@/components/ui/status-badge"
 import { formatActionType } from "@/lib/constants"
-
-interface Action {
-  id: string
-  page_id: string
-  url: string
-  type: string
-  status: "PROPOSED" | "APPROVED" | "REJECTED" | "APPLIED"
-  priority_score: number
-  gsc_metrics?: {
-    clicks?: number
-    impressions?: number
-    position?: number
-  }
-  updated_at: string
-  created_at: string
-  rationale?: string
-  source?: string
-  geo_score_context?: {
-    score_key: string
-    score_value: number
-    threshold: number
-    geo_total: number
-  }
-  payload?: {
-    current?: string
-    proposed?: string
-    manual_only?: boolean
-    support_mode?: "manual_only" | "auto_supported"
-    count?: number
-    display_count?: number
-    summary?: string
-    items?: Array<{
-      img_src?: string | null
-      link_href?: string | null
-      anchor_text?: string | null
-      context_text?: string | null
-      img_alt?: string | null
-      suggested_alt?: string | null
-      image_index?: number
-    }>
-    faq_candidates?: Array<{
-      question?: string
-      answer?: string
-      evidence_excerpt?: string
-    }>
-    jsonld?: Record<string, unknown>
-  }
-}
+import type { DashboardAction } from "@/lib/action-types"
+import { getAuditHistoryById, getPageAuditHistory } from "@/lib/audit-api"
+import type { AuditHistorySeriesItem } from "@/lib/audit-types"
+import { CompanionBadge, RecommendationConfidenceBadge, VisibleContentBadge, WritePolicyBadge } from "@/components/write-policy-badge"
 
 interface ActionDrawerProps {
-  action: Action | null
+  action: DashboardAction | null
   isOpen: boolean
   onClose: () => void
   onApprove?: (actionId: string) => void
@@ -72,6 +29,10 @@ export function DashboardActionDrawer({
   onReject,
   isProcessing = false,
 }: ActionDrawerProps) {
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyError, setHistoryError] = useState<string | null>(null)
+  const [historySeries, setHistorySeries] = useState<AuditHistorySeriesItem[] | null>(null)
+
   const handleEscape = useCallback(
     (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose()
@@ -85,6 +46,72 @@ export function DashboardActionDrawer({
       return () => document.removeEventListener("keydown", handleEscape)
     }
   }, [isOpen, handleEscape])
+
+  useEffect(() => {
+    let cancelled = false
+
+    const loadHistory = async () => {
+      if (!isOpen || (!action?.page_id && !action?.source_audit_history_id)) {
+        setHistorySeries(null)
+        setHistoryError(null)
+        setHistoryLoading(false)
+        return
+      }
+
+      setHistoryLoading(true)
+      setHistoryError(null)
+      try {
+        const history = action.source_audit_history_id
+          ? await getAuditHistoryById(action.source_audit_history_id, 3)
+          : await getPageAuditHistory(action.page_id, 3)
+        if (cancelled) return
+        const series =
+          history.series && history.series.length > 0
+            ? history.series
+            : history.items.map((item) => ({
+                created_at: item.created_at,
+                score: Number(item.score ?? 0),
+                score_delta_from_previous: item.score_delta_from_previous ?? null,
+                issues_count: Array.isArray(item.issues) ? item.issues.length : 0,
+                actions_count: Array.isArray(item.actions) ? item.actions.length : 0,
+              }))
+        setHistorySeries(series)
+      } catch (error) {
+        if (!cancelled) {
+          setHistoryError(error instanceof Error ? error.message : "Failed to load audit history")
+          setHistorySeries(null)
+        }
+      } finally {
+        if (!cancelled) {
+          setHistoryLoading(false)
+        }
+      }
+    }
+
+    void loadHistory()
+
+    return () => {
+      cancelled = true
+    }
+  }, [action?.page_id, action?.source_audit_history_id, isOpen])
+
+  const latestHistory = useMemo(
+    () => (historySeries && historySeries.length > 0 ? historySeries[historySeries.length - 1] : null),
+    [historySeries],
+  )
+  const latestScoreDelta = latestHistory?.score_delta_from_previous
+  const scoreDeltaLabel =
+    typeof latestScoreDelta === "number"
+      ? `${latestScoreDelta > 0 ? "+" : ""}${latestScoreDelta}`
+      : "-"
+  const scoreDeltaTone =
+    typeof latestScoreDelta === "number"
+      ? latestScoreDelta > 0
+        ? "text-emerald-600"
+        : latestScoreDelta < 0
+          ? "text-rose-600"
+          : "text-muted-foreground"
+      : "text-muted-foreground"
 
   if (!isOpen || !action) return null
 
@@ -183,6 +210,112 @@ export function DashboardActionDrawer({
             <div>
               <label className="text-sm font-medium text-muted-foreground uppercase">Rationale</label>
               <p className="mt-2 p-3 bg-muted rounded-lg text-sm leading-relaxed">{action.rationale}</p>
+            </div>
+          )}
+
+          {(action.page_type || action.recommendation_confidence || action.problem_summary || action.value_summary || action.needs_reaudit) && (
+            <div>
+              <label className="text-sm font-medium text-muted-foreground uppercase">Recommendation quality</label>
+              <div className="mt-2 rounded-lg border border-border bg-muted/20 p-3 space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  {action.page_type ? <Badge variant="outline">Page type: {action.page_type}</Badge> : null}
+                  <RecommendationConfidenceBadge confidence={action.recommendation_confidence} />
+                  {action.needs_reaudit ? (
+                    <Badge variant="secondary" className="border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+                      Re-audit recommended
+                    </Badge>
+                  ) : null}
+                </div>
+                {action.problem_summary ? (
+                  <p className="text-xs text-muted-foreground">
+                    Problem: {action.problem_summary}
+                  </p>
+                ) : null}
+                {action.value_summary ? (
+                  <p className="text-xs text-muted-foreground">
+                    Value: {action.value_summary}
+                  </p>
+                ) : null}
+                {action.field_modified ? (
+                  <p className="text-xs text-muted-foreground">
+                    Field: <span className="font-mono">{action.field_modified}</span>
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label className="text-sm font-medium text-muted-foreground uppercase">Latest audit delta</label>
+            <div className="mt-2 rounded-lg border border-border bg-muted/20 p-3 space-y-3">
+              {historyLoading ? (
+                <div className="space-y-2">
+                  <div className="h-4 w-28 animate-pulse rounded bg-muted" />
+                  <div className="h-10 w-full animate-pulse rounded bg-muted" />
+                </div>
+              ) : historyError ? (
+                <p className="text-xs text-muted-foreground">{historyError}</p>
+              ) : latestHistory ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline">Score {latestHistory.score}</Badge>
+                    <Badge
+                      variant="secondary"
+                      className={`border ${
+                        latestScoreDelta === null || latestScoreDelta === undefined
+                          ? "border-border bg-muted text-muted-foreground"
+                          : latestScoreDelta > 0
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300"
+                            : latestScoreDelta < 0
+                              ? "border-rose-200 bg-rose-50 text-rose-700 dark:bg-rose-950/30 dark:text-rose-300"
+                              : "border-border bg-muted text-muted-foreground"
+                      }`}
+                    >
+                      Delta {scoreDeltaLabel}
+                    </Badge>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <div className="rounded-md border border-border bg-background p-2">
+                      <p className="font-medium uppercase tracking-wide text-muted-foreground">Issues</p>
+                      <p className="mt-1 font-data text-lg">{latestHistory.issues_count}</p>
+                    </div>
+                    <div className="rounded-md border border-border bg-background p-2">
+                      <p className="font-medium uppercase tracking-wide text-muted-foreground">Actions</p>
+                      <p className="mt-1 font-data text-lg">{latestHistory.actions_count}</p>
+                    </div>
+                  </div>
+                  <p className={`text-xs ${scoreDeltaTone}`}>
+                    Latest snapshot from {new Date(latestHistory.created_at).toLocaleString()}.
+                  </p>
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">No audit history available for this page yet.</p>
+              )}
+            </div>
+          </div>
+
+          {action.write_policy && (
+            <div>
+              <label className="text-sm font-medium text-muted-foreground uppercase">Publishing path</label>
+              <div className="mt-2 rounded-lg border border-border bg-muted/20 p-3 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <WritePolicyBadge mode={action.write_policy.mode} />
+                  {action.write_policy.provider ? (
+                    <Badge variant="outline">{action.write_policy.provider}</Badge>
+                  ) : null}
+                  {action.write_policy.mode === "companion_enhanced" ? <CompanionBadge /> : null}
+                  {action.write_policy.applies_to_visible_content ? <VisibleContentBadge /> : null}
+                </div>
+                {action.write_policy.write_target ? (
+                  <p className="text-xs text-muted-foreground">
+                    Target: <span className="font-mono">{action.write_policy.write_target}</span>
+                  </p>
+                ) : null}
+                {action.write_policy.applies_to_visible_content ? <p className="text-xs text-amber-700 dark:text-amber-300">This path may affect visible content, not only SEO fields.</p> : null}
+                {action.write_policy.warning ? (
+                  <p className="text-xs text-muted-foreground">{action.write_policy.warning}</p>
+                ) : null}
+              </div>
             </div>
           )}
 

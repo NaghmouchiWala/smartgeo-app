@@ -1,0 +1,209 @@
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from bson import ObjectId
+
+from app.services.mongo import get_db
+
+
+def _auth_headers(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _signup(client, *, name: str, email: str, password: str) -> dict:
+    res = client.post("/auth/signup", json={"name": name, "email": email, "password": password})
+    assert res.status_code == 201, res.text
+    return res.json()
+
+
+def _create_project(client, *, token: str, name: str, base_url: str) -> str:
+    res = client.post("/projects", headers=_auth_headers(token), json={"name": name, "base_url": base_url})
+    assert res.status_code == 201, res.text
+    return res.json()["id"]
+
+
+def test_observability_summary_aggregates_modes_counts_and_staleness(client):
+    auth = _signup(client, name="Obs User", email="obs_user@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="Obs Project", base_url="https://example.com")
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    old = now - timedelta(days=8)
+    product_page_id = str(ObjectId())
+    post_page_id = str(ObjectId())
+
+    db["cms_connections"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "user_id": auth["user"]["id"],
+            "cms_type": "wordpress",
+            "status": "CONNECTED",
+            "capabilities": ["products", "posts", "pages"],
+            "seo_provider": "yoast",
+            "companion_installed": True,
+            "companion_compatible": True,
+            "companion_version": "0.2.0",
+            "companion_capabilities": ["companion_seo_read", "companion_seo_write"],
+            "last_sync_at": old,
+            "updated_at": old,
+            "created_at": old,
+        }
+    )
+    db["cms_page_mappings"].insert_many(
+        [
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "page_id": product_page_id,
+                "cms_resource_type": "product",
+                "cms_resource_id": "101",
+                "updated_at": now,
+            },
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "page_id": post_page_id,
+                "cms_resource_type": "post",
+                "cms_resource_id": "202",
+                "updated_at": now,
+            },
+        ]
+    )
+    db["actions"].insert_many(
+        [
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "page_id": product_page_id,
+                "url": "https://example.com/product/widget",
+                "type": "UPDATE_TITLE",
+                "status": "APPROVED",
+                "payload": {"current": "Old", "proposed": "New"},
+                "created_at": now,
+                "updated_at": now,
+            },
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "page_id": post_page_id,
+                "url": "https://example.com/blog/post",
+                "type": "UPDATE_TITLE",
+                "status": "APPROVED",
+                "payload": {"current": "Old", "proposed": "New"},
+                "created_at": now,
+                "updated_at": now,
+            },
+        ]
+    )
+    db["page_audits"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "page_id": post_page_id,
+            "action_candidates_total": 10,
+            "action_surfaced_total": 4,
+            "action_suppressed_total": 6,
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+    db["action_executions"].insert_many(
+        [
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "execution_key": "obs-applied",
+                "status": "APPLIED",
+                "reconcile_needed": True,
+                "created_at": now,
+                "updated_at": now,
+            },
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "execution_key": "obs-failed",
+                "status": "APPLY_FAILED",
+                "error_detail": "Write blocked",
+                "created_at": now,
+                "updated_at": now,
+            },
+        ]
+    )
+
+    res = client.get(
+        f"/projects/{project_id}/observability/summary",
+        headers=_auth_headers(auth["access_token"]),
+    )
+    assert res.status_code == 200, res.text
+    payload = res.json()
+
+    assert payload["action_mode_distribution"]["companion_enhanced"] == 2
+    assert payload["action_mode_distribution"]["auto_safe"] == 0
+    assert payload["suppression_rate"] == 0.6
+    assert payload["execution_status_counts"]["APPLIED"] == 1
+    assert payload["execution_status_counts"]["APPLY_FAILED"] == 1
+    assert payload["reconcile_needed_count"] == 1
+    assert payload["companion_enabled"] is True
+    assert payload["companion_adoption_rate"] == 1.0
+    assert payload["stale_sync_count"] == 1
+    assert payload["stale_provider_count"] == 1
+
+
+def test_observability_summary_is_project_scoped(client):
+    auth_a = _signup(client, name="Obs A", email="obs_a@example.com", password="password123")
+    auth_b = _signup(client, name="Obs B", email="obs_b@example.com", password="password123")
+    project_b = _create_project(client, token=auth_b["access_token"], name="Obs B Project", base_url="https://example.org")
+
+    res = client.get(f"/projects/{project_b}/observability/summary", headers=_auth_headers(auth_a["access_token"]))
+    assert res.status_code == 403, res.text
+
+
+def test_observability_summary_counts_actions_beyond_old_5000_cap(client):
+    auth = _signup(client, name="Obs Bulk", email="obs_bulk@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="Obs Bulk Project", base_url="https://example.com")
+    db = get_db()
+    now = datetime.now(timezone.utc)
+
+    db["cms_connections"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "user_id": auth["user"]["id"],
+            "cms_type": "wordpress",
+            "status": "CONNECTED",
+            "capabilities": ["posts"],
+            "seo_provider": "yoast",
+            "companion_installed": False,
+            "companion_compatible": False,
+            "last_sync_at": now,
+            "updated_at": now,
+            "created_at": now,
+        }
+    )
+
+    actions = []
+    for index in range(5001):
+        page_id = str(ObjectId())
+        actions.append(
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "page_id": page_id,
+                "url": f"https://example.com/blog/{index}",
+                "type": "UPDATE_TITLE",
+                "status": "APPROVED",
+                "payload": {"current": "Old", "proposed": "New"},
+                "created_at": now,
+                "updated_at": now,
+            }
+        )
+    db["actions"].insert_many(actions)
+
+    res = client.get(
+        f"/projects/{project_id}/observability/summary",
+        headers=_auth_headers(auth["access_token"]),
+    )
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["action_mode_distribution"]["auto_safe"] == 5001

@@ -9,9 +9,10 @@ from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError
 
 from app.config.limits import get_limit
+from app.services.crawl_queue import enqueue_url
 from app.services.mongo import get_db
 from app.services.url_policy import normalize_seed_url
-from app.services.utils import validate_object_id
+from app.services.utils import parse_datetime_optional, validate_object_id
 
 
 COLLECTION = "crawl_jobs"
@@ -72,6 +73,7 @@ def _empty_stats() -> dict[str, Any]:
         "discovered_total": 0,
         "queued_total": 0,
         "fetched_ok": 0,
+        "pages_loaded": 0,
         "failed": 0,
         "skipped": 0,
         "extracted_done": 0,
@@ -101,6 +103,8 @@ def create_crawl_job(
     config = _build_default_config(plan, base_url)
     plan_max_urls = int(get_limit(plan, "crawl_max_urls_total"))
     plan_max_concurrency = int(get_limit(plan, "crawl_concurrency"))
+    source = str(payload.get("source") or "manual")
+    min_urls_total = 1 if source == "post_apply_recrawl" else 10
 
     strategy = str(payload.get("strategy", "HYBRID")).upper()
     if strategy not in {"HYBRID", "SITEMAP_ONLY"}:
@@ -108,7 +112,7 @@ def create_crawl_job(
 
     if payload.get("max_urls_total") is not None:
         max_urls_total = int(payload["max_urls_total"])
-        config["max_urls_total"] = max(10, min(max_urls_total, plan_max_urls))
+        config["max_urls_total"] = max(min_urls_total, min(max_urls_total, plan_max_urls))
 
     if payload.get("max_depth") is not None:
         config["max_depth"] = max(0, min(int(payload["max_depth"]), 10))
@@ -151,11 +155,13 @@ def create_crawl_job(
             "allow_params": allow_params or ["page", "p", "paged"],
             "pagination_max": max(1, min(pagination_max, 100)),
         }
+    not_before_at = parse_datetime_optional(payload.get("not_before_at"))
     now = _utc_now()
     doc: dict[str, Any] = {
         "project_id": project_id,
         "created_by_user_id": created_by_user_id,
         "status": STATUS_QUEUED,
+        "source": source,
         "strategy": strategy,
         "seed_url": config["seed_url"],
         "config": config,
@@ -167,6 +173,7 @@ def create_crawl_job(
         "updated_at": now,
         "started_at": None,
         "finished_at": None,
+        "not_before_at": not_before_at,
         "failure_reason": None,
         "cancel_requested_at": None,
         "locked_by": None,
@@ -277,7 +284,11 @@ def claim_next_job(
     lease_until = now + timedelta(seconds=JOB_LEASE_SECONDS)
     query = {
         "$or": [
-            {"status": STATUS_QUEUED, "cancel_requested_at": None},
+            {
+                "status": STATUS_QUEUED,
+                "cancel_requested_at": None,
+                "$or": [{"not_before_at": None}, {"not_before_at": {"$lte": now}}],
+            },
             {
                 "status": STATUS_RUNNING,
                 "lease_expires_at": {"$lt": now},
@@ -305,6 +316,110 @@ def claim_next_job(
         return None
     doc["id"] = str(doc.pop("_id"))
     return doc
+
+
+def find_active_crawl_job_for_project(
+    *,
+    project_id: str,
+    db: Optional[Database] = None,
+) -> dict[str, Any] | None:
+    validate_object_id(project_id, "project_id")
+    doc = _col(db).find_one(
+        {"project_id": project_id, "status": {"$in": [STATUS_QUEUED, STATUS_RUNNING]}},
+        sort=[("created_at", DESCENDING)],
+    )
+    if doc is None:
+        return None
+    doc["id"] = str(doc.pop("_id"))
+    return doc
+
+
+def find_queued_post_apply_recrawl_job(
+    *,
+    project_id: str,
+    page_url: str,
+    db: Optional[Database] = None,
+) -> dict[str, Any] | None:
+    validate_object_id(project_id, "project_id")
+    normalized_page_url = normalize_seed_url(page_url)
+    if not normalized_page_url:
+        return None
+    doc = _col(db).find_one(
+        {
+            "project_id": project_id,
+            "status": STATUS_QUEUED,
+            "source": "post_apply_recrawl",
+            "seed_url": normalized_page_url,
+        },
+        sort=[("created_at", DESCENDING)],
+    )
+    if doc is None:
+        return None
+    doc["id"] = str(doc.pop("_id"))
+    return doc
+
+
+def schedule_post_apply_recrawl(
+    *,
+    project_id: str,
+    created_by_user_id: str,
+    page_url: str,
+    base_url: str,
+    plan: str = "free",
+    applied_at: datetime | None = None,
+    delay_minutes: int = 10,
+    db: Optional[Database] = None,
+) -> dict[str, Any] | None:
+    normalized_page_url = normalize_seed_url(page_url)
+    if not normalized_page_url:
+        return None
+
+    active_job = find_active_crawl_job_for_project(project_id=project_id, db=db)
+    if active_job is not None:
+        queued = enqueue_url(
+            job_id=str(active_job["id"]),
+            project_id=project_id,
+            raw_url=normalized_page_url,
+            source="post_apply_recrawl",
+            depth=0,
+            params_policy=((active_job.get("config") or {}).get("params_policy") or {"mode": "allowlist", "allow_params": ["page", "p", "paged"], "pagination_max": 10}),
+            max_urls_total=int((active_job.get("config") or {}).get("max_urls_total") or 0) or None,
+            db=db,
+        )
+        if queued is not None:
+            return {"mode": "enqueued", "job_id": str(active_job["id"]), "page_url": normalized_page_url}
+
+    queued_job = find_queued_post_apply_recrawl_job(
+        project_id=project_id,
+        page_url=normalized_page_url,
+        db=db,
+    )
+    if queued_job is not None:
+        return {
+            "mode": "already_scheduled",
+            "job_id": str(queued_job["id"]),
+            "page_url": normalized_page_url,
+            "not_before_at": queued_job.get("not_before_at"),
+        }
+
+    trigger_at = applied_at or _utc_now()
+    not_before_at = trigger_at + timedelta(minutes=delay_minutes)
+    job = create_crawl_job(
+        project_id=project_id,
+        created_by_user_id=created_by_user_id,
+        plan=plan,
+        base_url=normalized_page_url or base_url,
+        payload={
+            "strategy": "HYBRID",
+            "max_urls_total": 1,
+            "max_depth": 0,
+            "concurrency": 1,
+            "source": "post_apply_recrawl",
+            "not_before_at": not_before_at,
+        },
+        db=db,
+    )
+    return {"mode": "scheduled", "job_id": str(job["id"]), "page_url": normalized_page_url, "not_before_at": not_before_at}
 
 
 def heartbeat_job(*, job_id: str, worker_id: str, db: Optional[Database] = None) -> bool:

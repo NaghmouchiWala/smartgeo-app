@@ -10,6 +10,7 @@ import { getExecutionTimeline, cancelScheduledExecution, type ExecutionTimelineE
 import { formatActionType } from "@/lib/constants"
 import { formatExecutionMessage, formatExecutionStatus } from "@/lib/execution-copy"
 import { RollbackDialog } from "./rollback-dialog"
+import { CompanionBadge, VisibleContentBadge, WritePolicyBadge } from "./write-policy-badge"
 import { useToast } from "@/hooks/use-toast"
 
 interface ExecutionTimelineProps {
@@ -153,6 +154,19 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0 }: Exe
                       </div>
                       
                       <h4 className="font-semibold text-sm mb-1">{formatActionType(event.action_type)}</h4>
+                      <div className="mb-2 flex flex-wrap items-center gap-2">
+                        {event.write_mode ? (
+                          <WritePolicyBadge mode={event.write_mode as "auto_safe" | "companion_enhanced" | "manual_review"} />
+                        ) : null}
+                        {event.write_provider ? <Badge variant="outline">{event.write_provider}</Badge> : null}
+                        {event.write_mode === "companion_enhanced" ? <CompanionBadge /> : null}
+                        {event.applies_to_visible_content ? <VisibleContentBadge /> : null}
+                      </div>
+                      {event.write_target ? (
+                        <div className="mb-2 text-xs text-muted-foreground">
+                          Target: <span className="font-mono">{event.write_target}</span>
+                        </div>
+                      ) : null}
                       {!pageId && (
                         <div className="text-xs text-muted-foreground truncate mb-2" title={event.url}>
                           {event.url}

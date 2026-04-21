@@ -14,9 +14,10 @@ import { CmsPreviewDrawer } from "@/components/cms-preview-drawer"
 
 interface CmsMappingsTableProps {
   projectId: string
+  refreshKey?: number
 }
 
-export function CmsMappingsTable({ projectId }: CmsMappingsTableProps) {
+export function CmsMappingsTable({ projectId, refreshKey = 0 }: CmsMappingsTableProps) {
   const { toast } = useToast()
   const [loading, setLoading] = useState(true)
   const [mappings, setMappings] = useState<CmsMapping[]>([])
@@ -46,7 +47,7 @@ export function CmsMappingsTable({ projectId }: CmsMappingsTableProps) {
 
   useEffect(() => {
     void loadMappings()
-  }, [loadMappings])
+  }, [loadMappings, refreshKey])
 
   const handlePreview = (pageId: string) => {
     setSelectedPageId(pageId)

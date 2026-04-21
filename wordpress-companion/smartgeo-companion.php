@@ -3,7 +3,7 @@
  * Plugin Name: SmartGEO Companion
  * Plugin URI: https://smartgeo.ai
  * Description: Companion plugin for SmartGEO. Renders approved FAQ blocks visibly on WordPress pages and injects matching FAQPage JSON-LD.
- * Version: 0.1.0
+ * Version: 0.2.0
  * Author: SmartGEO
  * License: GPL-2.0-or-later
  * Text Domain: smartgeo-companion
@@ -14,7 +14,7 @@ if (!defined('ABSPATH')) {
 }
 
 final class SmartGEO_Companion {
-    const VERSION = '0.1.0';
+    const VERSION = '0.2.0';
     const NAMESPACE = 'smartgeo/v1';
     const FAQ_ENABLED_META = '_seo_opt_faq_enabled';
     const FAQ_DATA_META = '_seo_opt_faq_data';
@@ -29,13 +29,18 @@ final class SmartGEO_Companion {
     }
 
     public static function capabilities() {
-        return array(
+        $capabilities = array(
             'companion_installed',
             'companion_faq_render',
             'companion_jsonld_render',
             'companion_meta_sync',
             'companion_media_hooks',
         );
+        if (self::supports_seo_routes()) {
+            $capabilities[] = 'companion_seo_read';
+            $capabilities[] = 'companion_seo_write';
+        }
+        return $capabilities;
     }
 
     public static function supported_resource_types() {
@@ -79,14 +84,32 @@ final class SmartGEO_Companion {
                 'permission_callback' => array(__CLASS__, 'can_edit_resource'),
             ),
         ));
+
+        register_rest_route(self::NAMESPACE, '/resources/(?P<resource_type>[a-z_]+)/(?P<resource_id>\d+)/seo', array(
+            array(
+                'methods' => 'GET',
+                'callback' => array(__CLASS__, 'handle_get_seo'),
+                'permission_callback' => array(__CLASS__, 'can_edit_resource'),
+            ),
+            array(
+                'methods' => 'POST',
+                'callback' => array(__CLASS__, 'handle_update_seo'),
+                'permission_callback' => array(__CLASS__, 'can_edit_resource'),
+            ),
+        ));
     }
 
     public static function handle_health() {
+        $provider = self::detect_seo_provider();
         return rest_ensure_response(array(
             'plugin' => 'smartgeo-companion',
             'version' => self::VERSION,
             'capabilities' => self::capabilities(),
             'supported_resource_types' => self::supported_resource_types(),
+            'seo_provider' => $provider,
+            'seo_provider_details' => array(
+                'supports_companion_seo' => self::supports_seo_provider($provider),
+            ),
         ));
     }
 
@@ -161,12 +184,129 @@ final class SmartGEO_Companion {
         return rest_ensure_response(self::get_faq_state($post_id));
     }
 
+    public static function handle_get_seo($request) {
+        $post_id = absint($request->get_param('resource_id'));
+        return rest_ensure_response(self::get_seo_state($post_id));
+    }
+
+    public static function handle_update_seo($request) {
+        $post_id = absint($request->get_param('resource_id'));
+        $payload = $request->get_json_params();
+        if (!is_array($payload)) {
+            return new WP_Error('smartgeo_invalid_payload', 'Invalid SEO payload.', array('status' => 400));
+        }
+
+        $provider = self::detect_seo_provider();
+        if (!self::supports_seo_provider($provider)) {
+            return new WP_Error(
+                'smartgeo_unsupported_seo_provider',
+                'This WordPress SEO setup is not yet supported for Companion SEO writes.',
+                array('status' => 409)
+            );
+        }
+
+        $keys = self::seo_meta_keys($provider);
+        if (empty($keys['title']) || empty($keys['description'])) {
+            return new WP_Error(
+                'smartgeo_missing_seo_keys',
+                'SEO meta keys could not be resolved for this provider.',
+                array('status' => 409)
+            );
+        }
+
+        $has_change = false;
+        if (array_key_exists('seo_title', $payload)) {
+            update_post_meta($post_id, $keys['title'], sanitize_text_field((string) $payload['seo_title']));
+            $has_change = true;
+        }
+        if (array_key_exists('meta_description', $payload)) {
+            update_post_meta($post_id, $keys['description'], sanitize_text_field((string) $payload['meta_description']));
+            $has_change = true;
+        }
+        if (!$has_change) {
+            return new WP_Error(
+                'smartgeo_empty_seo_update',
+                'No SEO fields were provided to update.',
+                array('status' => 400)
+            );
+        }
+
+        return rest_ensure_response(self::get_seo_state($post_id));
+    }
+
     private static function sanitize_resource_type($resource_type) {
         $resource_type = sanitize_key((string) $resource_type);
         if (!in_array($resource_type, self::supported_resource_types(), true)) {
             return '';
         }
         return $resource_type;
+    }
+
+    private static function detect_seo_provider() {
+        if (class_exists('WPSEO_Meta')) {
+            return 'yoast';
+        }
+        if (defined('RANK_MATH_VERSION') || class_exists('RankMath') || class_exists('RankMath\\Admin\\Admin_Helper')) {
+            return 'rankmath';
+        }
+        if (defined('SEOPRESS_VERSION') || function_exists('seopress_get_service')) {
+            return 'seopress';
+        }
+        if (defined('AIOSEO_VERSION') || class_exists('AIOSEO\\Plugin\\Common\\Main')) {
+            return 'aioseo';
+        }
+        return 'unknown';
+    }
+
+    private static function supports_seo_provider($provider) {
+        return in_array((string) $provider, array('yoast', 'rankmath'), true);
+    }
+
+    private static function supports_seo_routes() {
+        return self::supports_seo_provider(self::detect_seo_provider());
+    }
+
+    private static function seo_meta_keys($provider) {
+        if ($provider === 'yoast') {
+            return array(
+                'title' => '_yoast_wpseo_title',
+                'description' => '_yoast_wpseo_metadesc',
+            );
+        }
+        if ($provider === 'rankmath') {
+            return array(
+                'title' => 'rank_math_title',
+                'description' => 'rank_math_description',
+            );
+        }
+        return array(
+            'title' => '',
+            'description' => '',
+        );
+    }
+
+    private static function get_seo_state($post_id) {
+        $provider = self::detect_seo_provider();
+        $keys = self::seo_meta_keys($provider);
+        $post = get_post($post_id);
+        $post_title = $post ? (string) $post->post_title : '';
+        $seo_title = '';
+        $meta_description = '';
+
+        if (!empty($keys['title'])) {
+            $seo_title = (string) get_post_meta($post_id, $keys['title'], true);
+        }
+        if (!empty($keys['description'])) {
+            $meta_description = (string) get_post_meta($post_id, $keys['description'], true);
+        }
+
+        return array(
+            'provider' => $provider,
+            'supported' => self::supports_seo_provider($provider),
+            'seo_title' => $seo_title,
+            'meta_description' => $meta_description,
+            'post_title' => $post_title,
+        );
     }
 
     private static function sanitize_source($source) {

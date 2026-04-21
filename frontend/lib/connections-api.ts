@@ -72,6 +72,7 @@ export async function refreshCmsCompanion(projectId: string) {
 export async function syncCms(projectId: string) {
   return fetchJSON<CmsSyncResponse>(`/projects/${projectId}/cms/sync`, undefined, {
     method: "POST",
+    timeoutMs: 600_000,
   })
 }
 

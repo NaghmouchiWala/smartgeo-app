@@ -40,6 +40,7 @@ class CrawlJobResponse(BaseModel):
     updated_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    not_before_at: datetime | None = None
     cancel_requested_at: datetime | None = None
     failure_reason: str | None = None
 

@@ -25,6 +25,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { MeasuredImpactSummaryCard, type MeasuredImpactState } from "@/components/measured-impact-summary-card"
 import { SearchVisibilitySummaryCard, type SearchVisibilityState } from "@/components/search-visibility-summary-card"
+import type { PrioritizedActionsResponse } from "@/lib/action-types"
 
 interface Action {
   id: string
@@ -54,6 +55,16 @@ interface ActionsResponse {
 
 interface OverviewStats {
   seo_health_score: number
+  recommendation_metrics?: {
+    pending_actions: number
+    approved_actions: number
+    applied_actions: number
+    avg_priority_score: number
+  }
+  project_search_metrics?: {
+    total_clicks: number
+    total_impressions: number
+  }
   kpis: {
     pending_actions: number
     approved_actions: number
@@ -66,6 +77,17 @@ interface OverviewStats {
     date: string
     clicks: number
     impressions: number
+  }>
+  issues_by_type: Array<{
+    type: string
+    count: number
+  }>
+  quick_wins: Array<{
+    id: string
+    url: string
+    type: string
+    priority_score: number
+    potential_impact: string
   }>
   indexability_summary?: {
     blocked: number
@@ -100,9 +122,7 @@ export function DashboardOverviewTab({
   onActionClick?: (action: Action) => void
   refreshTrigger?: number
 }) {
-  const [proposedActions, setProposedActions] = useState<Action[]>([])
-  const [approvedActions, setApprovedActions] = useState<Action[]>([])
-  const [appliedActions, setAppliedActions] = useState<Action[]>([])
+  const [topActions, setTopActions] = useState<Action[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selectedTypeFilter, setSelectedTypeFilter] = useState<string | null>(null)
@@ -114,31 +134,30 @@ export function DashboardOverviewTab({
         setLoading(true)
         setError(null)
 
-        const [scopedAllRes, overviewRes] = await Promise.all([
-          fetchJSON<ActionsResponse>(
+        const [topActionsRes, overviewRes] = await Promise.all([
+          fetchJSON<PrioritizedActionsResponse>(
             `/projects/${projectId}/actions/prioritized`,
             {
-              status: "ALL",
-              limit: 2000,
+              status: "PROPOSED",
+              limit: 10,
               offset: 0,
+              scan_scope: "latest_completed",
+              ...(selectedTypeFilter ? { action_type: selectedTypeFilter } : {}),
             },
           ),
           fetchJSON<OverviewStats>(
             `/projects/${projectId}/stats/overview`,
           ),
         ])
-        if (scopedAllRes.error) {
-          throw new Error(scopedAllRes.error)
+        if (topActionsRes.error) {
+          throw new Error(topActionsRes.error)
         }
 
         if (!overviewRes.error && overviewRes.data) {
           setOverviewStats(overviewRes.data)
         }
 
-        const allItems = scopedAllRes.data?.items || []
-        setProposedActions(allItems.filter((item) => item.status === "PROPOSED"))
-        setApprovedActions(allItems.filter((item) => item.status === "APPROVED"))
-        setAppliedActions(allItems.filter((item) => item.status === "APPLIED"))
+        setTopActions(topActionsRes.data?.items || [])
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to load actions")
       } finally {
@@ -147,25 +166,17 @@ export function DashboardOverviewTab({
     }
 
     void loadActions()
-  }, [projectId, refreshTrigger])
+  }, [projectId, refreshTrigger, selectedTypeFilter])
 
-  const allActions = useMemo(
-    () =>
-      [...proposedActions, ...approvedActions, ...appliedActions].map((action) => ({
-        ...action,
-        priority_score: Number(action.priority_score) || 0,
-      })),
-    [approvedActions, appliedActions, proposedActions],
-  )
-
-  const avgPriority =
-    allActions.length > 0
-      ? Math.round(allActions.reduce((sum, action) => sum + action.priority_score, 0) / allActions.length)
-      : 0
-
-  const pagesCovered = new Set(allActions.map((action) => action.page_id)).size
-  const totalClicks = overviewStats?.kpis.total_clicks ?? 0
-  const totalImpressions = overviewStats?.kpis.total_impressions ?? 0
+  const recommendationMetrics = overviewStats?.recommendation_metrics ?? overviewStats?.kpis
+  const projectSearchMetrics = overviewStats?.project_search_metrics ?? overviewStats?.kpis
+  const proposedCount = recommendationMetrics?.pending_actions ?? 0
+  const approvedCount = recommendationMetrics?.approved_actions ?? 0
+  const appliedCount = recommendationMetrics?.applied_actions ?? 0
+  const allActionsCount = proposedCount + approvedCount + appliedCount
+  const avgPriority = recommendationMetrics?.avg_priority_score ?? 0
+  const totalClicks = projectSearchMetrics?.total_clicks ?? 0
+  const totalImpressions = projectSearchMetrics?.total_impressions ?? 0
 
   const healthScore = overviewStats?.seo_health_score ?? 0
   const healthScoreLoaded = overviewStats !== null
@@ -193,67 +204,25 @@ export function DashboardOverviewTab({
     }))
   }, [overviewStats])
 
-  const priorityDistribution = useMemo(
-    () => [
-      { range: "0-10", count: allActions.filter((action) => action.priority_score < 10).length },
-      {
-        range: "10-20",
-        count: allActions.filter((action) => action.priority_score >= 10 && action.priority_score < 20).length,
-      },
-      {
-        range: "20-40",
-        count: allActions.filter((action) => action.priority_score >= 20 && action.priority_score < 40).length,
-      },
-      {
-        range: "40-60",
-        count: allActions.filter((action) => action.priority_score >= 40 && action.priority_score < 60).length,
-      },
-      {
-        range: "60-80",
-        count: allActions.filter((action) => action.priority_score >= 60 && action.priority_score < 80).length,
-      },
-      { range: "80-100", count: allActions.filter((action) => action.priority_score >= 80).length },
-    ],
-    [allActions],
-  )
-
   const actionsByType = useMemo(() => {
-    const typeMap = new Map<string, number>()
-    allActions.forEach((action) => {
-      typeMap.set(action.type, (typeMap.get(action.type) || 0) + 1)
-    })
-
-    return Array.from(typeMap.entries())
-      .map(([type, count]) => ({ type, label: formatActionType(type), count }))
+    return (overviewStats?.issues_by_type || [])
+      .map((entry) => ({ type: entry.type, label: formatActionType(entry.type), count: entry.count }))
       .sort((a, b) => b.count - a.count)
       .slice(0, 5)
-  }, [allActions])
+  }, [overviewStats?.issues_by_type])
 
-  const maxPriorityCount = Math.max(2, ...priorityDistribution.map((distribution) => distribution.count), 1) + 1
   const maxTypeCount = Math.max(2, ...actionsByType.map((type) => type.count), 1) + 1
 
   const makeIntTicks = (max: number) => Array.from({ length: max + 1 }, (_, i) => i)
 
-  const priorityTicks = makeIntTicks(maxPriorityCount)
   const typeTicks = makeIntTicks(maxTypeCount)
 
-  const topActions = useMemo(
-    () => [...proposedActions].sort((a, b) => b.priority_score - a.priority_score).slice(0, 10),
-    [proposedActions],
-  )
+  const displayedTopActions = topActions
 
-  const displayedTopActions = useMemo(() => {
-    if (!selectedTypeFilter) {
-      return topActions
-    }
-    return topActions.filter((action) => action.type === selectedTypeFilter)
-  }, [selectedTypeFilter, topActions])
-
-  const concentrationCount = priorityDistribution
-    .filter((distribution) => distribution.range === "20-40" || distribution.range === "40-60")
-    .reduce((sum, distribution) => sum + distribution.count, 0)
-
-  const concentrationRate = allActions.length > 0 ? Math.round((concentrationCount / allActions.length) * 100) : 0
+  const totalTypeCount = actionsByType.reduce((sum, actionType) => sum + actionType.count, 0)
+  const concentrationRate = totalTypeCount > 0 && actionsByType[0]
+    ? Math.round((actionsByType[0].count / totalTypeCount) * 100)
+    : 0
   const topTypeLabel = actionsByType[0]?.label ?? "-"
 
   if (error) {
@@ -376,7 +345,7 @@ export function DashboardOverviewTab({
                 <Zap className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{proposedActions.length}</div>
+                <div className="text-3xl font-bold font-data">{proposedCount}</div>
                 <p className="text-xs text-muted-foreground">Waiting for your approval</p>
               </CardContent>
             </Card>
@@ -399,7 +368,7 @@ export function DashboardOverviewTab({
                 <CheckCircle2 className="h-4 w-4 text-green-600" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{approvedActions.length}</div>
+                <div className="text-3xl font-bold font-data">{approvedCount}</div>
                 <p className="text-xs text-muted-foreground">Validated and ready to push live</p>
               </CardContent>
             </Card>
@@ -422,7 +391,7 @@ export function DashboardOverviewTab({
                 <TrendingUp className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{appliedActions.length}</div>
+                <div className="text-3xl font-bold font-data">{appliedCount}</div>
                 <p className="text-xs text-muted-foreground">Already live on your site</p>
               </CardContent>
             </Card>
@@ -441,7 +410,7 @@ export function DashboardOverviewTab({
                         <Info className="h-3.5 w-3.5 cursor-help text-muted-foreground/50 hover:text-muted-foreground" />
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p className="w-50 text-xs">Estimated monthly clicks from pages that will be improved by these actions.</p>
+                        <p className="w-50 text-xs">Project-level search clicks from the connected GSC dataset.</p>
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
@@ -450,7 +419,7 @@ export function DashboardOverviewTab({
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold font-data">{totalClicks.toLocaleString()}</div>
-                <p className="text-xs text-muted-foreground">Traffic tied to these recommendations</p>
+                <p className="text-xs text-muted-foreground">Project-wide search clicks</p>
               </CardContent>
             </Card>
 
@@ -464,7 +433,7 @@ export function DashboardOverviewTab({
                         <Info className="h-3.5 w-3.5 cursor-help text-muted-foreground/50 hover:text-muted-foreground" />
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p className="w-50 text-xs">Total search impressions for pages affected by these recommendations.</p>
+                        <p className="w-50 text-xs">Project-level search impressions from the connected GSC dataset.</p>
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
@@ -473,21 +442,21 @@ export function DashboardOverviewTab({
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold font-data">{totalImpressions.toLocaleString()}</div>
-                <p className="text-xs text-muted-foreground">Search exposure on impacted pages</p>
+                <p className="text-xs text-muted-foreground">Project-wide search impressions</p>
               </CardContent>
             </Card>
 
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <div className="flex items-center gap-2">
-                  <CardTitle className="text-sm font-medium">Pages Impacted</CardTitle>
+                  <CardTitle className="text-sm font-medium">Average Impact</CardTitle>
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <Info className="h-3.5 w-3.5 cursor-help text-muted-foreground/50 hover:text-muted-foreground" />
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p className="w-50 text-xs">Number of unique pages that will be improved if all recommendations are applied.</p>
+                        <p className="w-50 text-xs">Average recommendation priority score across the current latest-scan recommendation set.</p>
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
@@ -495,8 +464,8 @@ export function DashboardOverviewTab({
                 <FileText className="h-4 w-4 text-primary" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{pagesCovered}</div>
-                <p className="text-xs text-muted-foreground">Average impact score: <span className="font-data">{avgPriority}</span></p>
+                <div className="text-3xl font-bold font-data">{avgPriority}</div>
+                <p className="text-xs text-muted-foreground">Average priority score across current recommendations</p>
               </CardContent>
             </Card>
           </>
@@ -519,7 +488,7 @@ export function DashboardOverviewTab({
           <CardContent className="pt-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="grid gap-1 text-sm">
-                <p className="font-medium">{concentrationRate}% of recommendations are medium impact (20-60)</p>
+                <p className="font-medium">{concentrationRate}% of recommendations are in the leading fix category</p>
                 <p className="text-muted-foreground">
                   Main opportunity type: <span className="font-medium text-foreground">{topTypeLabel}</span>
                 </p>
@@ -633,7 +602,7 @@ export function DashboardOverviewTab({
           ) : displayedTopActions.length === 0 ? (
             <div className="rounded-md border border-border bg-muted/20 p-4 text-sm text-muted-foreground">
               {selectedTypeFilter
-                ? `No opportunities of type "${formatActionType(selectedTypeFilter)}" found.`
+                ? `No opportunities of type "${formatActionType(selectedTypeFilter)}" were returned for the latest scan.`
                 : "No opportunities yet. Run a site scan to generate recommendations."}
             </div>
           ) : (
@@ -684,29 +653,29 @@ export function DashboardOverviewTab({
             <div className="space-y-1.5">
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">To review</span>
-                <span className="font-semibold">{proposedActions.length}</span>
+                <span className="font-semibold">{proposedCount}</span>
               </div>
-              <Progress value={allActions.length > 0 ? (proposedActions.length / allActions.length) * 100 : 0} className="h-2" />
+              <Progress value={allActionsCount > 0 ? (proposedCount / allActionsCount) * 100 : 0} className="h-2" />
             </div>
             <div className="space-y-1.5">
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">Ready to publish</span>
-                <span className="font-semibold">{approvedActions.length}</span>
+                <span className="font-semibold">{approvedCount}</span>
               </div>
-              <Progress value={allActions.length > 0 ? (approvedActions.length / allActions.length) * 100 : 0} className="h-2" />
+              <Progress value={allActionsCount > 0 ? (approvedCount / allActionsCount) * 100 : 0} className="h-2" />
             </div>
             <div className="space-y-1.5">
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">Published</span>
-                <span className="font-semibold">{appliedActions.length}</span>
+                <span className="font-semibold">{appliedCount}</span>
               </div>
-              <Progress value={allActions.length > 0 ? (appliedActions.length / allActions.length) * 100 : 0} className="h-2" />
+              <Progress value={allActionsCount > 0 ? (appliedCount / allActionsCount) * 100 : 0} className="h-2" />
             </div>
 
             <div className="border-t border-border pt-2">
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">Total recommendations</span>
-                <span className="font-bold">{allActions.length}</span>
+                <span className="font-bold">{allActionsCount}</span>
               </div>
             </div>
           </CardContent>

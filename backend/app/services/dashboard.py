@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
+from time import perf_counter
 from typing import Any, Literal, Optional
 from urllib.parse import urlparse
 
@@ -10,6 +11,7 @@ from pymongo.collection import Collection
 from pymongo.database import Database
 
 from app.services.actions import (
+    SCAN_SCOPE_LATEST_COMPLETED,
     STATUS_APPLIED,
     STATUS_APPROVED,
     STATUS_PROPOSED,
@@ -19,7 +21,10 @@ from app.services.actions import (
 from app.services.impact_summary_service import get_overview_measured_impact_state
 from app.services.mongo import get_db
 from app.services.search_visibility_service import get_overview_search_visibility_state
-from app.services.utils import parse_datetime_or, updated_at_sort_key, utc_now, validate_object_id
+from app.services.utils import get_logger, parse_datetime_or, updated_at_sort_key, utc_now, validate_object_id
+
+
+logger = get_logger(__name__)
 
 
 def _db(db: Optional[Database] = None) -> Database:
@@ -68,6 +73,23 @@ def _derive_title(url: str) -> str:
     return cleaned.capitalize() if cleaned else (parsed.hostname or url)
 
 
+def _build_search_token_match(query: str) -> dict[str, Any] | None:
+    tokens = [token for token in re.split(r"\s+", query.strip()) if token]
+    if not tokens:
+        return None
+    return {
+        "$and": [
+            {
+                "$or": [
+                    {"url": {"$regex": re.escape(token), "$options": "i"}},
+                    {"title": {"$regex": re.escape(token), "$options": "i"}},
+                ]
+            }
+            for token in tokens
+        ]
+    }
+
+
 def _score_from_status_code(status_code: Any) -> int:
     if not isinstance(status_code, int):
         return 60
@@ -90,35 +112,6 @@ def _health_status(score: int) -> Literal["good", "warning", "critical"]:
     return "critical"
 
 
-def _priority_sort_key(action: dict[str, Any]) -> tuple[float, datetime]:
-    return (
-        float(action.get("priority_score") or 0),
-        updated_at_sort_key(action.get("updated_at")),
-    )
-
-
-def _load_prioritized_actions(
-    *,
-    project_id: str,
-    statuses: list[str],
-    db: Optional[Database] = None,
-    limit_per_status: int = 1000,
-) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    for status in statuses:
-        items.extend(
-            list_actions_with_priority(
-                project_id=project_id,
-                status=status,
-                limit=limit_per_status,
-                offset=0,
-                db=db,
-            )
-        )
-    items.sort(key=_priority_sort_key, reverse=True)
-    return items
-
-
 def get_project_pages_snapshot(
     *,
     project_id: str,
@@ -130,99 +123,258 @@ def get_project_pages_snapshot(
     db: Optional[Database] = None,
 ) -> dict[str, Any]:
     validate_object_id(project_id, "project_id")
-    page_query: dict[str, Any] = {"project_id": project_id}
-    if search:
-        page_query["url"] = {"$regex": re.escape(search), "$options": "i"}
-
-    raw_pages = list(_pages_col(db).find(page_query, {"html": 0}))
-    if not raw_pages:
-        return {"items": [], "total": 0}
-
-    page_ids = [str(doc["_id"]) for doc in raw_pages]
-
-    audits_map: dict[str, dict[str, Any]] = {
-        audit.get("page_id"): audit
-        for audit in _audits_col(db).find(
-            {"project_id": project_id, "page_id": {"$in": page_ids}},
-            {"page_id": 1, "score": 1, "issues": 1},
-        )
+    fallback_score_expr: dict[str, Any] = {
+        "$switch": {
+            "branches": [
+                {
+                    "case": {
+                        "$and": [
+                            {"$gte": [{"$ifNull": ["$status_code", -1]}, 200]},
+                            {"$lt": [{"$ifNull": ["$status_code", -1]}, 300]},
+                        ]
+                    },
+                    "then": 80,
+                },
+                {
+                    "case": {
+                        "$and": [
+                            {"$gte": [{"$ifNull": ["$status_code", -1]}, 300]},
+                            {"$lt": [{"$ifNull": ["$status_code", -1]}, 400]},
+                        ]
+                    },
+                    "then": 70,
+                },
+                {
+                    "case": {
+                        "$and": [
+                            {"$gte": [{"$ifNull": ["$status_code", -1]}, 400]},
+                            {"$lt": [{"$ifNull": ["$status_code", -1]}, 500]},
+                        ]
+                    },
+                    "then": 45,
+                },
+                {
+                    "case": {"$gte": [{"$ifNull": ["$status_code", -1]}, 500]},
+                    "then": 35,
+                },
+            ],
+            "default": 60,
+        }
     }
-
-    features_map: dict[str, str] = {}
-    for feature in _features_col(db).find(
-        {"project_id": project_id, "page_id": {"$in": page_ids}},
-        {"page_id": 1, "title": 1},
-    ):
-        title = feature.get("title")
-        if isinstance(title, str) and title.strip():
-            features_map[feature.get("page_id")] = title.strip()
-
-    gsc_map: dict[str, dict[str, Any]] = {
-        metrics.get("page_id"): metrics
-        for metrics in _gsc_latest_col(db).find(
-            {"project_id": project_id, "page_id": {"$in": page_ids}},
-            {"page_id": 1, "clicks": 1, "impressions": 1, "position": 1},
-        )
-    }
-
-    proposed_counts: Counter[str] = Counter()
-    pipeline = [
-        {"$match": {"project_id": project_id, "status": STATUS_PROPOSED, "page_id": {"$in": page_ids}}},
-        {"$group": {"_id": "$page_id", "count": {"$sum": 1}}},
+    base_pipeline: list[dict[str, Any]] = [
+        {"$match": {"project_id": project_id}},
+        {
+            "$project": {
+                "project_id": 1,
+                "url": 1,
+                "status_code": 1,
+                "updated_at": 1,
+                "created_at": 1,
+            }
+        },
+        {"$addFields": {"page_id": {"$toString": "$_id"}}},
+        {
+            "$lookup": {
+                "from": "page_features",
+                "let": {"page_id": "$page_id"},
+                "pipeline": [
+                    {
+                        "$match": {
+                            "project_id": project_id,
+                            "$expr": {"$eq": ["$page_id", "$$page_id"]},
+                        }
+                    },
+                    {"$project": {"title": 1, "_id": 0}},
+                    {"$limit": 1},
+                ],
+                "as": "feature_docs",
+            }
+        },
+        {
+            "$lookup": {
+                "from": "page_audits",
+                "let": {"page_id": "$page_id"},
+                "pipeline": [
+                    {
+                        "$match": {
+                            "project_id": project_id,
+                            "$expr": {"$eq": ["$page_id", "$$page_id"]},
+                        }
+                    },
+                    {"$project": {"score": 1, "issues": 1, "_id": 0}},
+                    {"$limit": 1},
+                ],
+                "as": "audit_docs",
+            }
+        },
+        {
+            "$lookup": {
+                "from": "gsc_metrics_latest",
+                "let": {"page_id": "$page_id"},
+                "pipeline": [
+                    {
+                        "$match": {
+                            "project_id": project_id,
+                            "$expr": {"$eq": ["$page_id", "$$page_id"]},
+                        }
+                    },
+                    {"$project": {"clicks": 1, "impressions": 1, "position": 1, "_id": 0}},
+                    {"$limit": 1},
+                ],
+                "as": "gsc_docs",
+            }
+        },
+        {
+            "$lookup": {
+                "from": "actions",
+                "let": {"page_id": "$page_id"},
+                "pipeline": [
+                    {
+                        "$match": {
+                            "project_id": project_id,
+                            "status": STATUS_PROPOSED,
+                            "$expr": {"$eq": ["$page_id", "$$page_id"]},
+                        }
+                    },
+                    {"$count": "count"},
+                ],
+                "as": "proposed_docs",
+            }
+        },
+        {
+            "$addFields": {
+                "feature_title": {"$ifNull": [{"$arrayElemAt": ["$feature_docs.title", 0]}, ""]},
+                "audit_doc": {"$ifNull": [{"$arrayElemAt": ["$audit_docs", 0]}, {}]},
+                "gsc_doc": {"$ifNull": [{"$arrayElemAt": ["$gsc_docs", 0]}, {}]},
+                "proposed_count": {"$ifNull": [{"$arrayElemAt": ["$proposed_docs.count", 0]}, 0]},
+            }
+        },
+        {
+            "$addFields": {
+                "title": "$feature_title",
+                "seo_score": {"$toInt": {"$round": [{"$ifNull": ["$audit_doc.score", fallback_score_expr]}, 0]}},
+                "issues_count": {
+                    "$cond": [
+                        {"$isArray": "$audit_doc.issues"},
+                        {"$size": "$audit_doc.issues"},
+                        "$proposed_count",
+                    ]
+                },
+                "last_crawled": {"$ifNull": ["$updated_at", "$created_at"]},
+                "clicks": {"$toInt": {"$ifNull": ["$gsc_doc.clicks", 0]}},
+                "impressions": {"$toInt": {"$ifNull": ["$gsc_doc.impressions", 0]}},
+                "position": {"$ifNull": ["$gsc_doc.position", 0.0]},
+            }
+        },
     ]
-    for row in _actions_col(db).aggregate(pipeline):
-        proposed_counts[row["_id"]] = int(row.get("count", 0))
 
-    enriched: list[dict[str, Any]] = []
-    for page_doc in raw_pages:
-        page_id = str(page_doc["_id"])
-        audit_doc = audits_map.get(page_id, {})
-        gsc_doc = gsc_map.get(page_id, {})
-
-        score = int(round(float(audit_doc.get("score") or _score_from_status_code(page_doc.get("status_code")))))
-        issues = audit_doc.get("issues")
-        issues_count = len(issues) if isinstance(issues, list) else int(proposed_counts.get(page_id, 0))
-
-        clicks = int(float(gsc_doc.get("clicks") or 0))
-        impressions = int(float(gsc_doc.get("impressions") or 0))
-        position_raw = gsc_doc.get("position")
-        position = float(position_raw) if isinstance(position_raw, (float, int)) else 0.0
-
-        enriched.append(
+    query = (search or "").strip()
+    search_match = _build_search_token_match(query)
+    if search_match:
+        base_pipeline.append(
             {
-                "id": page_id,
-                "url": page_doc.get("url", ""),
-                "title": features_map.get(page_id) or _derive_title(page_doc.get("url", "")),
-                "seo_score": score,
-                "health_status": _health_status(score),
-                "issues_count": issues_count,
-                "last_crawled": page_doc.get("updated_at") or page_doc.get("created_at"),
-                "clicks": clicks,
-                "impressions": impressions,
-                "position": round(position, 2),
+                "$match": search_match
             }
         )
 
     reverse = order.lower() != "asc"
     sort_key = sort_by.lower()
     if sort_key == "url":
-        enriched.sort(key=lambda item: str(item.get("url", "")).lower(), reverse=reverse)
+        sort_spec: dict[str, int] = {"url": -1 if reverse else 1, "_id": 1}
     elif sort_key in {"score", "seo_score"}:
-        enriched.sort(key=lambda item: int(item.get("seo_score", 0)), reverse=reverse)
+        sort_spec = {"seo_score": -1 if reverse else 1, "url": 1}
     elif sort_key == "clicks":
-        enriched.sort(key=lambda item: int(item.get("clicks", 0)), reverse=reverse)
+        sort_spec = {"clicks": -1 if reverse else 1, "url": 1}
     elif sort_key == "impressions":
-        enriched.sort(key=lambda item: int(item.get("impressions", 0)), reverse=reverse)
+        sort_spec = {"impressions": -1 if reverse else 1, "url": 1}
     elif sort_key == "position":
-        enriched.sort(key=lambda item: float(item.get("position", 0.0)), reverse=reverse)
+        sort_spec = {"position": -1 if reverse else 1, "url": 1}
     elif sort_key == "issues_count":
-        enriched.sort(key=lambda item: int(item.get("issues_count", 0)), reverse=reverse)
+        sort_spec = {"issues_count": -1 if reverse else 1, "url": 1}
     else:
-        enriched.sort(key=lambda item: parse_datetime_or(item.get("last_crawled"), utc_now()), reverse=reverse)
+        sort_spec = {"last_crawled": -1 if reverse else 1, "url": 1}
 
-    total = len(enriched)
-    paged = enriched[offset : offset + limit]
-    return {"items": paged, "total": total}
+    pipeline = list(base_pipeline)
+    pipeline.append(
+        {
+            "$facet": {
+                "items": [
+                    {"$sort": sort_spec},
+                    {"$skip": max(offset, 0)},
+                    {"$limit": max(limit, 0)},
+                    {
+                        "$project": {
+                            "id": "$page_id",
+                            "url": 1,
+                            "title": 1,
+                            "seo_score": 1,
+                            "issues_count": 1,
+                            "last_crawled": 1,
+                            "clicks": 1,
+                            "impressions": 1,
+                            "position": 1,
+                        }
+                    },
+                ],
+                "total": [{"$count": "count"}],
+                "summary": [
+                    {
+                        "$group": {
+                            "_id": None,
+                            "healthy": {"$sum": {"$cond": [{"$gte": ["$seo_score", 80]}, 1, 0]}},
+                            "needs_attention": {
+                                "$sum": {
+                                    "$cond": [
+                                        {"$and": [{"$gte": ["$seo_score", 60]}, {"$lt": ["$seo_score", 80]}]},
+                                        1,
+                                        0,
+                                    ]
+                                }
+                            },
+                            "urgent": {"$sum": {"$cond": [{"$lt": ["$seo_score", 60]}, 1, 0]}},
+                        }
+                    }
+                ],
+            }
+        }
+    )
+    snapshot = list(_pages_col(db).aggregate(pipeline))
+    bucket = snapshot[0] if snapshot else {}
+    raw_items = list(bucket.get("items") or [])
+    total = int(((bucket.get("total") or [{}])[0]).get("count") or 0)
+    summary_row = (bucket.get("summary") or [{}])[0]
+    paged = []
+    for item in raw_items:
+        score = int(item.get("seo_score") or 0)
+        url = str(item.get("url") or "")
+        position_raw = item.get("position")
+        position = float(position_raw) if isinstance(position_raw, (float, int)) else 0.0
+        title = str(item.get("title") or "").strip() or _derive_title(url)
+        paged.append(
+            {
+                "id": str(item.get("id") or ""),
+                "url": url,
+                "title": title,
+                "seo_score": score,
+                "health_status": _health_status(score),
+                "issues_count": int(item.get("issues_count") or 0),
+                "last_crawled": item.get("last_crawled"),
+                "clicks": int(item.get("clicks") or 0),
+                "impressions": int(item.get("impressions") or 0),
+                "position": round(position, 2),
+            }
+        )
+    return {
+        "items": paged,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "summary": {
+            "healthy": int(summary_row.get("healthy") or 0),
+            "needs_attention": int(summary_row.get("needs_attention") or 0),
+            "urgent": int(summary_row.get("urgent") or 0),
+        },
+    }
 
 
 def get_project_overview_stats(
@@ -232,26 +384,35 @@ def get_project_overview_stats(
 ) -> dict[str, Any]:
     validate_object_id(project_id, "project_id")
     actions_col = _actions_col(db)
+    overview_started = perf_counter()
+    latest_scan_match = _latest_completed_scan_action_match(project_id=project_id, db=db)
 
-    pending_actions = actions_col.count_documents({"project_id": project_id, "status": STATUS_PROPOSED})
-    approved_actions = actions_col.count_documents({"project_id": project_id, "status": STATUS_APPROVED})
-    applied_actions = actions_col.count_documents({"project_id": project_id, "status": STATUS_APPLIED})
-    total_actions = actions_col.count_documents({"project_id": project_id})
-
-    prioritized = _load_prioritized_actions(
-        project_id=project_id,
-        statuses=[STATUS_PROPOSED, STATUS_APPROVED, STATUS_APPLIED, STATUS_REJECTED],
-        db=db,
-        limit_per_status=1000,
-    )
-    proposed_prioritized = [item for item in prioritized if item.get("status") == STATUS_PROPOSED]
+    pending_actions = actions_col.count_documents({**latest_scan_match, "status": STATUS_PROPOSED})
+    approved_actions = actions_col.count_documents({**latest_scan_match, "status": STATUS_APPROVED})
+    applied_actions = actions_col.count_documents({**latest_scan_match, "status": STATUS_APPLIED})
+    total_actions = actions_col.count_documents(latest_scan_match)
 
     gsc_latest = list(_gsc_latest_col(db).find({"project_id": project_id}, {"clicks": 1, "impressions": 1}))
     total_clicks = int(sum(float(item.get("clicks") or 0) for item in gsc_latest))
     total_impressions = int(sum(float(item.get("impressions") or 0) for item in gsc_latest))
+
+    # Single enrichment pass: load 25 items for avg_priority, slice top-5 for the widget.
+    # Previously this was two separate list_actions_with_priority calls (limit=5 + limit=25),
+    # each triggering a full enrichment + scoring pass.
+    priority_items, _, _ = list_actions_with_priority(
+        project_id=project_id,
+        status=STATUS_PROPOSED,
+        limit=25,
+        offset=0,
+        scan_scope=SCAN_SCOPE_LATEST_COMPLETED,
+        db=db,
+    )
+    quick_win_items = priority_items[:5]
     avg_priority_score = (
-        round(sum(float(item.get("priority_score") or 0) for item in prioritized) / len(prioritized))
-        if prioritized
+        round(
+            sum(float(item.get("priority_score") or 0) for item in priority_items) / len(priority_items)
+        )
+        if priority_items
         else 0
     )
 
@@ -287,14 +448,19 @@ def get_project_overview_stats(
         for day_key in day_keys
     ]
 
-    issues_counter = Counter(item.get("type", "UNKNOWN") for item in proposed_prioritized)
+    issue_type_pipeline = [
+        {"$match": {**latest_scan_match, "status": STATUS_PROPOSED}},
+        {"$group": {"_id": "$type", "count": {"$sum": 1}}},
+        {"$sort": {"count": -1}},
+        {"$limit": 8},
+    ]
     issues_by_type = [
-        {"type": issue_type, "count": count}
-        for issue_type, count in issues_counter.most_common(8)
+        {"type": str(item.get("_id") or "UNKNOWN"), "count": int(item.get("count") or 0)}
+        for item in actions_col.aggregate(issue_type_pipeline)
     ]
 
     quick_wins = []
-    for action in proposed_prioritized[:5]:
+    for action in quick_win_items:
         score = float(action.get("priority_score") or 0)
         if score >= 80:
             impact = "High click-through improvement"
@@ -312,7 +478,7 @@ def get_project_overview_stats(
             }
         )
 
-    return {
+    payload = {
         "seo_health_score": seo_health_score,
         "kpis": {
             "pending_actions": pending_actions,
@@ -322,12 +488,55 @@ def get_project_overview_stats(
             "total_impressions": total_impressions,
             "avg_priority_score": avg_priority_score,
         },
+        "recommendation_metrics": {
+            "pending_actions": pending_actions,
+            "approved_actions": approved_actions,
+            "applied_actions": applied_actions,
+            "avg_priority_score": avg_priority_score,
+        },
+        "project_search_metrics": {
+            "total_clicks": total_clicks,
+            "total_impressions": total_impressions,
+        },
         "traffic_trend": traffic_trend,
         "issues_by_type": issues_by_type,
         "quick_wins": quick_wins,
         "indexability_summary": indexability_summary,
         "measured_impact": get_overview_measured_impact_state(project_id=project_id, db=db),
         "search_visibility": get_overview_search_visibility_state(project_id=project_id, db=db),
+    }
+    logger.info(
+        "overview_stats project_id=%s timings_ms=%s",
+        project_id,
+        {"total": round((perf_counter() - overview_started) * 1000, 2)},
+    )
+    return payload
+
+
+def _latest_completed_scan_action_match(
+    *,
+    project_id: str,
+    db: Optional[Database] = None,
+) -> dict[str, Any]:
+    try:
+        latest_job = _crawl_jobs_col(db).find_one(
+            {
+                "project_id": project_id,
+                "status": "DONE",
+                "stats.actions_created": {"$gt": 0},
+            },
+            {"finished_at": 1, "updated_at": 1},
+            sort=[("finished_at", -1), ("updated_at", -1)],
+        )
+    except Exception:
+        logger.warning("latest_completed_scan_lookup_failed project_id=%s", project_id, exc_info=True)
+        return {"project_id": project_id}
+    if latest_job is None:
+        return {"project_id": project_id}
+    return {
+        "project_id": project_id,
+        "source_job_id": str(latest_job["_id"]),
+        "superseded_by_job_id": {"$exists": False},
     }
 
 
@@ -606,7 +815,20 @@ def get_project_audit_summary(
     db: Optional[Database] = None,
 ) -> dict[str, Any]:
     validate_object_id(project_id, "project_id")
-    audits = list(_audits_col(db).find({"project_id": project_id}, {"page_id": 1, "score": 1, "issues": 1, "indexability_status": 1}))
+    audits = list(
+        _audits_col(db).find(
+            {"project_id": project_id},
+            {
+                "page_id": 1,
+                "score": 1,
+                "issues": 1,
+                "indexability_status": 1,
+                "action_candidates_total": 1,
+                "action_surfaced_total": 1,
+                "action_suppressed_total": 1,
+            },
+        )
+    )
     if not audits:
         return {
             "audit_score": 0,
@@ -619,6 +841,9 @@ def get_project_audit_summary(
             ],
             "issue_details": [],
             "indexability_summary": {"blocked": 0, "at_risk": 0, "indexable": 0},
+            "action_candidates_total": 0,
+            "action_surfaced_total": 0,
+            "action_suppressed_total": 0,
         }
 
     scores = [int(round(float(item.get("score") or 0))) for item in audits]
@@ -674,6 +899,11 @@ def get_project_audit_summary(
     )
 
     indexability_summary = _summarize_indexability(audits)
+    action_candidates_total = sum(int(audit.get("action_candidates_total") or 0) for audit in audits)
+    action_surfaced_total = sum(int(audit.get("action_surfaced_total") or 0) for audit in audits)
+    action_suppressed_total = sum(int(audit.get("action_suppressed_total") or 0) for audit in audits)
+    action_filtered_by_config_total = sum(int(audit.get("action_filtered_by_config_total") or 0) for audit in audits)
+    action_filtered_by_payload_total = sum(int(audit.get("action_filtered_by_payload_total") or 0) for audit in audits)
 
     return {
         "audit_score": int(audit_score),
@@ -686,6 +916,11 @@ def get_project_audit_summary(
         ],
         "issue_details": issue_details[:50],
         "indexability_summary": indexability_summary,
+        "action_candidates_total": int(action_candidates_total),
+        "action_surfaced_total": int(action_surfaced_total),
+        "action_suppressed_total": int(action_suppressed_total),
+        "action_filtered_by_config_total": int(action_filtered_by_config_total),
+        "action_filtered_by_payload_total": int(action_filtered_by_payload_total),
     }
 
 

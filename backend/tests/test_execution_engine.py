@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from bson import ObjectId
@@ -169,6 +170,8 @@ def _insert_action(
     action_type: str = "UPDATE_TITLE",
     status: str = "APPROVED",
     proposed: str = "Better Title",
+    needs_reaudit: bool = False,
+    engine_version: str | None = None,
 ) -> str:
     now = datetime.now(timezone.utc)
     db = get_db()
@@ -182,6 +185,8 @@ def _insert_action(
             "type": action_type,
             "status": status,
             "payload": {"current": "Old", "proposed": proposed},
+            "needs_reaudit": needs_reaudit,
+            "engine_version": engine_version or "2.4",
             "created_at": now,
             "updated_at": now,
         }
@@ -212,7 +217,7 @@ def _build_engine(
 
 
 @pytest.mark.anyio
-async def test_execute_success_path():
+async def test_execute_success_path(monkeypatch):
     project_id = str(ObjectId())
     page_id = str(ObjectId())
     action_id = _insert_action(project_id=project_id, page_id=page_id, action_type="UPDATE_TITLE")
@@ -221,6 +226,11 @@ async def test_execute_success_path():
     cms = _FakeCmsClient()
     cms.add_resource(resource_type="page", resource_id="101", title="Old Title")
     engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
+    scheduled_recrawls: list[dict] = []
+    monkeypatch.setattr(
+        "app.services.execution_engine.schedule_post_apply_recrawl",
+        lambda **kwargs: scheduled_recrawls.append(kwargs) or {"mode": "scheduled", "job_id": "recrawl-job"},
+    )
 
     payload = await engine.execute([action_id])
     assert payload["results"][0]["status"] == STATUS_APPLIED
@@ -234,10 +244,12 @@ async def test_execute_success_path():
     assert execution["status"] == STATUS_APPLIED
     assert execution["before_snapshot"]["value"] == "Old Title"
     assert execution["after_snapshot"]["value"] == "Better Title"
+    assert scheduled_recrawls
+    assert scheduled_recrawls[0]["page_url"] == "https://example.com/page"
 
 
 @pytest.mark.anyio
-async def test_execute_cms_error_marks_apply_failed():
+async def test_execute_cms_error_marks_apply_failed(monkeypatch):
     project_id = str(ObjectId())
     page_id = str(ObjectId())
     action_id = _insert_action(project_id=project_id, page_id=page_id)
@@ -247,6 +259,11 @@ async def test_execute_cms_error_marks_apply_failed():
     cms.add_resource(resource_type="page", resource_id="101", title="Old Title")
     cms.fail_next_update = True
     engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
+    scheduled_recrawls: list[dict] = []
+    monkeypatch.setattr(
+        "app.services.execution_engine.schedule_post_apply_recrawl",
+        lambda **kwargs: scheduled_recrawls.append(kwargs) or {"mode": "scheduled", "job_id": "recrawl-job"},
+    )
 
     payload = await engine.execute([action_id])
     assert payload["results"][0]["status"] == STATUS_APPLY_FAILED
@@ -257,6 +274,7 @@ async def test_execute_cms_error_marks_apply_failed():
     action = db["actions"].find_one({"_id": ObjectId(action_id)})
     assert action["status"] == "APPROVED"
     assert "execution_claim_key" not in action
+    assert scheduled_recrawls == []
 
 
 @pytest.mark.anyio
@@ -441,6 +459,23 @@ async def test_only_approved_actions_are_processed():
 
 
 @pytest.mark.anyio
+async def test_execute_stale_action_requires_reaudit():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id, needs_reaudit=True)
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+
+    cms = _FakeCmsClient()
+    cms.add_resource(resource_type="page", resource_id="101")
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
+
+    payload = await engine.execute([action_id])
+    assert payload["results"][0]["status"] == "SKIPPED_UNSUPPORTED"
+    assert "re-audit" in str(payload["results"][0]["error"]).lower()
+    assert get_db()["action_executions"].count_documents({"action_id": action_id}) == 0
+
+
+@pytest.mark.anyio
 async def test_project_isolation_on_action_lookup():
     project_a = str(ObjectId())
     project_b = str(ObjectId())
@@ -490,6 +525,51 @@ async def test_dry_run_does_not_modify_cms():
     payload = await engine.dry_run([action_id])
     assert payload["results"][0]["status"] == STATUS_DRY_RUN_OK
     assert cms.update_calls == 0
+
+
+@pytest.mark.anyio
+async def test_dry_run_stale_action_requires_reaudit():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id, needs_reaudit=True)
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+
+    cms = _FakeCmsClient()
+    cms.add_resource(resource_type="page", resource_id="101")
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
+
+    payload = await engine.dry_run([action_id])
+    assert payload["results"][0]["status"] == STATUS_SKIPPED_UNSUPPORTED
+    assert "re-audit" in str(payload["results"][0]["error"]).lower()
+    assert cms.update_calls == 0
+
+
+@pytest.mark.anyio
+async def test_dry_run_skips_when_execution_already_active():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id)
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+    now = datetime.now(timezone.utc)
+    get_db()["action_executions"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "action_id": action_id,
+            "page_id": page_id,
+            "status": STATUS_SCHEDULED,
+            "execution_key": f"scheduled-{action_id}",
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+
+    cms = _FakeCmsClient()
+    cms.add_resource(resource_type="page", resource_id="101")
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
+
+    payload = await engine.dry_run([action_id])
+    assert payload["results"][0]["status"] == "SKIPPED_ALREADY_CLAIMED"
 
 
 @pytest.mark.anyio
@@ -1023,6 +1103,22 @@ async def test_schedule_non_approved_action():
 
 
 @pytest.mark.anyio
+async def test_schedule_stale_action_requires_reaudit():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id, needs_reaudit=True)
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=_FakeCmsClient())
+    future_date = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=2)
+
+    payload = await engine.schedule([action_id], future_date)
+    assert payload["results"][0]["status"] == "SKIPPED_UNSUPPORTED"
+    assert "re-audit" in str(payload["results"][0]["error"]).lower()
+    assert get_db()["action_executions"].count_documents({"action_id": action_id}) == 0
+
+
+@pytest.mark.anyio
 async def test_schedule_add_faq_schema_stores_payload_snapshot():
     project_id = str(ObjectId())
     page_id = str(ObjectId())
@@ -1088,6 +1184,59 @@ async def test_schedule_idempotent_duplicate():
 
     second = await engine.schedule([action_id], future_date)
     assert second["results"][0]["status"] == "SKIPPED_IDEMPOTENT"
+
+
+@pytest.mark.anyio
+async def test_schedule_reschedules_existing_execution():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id)
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=_FakeCmsClient())
+    first_date = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=2)
+    second_date = first_date + timedelta(hours=3)
+
+    first = await engine.schedule([action_id], first_date)
+    execution_id = first["results"][0]["execution_id"]
+
+    second = await engine.schedule([action_id], second_date)
+    assert second["results"][0]["status"] == STATUS_SCHEDULED
+    assert second["results"][0]["execution_id"] == execution_id
+
+    docs = list(get_db()["action_executions"].find({"action_id": action_id, "status": STATUS_SCHEDULED}))
+    assert len(docs) == 1
+    assert docs[0]["scheduled_at"].replace(tzinfo=None) == second_date.replace(tzinfo=None)
+
+
+@pytest.mark.anyio
+async def test_schedule_reschedule_returns_claimed_when_update_loses_race(monkeypatch):
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id)
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_id="101")
+
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=_FakeCmsClient())
+    first_date = datetime.now(timezone.utc).replace(microsecond=0) + timedelta(days=2)
+    second_date = first_date + timedelta(hours=1)
+    first = await engine.schedule([action_id], first_date)
+    execution_id = first["results"][0]["execution_id"]
+
+    real_collection = engine._col_executions()
+
+    class _RaceCollection:
+        def find_one(self, *args, **kwargs):
+            return real_collection.find_one(*args, **kwargs)
+
+        def update_one(self, *args, **kwargs):
+            real_collection.update_one({"_id": ObjectId(execution_id)}, {"$set": {"status": "APPLYING"}})
+            return SimpleNamespace(matched_count=0)
+
+    monkeypatch.setattr(engine, "_col_executions", lambda: _RaceCollection())
+
+    second = await engine.schedule([action_id], second_date)
+    assert second["results"][0]["status"] == "SKIPPED_ALREADY_CLAIMED"
+    assert second["results"][0]["execution_id"] == execution_id
 
 
 def test_pick_due_scheduled_claims_due_only():

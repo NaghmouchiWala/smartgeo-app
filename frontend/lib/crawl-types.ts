@@ -27,6 +27,7 @@ export interface CrawlJobStats {
   discovered_total?: number
   queued_total?: number
   fetched_ok?: number
+  pages_loaded?: number
   failed?: number
   skipped?: number
   extracted_done?: number
@@ -68,6 +69,7 @@ export interface CrawlJob {
   updated_at: string
   started_at: string | null
   finished_at: string | null
+  not_before_at?: string | null
   cancel_requested_at?: string | null
   failure_reason?: string | null
 }

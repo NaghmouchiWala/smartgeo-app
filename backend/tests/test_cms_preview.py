@@ -48,3 +48,36 @@ def test_generate_preview_returns_empty_when_no_effective_changes():
     assert preview["changes"] == []
     assert preview["total_changes"] == 0
     assert preview["safe_to_apply"] is True
+
+
+def test_generate_preview_includes_structured_data_changes():
+    cms_current = {
+        "structured_data": {
+            "@context": "https://schema.org",
+            "@type": "WebPage",
+        }
+    }
+    approved_actions = [
+        {
+            "id": "a1",
+            "type": "ADD_STRUCTURED_DATA",
+            "status": "APPROVED",
+            "payload": {
+                "jsonld": {
+                    "@context": "https://schema.org",
+                    "@type": "Product",
+                    "name": "Widget Pro",
+                    "url": "https://example.com/product/widget-pro",
+                }
+            },
+        }
+    ]
+
+    preview = generate_preview(cms_current=cms_current, approved_actions=approved_actions)
+    assert preview["total_changes"] == 1
+    assert preview["changes"][0]["field"] == "structured_data"
+    assert preview["changes"][0]["current"] == '{"@context": "https://schema.org", "@type": "WebPage"}'
+    assert preview["changes"][0]["proposed"] == (
+        '{"@context": "https://schema.org", "@type": "Product", '
+        '"name": "Widget Pro", "url": "https://example.com/product/widget-pro"}'
+    )

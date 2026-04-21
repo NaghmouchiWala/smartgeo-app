@@ -12,10 +12,12 @@ from app.services.audit_rules import (
 )
 from app.services.action_payloads import build_action_payload
 from app.services.action_policy import should_suppress_action_recommendations
+from app.services.action_quality import build_action_quality_contract
+from app.services.page_type_inference import infer_page_type_details
 from app.services.utils import utc_now
 
 
-ENGINE_VERSION = "1.1"
+ENGINE_VERSION = "2.4"
 
 # ---------------------------------------------------------------------------
 # Indexability Status — Logic Gate
@@ -143,7 +145,13 @@ def _has_meaningful_action_payload(action: dict[str, Any]) -> bool:
     return True
 
 
-def run_audit(features: dict[str, Any]) -> dict[str, Any]:
+def run_audit(
+    features: dict[str, Any],
+    *,
+    nlp_signals: dict[str, Any] | None = None,
+    cms_mapping: dict[str, Any] | None = None,
+    project_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """
     Orchestrates the audit:
       - evaluate rules
@@ -151,33 +159,82 @@ def run_audit(features: dict[str, Any]) -> dict[str, Any]:
       - determine indexability status (Logic Gate)
       - return normalized payload (no DB here)
     """
-    issues_obj, actions_obj = evaluate_rules(features)
+    page_type_details = infer_page_type_details(features=features, cms_mapping=cms_mapping, nlp_signals=nlp_signals)
+    audit_features = dict(features)
+    audit_features["page_type"] = page_type_details["page_type"]
+    audit_features["page_type_source"] = page_type_details["source"]
+    audit_features["page_type_confirmed"] = page_type_details["confirmed"]
+    if nlp_signals:
+        audit_features.setdefault("intent", nlp_signals.get("intent"))
+
+    issues_obj, actions_obj = evaluate_rules(audit_features)
 
     issues = [i.to_dict() for i in issues_obj]
     actions = [a.to_dict() for a in actions_obj]
+    action_candidates_total = len(actions)
+    action_filtered_by_config_total = 0
+    action_filtered_by_payload_total = 0
+    action_suppressed_total = 0
+    enabled_action_types = {str(value).strip() for value in (project_config or {}).get("enabled_action_types") or [] if str(value).strip()}
+    disabled_action_types = {str(value).strip() for value in (project_config or {}).get("disabled_action_types") or [] if str(value).strip()}
 
     # Enrich payloads deterministically (no AI)
     enriched_actions: list[dict[str, Any]] = []
-    suppress_actions = should_suppress_action_recommendations(features.get("url"))
+    suppress_actions = (
+        should_suppress_action_recommendations(audit_features.get("url"))
+        or page_type_details["page_type"] == "utility"
+    )
     for a in actions:
+        action_type = str(a.get("type") or "").strip()
+        if enabled_action_types and action_type and action_type not in enabled_action_types:
+            action_filtered_by_config_total += 1
+            continue
+        if action_type and action_type in disabled_action_types:
+            action_filtered_by_config_total += 1
+            continue
         if a_type := a.get("type"):
-            a["payload"] = build_action_payload(a_type, features) or a.get("payload") or {}
+            a["payload"] = build_action_payload(
+                a_type,
+                audit_features,
+                nlp_signals=nlp_signals,
+                cms_mapping=cms_mapping,
+                project_config=project_config,
+            ) or a.get("payload") or {}
+            a.update(
+                build_action_quality_contract(
+                    action=a,
+                    page_type_details=page_type_details,
+                    engine_version=ENGINE_VERSION,
+                    features=audit_features,
+                )
+            )
         if suppress_actions:
+            action_suppressed_total += 1
             continue
         if _has_meaningful_action_payload(a):
             enriched_actions.append(a)
+        else:
+            action_filtered_by_payload_total += 1
 
     score, score_breakdown, indexability_status, blocking_issues = compute_score(issues)
 
     return {
         "page_id": features.get("page_id"),
         "url": features.get("url"),
+        "page_type": page_type_details["page_type"],
+        "page_type_source": page_type_details["source"],
+        "page_type_confirmed": page_type_details["confirmed"],
         "score": score,
         "score_breakdown": score_breakdown,
         "indexability_status": indexability_status,
         "blocking_issues": blocking_issues,
         "issues": issues,
         "actions": enriched_actions,
+        "action_candidates_total": action_candidates_total,
+        "action_surfaced_total": len(enriched_actions),
+        "action_suppressed_total": action_suppressed_total,
+        "action_filtered_by_config_total": action_filtered_by_config_total,
+        "action_filtered_by_payload_total": action_filtered_by_payload_total,
         "engine_version": ENGINE_VERSION,
         "created_at": utc_now(),
     }

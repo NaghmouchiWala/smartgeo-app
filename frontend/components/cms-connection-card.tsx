@@ -58,6 +58,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
   const [showSecret, setShowSecret] = useState(false)
   const [refreshingCompanion, setRefreshingCompanion] = useState(false)
   const [downloadingCompanion, setDownloadingCompanion] = useState(false)
+  const [mappingsRefreshKey, setMappingsRefreshKey] = useState(0)
 
   const cmsLabel = cmsType === "shopify" ? "Shopify" : cmsType === "prestashop" ? "PrestaShop" : "WordPress"
 
@@ -192,17 +193,24 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
     setSyncing(true)
     const response = await syncCms(projectId)
     if (response.error || !response.data) {
+      const message = response.error || "Unknown error"
+      setSyncError(message)
       toast({
         title: "Sync failed",
-        description: response.error || "Unknown error",
+        description: message,
         variant: "destructive",
       })
     } else {
       const { total_wp, matched, updated, unmatched } = response.data
+      setSyncError(undefined)
       toast({
         title: "Sync completed",
-        description: `Found ${total_wp} resources, matched ${matched}, updated ${updated}, unmatched ${unmatched}.`,
+        description:
+          updated > 0
+            ? `We checked ${total_wp} items in your site and linked ${updated} page${updated !== 1 ? "s" : ""} to your project. ${unmatched} item${unmatched !== 1 ? "s were" : " was"} not linked because no matching page was found in this project yet.`
+            : `We checked ${total_wp} items in your site, but none could be linked to this project yet. ${unmatched} item${unmatched !== 1 ? "s were" : " was"} found without a matching page in this project.`,
       })
+      setMappingsRefreshKey((prev) => prev + 1)
       await loadStatus()
     }
     setSyncing(false)
@@ -479,7 +487,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
 
                   {syncError && (
                     <Alert variant="destructive">
-                      <AlertDescription>{syncError}</AlertDescription>
+                      <AlertDescription className="break-words">{syncError}</AlertDescription>
                     </Alert>
                   )}
 
@@ -569,7 +577,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                       <>
                         <Button onClick={handleSync} disabled={syncing} variant="outline" className="gap-2">
                           {syncing && <Loader2 className="h-4 w-4 animate-spin" />}
-                          Sync CMS Content
+                          {syncing ? "Syncing CMS Content..." : "Sync CMS Content"}
                         </Button>
                         <Button onClick={() => setShowMappings(!showMappings)} variant="outline" className="gap-2">
                           <Eye className="h-4 w-4" />
@@ -581,6 +589,11 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                       Disconnect
                     </Button>
                   </div>
+                  {syncing && (
+                    <p className="text-sm text-muted-foreground">
+                      Large WooCommerce sites can take several minutes to sync. Please keep this page open until the sync finishes.
+                    </p>
+                  )}
                 </div>
               )}
             </>
@@ -588,7 +601,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
         </CardContent>
       </Card>
 
-      {showMappings && status === "CONNECTED" && <CmsMappingsTable projectId={projectId} />}
+      {showMappings && status === "CONNECTED" && <CmsMappingsTable projectId={projectId} refreshKey={mappingsRefreshKey} />}
 
       <AlertDialog open={showDisconnectDialog} onOpenChange={setShowDisconnectDialog}>
         <AlertDialogContent>

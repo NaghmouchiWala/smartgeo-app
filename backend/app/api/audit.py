@@ -5,6 +5,8 @@ from fastapi import APIRouter, HTTPException, Query, Depends
 from app.services.features import get_features_by_page_id
 from app.services.audit_engine import run_audit
 from app.services.audits import (
+    build_audit_history_series,
+    get_audit_history_context,
     upsert_audit,
     get_audit_by_page_id,
     list_audit_history,
@@ -14,6 +16,7 @@ from app.services.actions import upsert_action_proposals
 from app.services.serializers import isoify
 from app.services.auth import get_current_user
 from app.services.projects import ensure_user_has_access
+from app.services.projects import get_project_recommendation_config
 from app.services.access import get_page_and_assert_user_access
 from app.api.deps import rate_limit_current_user
 
@@ -39,7 +42,7 @@ def audit_page(
         raise HTTPException(status_code=404, detail="Features not found. Run extraction first.")
 
     # 2) run audit (pure)
-    audit = run_audit(features)
+    audit = run_audit(features, project_config=get_project_recommendation_config(project_id))
     audit["project_id"] = project_id
 
     # 3) store (latest + history)
@@ -104,7 +107,33 @@ def get_audit_history(
     except ValueError:
         raise HTTPException(status_code=422, detail="Invalid page id")
 
-    return {"items": isoify(items), "page_id": page_id, "limit": limit}
+    return {"items": isoify(items), "series": isoify(build_audit_history_series(items)), "page_id": page_id, "limit": limit}
+
+
+@router.get("/history/{history_id}")
+def get_audit_history_by_id(
+    history_id: str,
+    limit: int = Query(default=20, ge=1, le=200),
+    current_user: dict = Depends(get_current_user),
+):
+    try:
+        context = get_audit_history_context(history_id=history_id, limit=limit)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Invalid history id")
+
+    if context is None:
+        raise HTTPException(status_code=404, detail="Audit history not found")
+
+    anchor = context.get("anchor") or {}
+    page_id = str(anchor.get("page_id") or "")
+    get_page_and_assert_user_access(user_id=current_user["id"], page_id=page_id)
+    return {
+        "anchor": isoify(anchor),
+        "items": isoify(context.get("items") or []),
+        "series": isoify(context.get("series") or []),
+        "page_id": page_id,
+        "limit": limit,
+    }
 
 
 @router.get("/")

@@ -6,15 +6,18 @@ import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
-import { Loader2, AlertTriangle, CheckCircle2, Play, CalendarClock, Eye } from "lucide-react"
+import { Loader2, AlertTriangle, CheckCircle2, Play, CalendarClock, Eye, Clock3 } from "lucide-react"
 import { ImpactEstimateCard } from "./impact-estimate-card"
 import { ScheduleDialog } from "./schedule-dialog"
+import { CompanionBadge, VisibleContentBadge, WritePolicyBadge } from "./write-policy-badge"
 import { dryRunActions, estimateImpact, type DryRunResult, type ImpactEstimate } from "@/lib/executions-api"
 import { formatExecutionMessage, formatExecutionStatus } from "@/lib/execution-copy"
+import type { CmsStatusResponse } from "@/lib/connections-types"
 
 interface ExecuteActionsDialogProps {
   projectId: string
   actionIds: string[]
+  cmsStatus?: CmsStatusResponse | null
   open: boolean
   onOpenChange: (open: boolean) => void
   onExecute: (actionIds: string[]) => Promise<void>
@@ -24,6 +27,7 @@ interface ExecuteActionsDialogProps {
 export function ExecuteActionsDialog({
   projectId,
   actionIds,
+  cmsStatus,
   open,
   onOpenChange,
   onExecute,
@@ -111,6 +115,13 @@ export function ExecuteActionsDialog({
   const skipCount = dryRunResults.filter((r) => isSkipStatus(r.status)).length
   const failCount = dryRunResults.filter((r) => isFailStatus(r.status)).length
   const allSelectedActionsBlocked = skipCount + failCount === actionIds.length && actionIds.length > 0
+  const manualReviewCount = dryRunResults.filter((result) => result.mode === "manual_review").length
+  const stalenessNotes = [
+    cmsStatus?.last_sync_at ? `Last CMS sync: ${new Date(cmsStatus.last_sync_at).toLocaleString()}` : null,
+    cmsStatus?.updated_at ? `Connection updated: ${new Date(cmsStatus.updated_at).toLocaleString()}` : null,
+    cmsStatus?.companion_version ? `Companion version: ${cmsStatus.companion_version}` : null,
+    cmsStatus?.seo_provider ? `SEO provider: ${cmsStatus.seo_provider}` : null,
+  ].filter((item): item is string => Boolean(item))
 
   return (
     <>
@@ -148,7 +159,20 @@ export function ExecuteActionsDialog({
                   <AlertDescription>
                     {failCount > 0 && <div>{failCount} change(s) could not be published.</div>}
                     {skipCount > 0 && <div>{skipCount} change(s) still need manual work or approval.</div>}
+                    {manualReviewCount > 0 && <div>{manualReviewCount} change(s) are blocked by write-safety rules.</div>}
                     {warningsCount > 0 && <div>{warningsCount} note(s) came up during the preview.</div>}
+                  </AlertDescription>
+                </Alert>
+              )}
+
+              {stalenessNotes.length > 0 && (
+                <Alert>
+                  <Clock3 className="h-4 w-4" />
+                  <AlertTitle>Connection context</AlertTitle>
+                  <AlertDescription>
+                    {stalenessNotes.map((item) => (
+                      <div key={item}>{item}</div>
+                    ))}
                   </AlertDescription>
                 </Alert>
               )}
@@ -166,15 +190,29 @@ export function ExecuteActionsDialog({
                           <span className="font-mono text-xs text-muted-foreground">
                             ID: {result.action_id ? result.action_id.slice(-6) : "n/a"}
                           </span>
-                          <Badge
-                            variant={
-                              result.status === "DRY_RUN_OK" ? "default" : 
-                              isSkipStatus(result.status) ? "secondary" : "destructive"
-                            }
-                          >
-                            {formatExecutionStatus(result.status)}
-                          </Badge>
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            {result.mode ? (
+                              <WritePolicyBadge mode={result.mode} />
+                            ) : null}
+                            {result.provider ? <Badge variant="outline">{result.provider}</Badge> : null}
+                            {result.mode === "companion_enhanced" ? <CompanionBadge /> : null}
+                            {result.applies_to_visible_content ? <VisibleContentBadge /> : null}
+                            <Badge
+                              variant={
+                                result.status === "DRY_RUN_OK" ? "default" : 
+                                isSkipStatus(result.status) ? "secondary" : "destructive"
+                              }
+                            >
+                              {formatExecutionStatus(result.status)}
+                            </Badge>
+                          </div>
                         </div>
+
+                        {result.write_target ? (
+                          <div className="mb-2 text-xs text-muted-foreground">
+                            Target: <span className="font-mono">{result.write_target}</span>
+                          </div>
+                        ) : null}
                         
                         {result.error && (
                           <div className="text-destructive text-xs mt-1 mb-2">{formatExecutionMessage(result.error)}</div>

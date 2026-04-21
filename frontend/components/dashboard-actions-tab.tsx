@@ -7,54 +7,27 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 import { fetchJSON } from "@/lib/api-client"
 import { formatActionType } from "@/lib/constants"
+import type {
+  DashboardAction,
+  PrioritizedActionsResponse,
+  PrioritizedActionSortField,
+  PrioritizedActionScanScope,
+} from "@/lib/action-types"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ArrowUpDown, Search, Zap, CheckCircle2, XCircle, LayoutGrid, List, Loader2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight } from "lucide-react"
 import { AppEmptyState } from "@/components/empty-state"
 import { StatusBadge } from "@/components/ui/status-badge"
+import { RecommendationConfidenceBadge, WritePolicyBadge } from "@/components/write-policy-badge"
 
-interface Action {
-  id: string
-  page_id: string
-  url: string
-  type: string
-  status: "PROPOSED" | "APPROVED" | "REJECTED" | "APPLIED"
-  priority_score: number
-  gsc_metrics?: {
-    clicks?: number
-    impressions?: number
-    position?: number
-  }
-  updated_at: string
-  created_at: string
-  rationale?: string
-  source?: string
-  geo_score_context?: {
-    score_key: string
-    score_value: number
-    threshold: number
-    geo_total: number
-  }
-  payload?: {
-    current?: string
-    proposed?: string
-  }
-}
-
-interface ActionsResponse {
-  items: Action[]
-  total?: number
-  status_counts?: Record<string, number>
-}
-
-type SortField = "priority_score" | "updated_at" | "clicks"
+type SortField = PrioritizedActionSortField
 type ViewMode = "list" | "grouped"
 
 const STATUS_TABS = [
   { value: "ALL", label: "All" },
   { value: "PROPOSED", label: "To Review" },
-  { value: "APPROVED", label: "Ready" },
+  { value: "APPROVED", label: "Approved" },
   { value: "REJECTED", label: "Rejected" },
   { value: "APPLIED", label: "Published" },
 ] as const
@@ -69,6 +42,70 @@ function priorityColor(score: number) {
   return "bg-blue-500/10 text-blue-700 border-blue-200"
 }
 
+function PaginationControls({
+  currentPage,
+  safePage,
+  totalPages,
+  totalItems,
+  onPageChange,
+}: {
+  currentPage: number
+  safePage: number
+  totalPages: number
+  totalItems: number
+  onPageChange: (page: number) => void
+}) {
+  if (totalPages <= 1) return null
+
+  return (
+    <div className="flex items-center justify-between border-t border-border pt-4 mt-4">
+      <p className="text-xs text-muted-foreground">
+        Showing <span className="font-data tabular-nums">{Math.min(totalItems, (safePage - 1) * PAGE_SIZE + 1)}</span>-
+        <span className="font-data tabular-nums">{Math.min(safePage * PAGE_SIZE, totalItems)}</span>{" "}
+        of <span className="font-data tabular-nums">{totalItems}</span>
+      </p>
+      <div className="flex gap-1">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => onPageChange(Math.max(1, currentPage - 1))}
+          disabled={safePage <= 1}
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </Button>
+        {(() => {
+          const windowSize = 5
+          let start = Math.max(1, safePage - Math.floor(windowSize / 2))
+          const end = Math.min(totalPages, start + windowSize - 1)
+          start = Math.max(1, end - windowSize + 1)
+          return Array.from({ length: end - start + 1 }, (_, i) => {
+            const pageNumber = start + i
+            return (
+              <Button
+                key={pageNumber}
+                variant={safePage === pageNumber ? "default" : "outline"}
+                size="sm"
+                onClick={() => onPageChange(pageNumber)}
+                className="w-8 font-data tabular-nums"
+              >
+                {pageNumber}
+              </Button>
+            )
+          })
+        })()}
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
+          disabled={safePage >= totalPages}
+        >
+          <ChevronRight className="h-4 w-4" />
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 export function DashboardActionsTab({
   projectId,
   onActionClick,
@@ -78,15 +115,16 @@ export function DashboardActionsTab({
   isProcessing = false,
 }: {
   projectId: string
-  onActionClick?: (action: Action) => void
+  onActionClick?: (action: DashboardAction) => void
   refreshTrigger?: number
   onBatchApprove?: (actionIds: string[]) => Promise<void>
   onBatchReject?: (actionIds: string[]) => Promise<void>
   isProcessing?: boolean
 }) {
-  const [actions, setActions] = useState<Action[]>([])
+  const [actions, setActions] = useState<DashboardAction[]>([])
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL")
   const [searchQuery, setSearchQuery] = useState("")
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("")
   const [sortField, setSortField] = useState<SortField>("priority_score")
   const [sortAsc, setSortAsc] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -97,21 +135,36 @@ export function DashboardActionsTab({
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>({})
   const [totalFromServer, setTotalFromServer] = useState(0)
   const [currentPage, setCurrentPage] = useState(1)
+  const [scanScope] = useState<PrioritizedActionScanScope>("latest_completed")
+  const [latestCompletedJobId, setLatestCompletedJobId] = useState<string | null>(null)
 
+  useEffect(() => {
+    const timeout = window.setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery.trim())
+    }, 300)
+    return () => window.clearTimeout(timeout)
+  }, [searchQuery])
 
-  // Fetch actions when status filter or page changes (server-side)
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [statusFilter, debouncedSearchQuery, sortField, sortAsc])
+
   useEffect(() => {
     const loadActions = async () => {
       try {
         setLoading(true)
         setError(null)
         const serverStatus = statusFilter === "ALL" ? "ALL" : statusFilter
-        const res = await fetchJSON<ActionsResponse>(
+        const res = await fetchJSON<PrioritizedActionsResponse>(
           `/projects/${projectId}/actions/prioritized`,
           {
             status: serverStatus,
-            limit: 2000,
-            offset: 0,
+            limit: PAGE_SIZE,
+            offset: (currentPage - 1) * PAGE_SIZE,
+            search: debouncedSearchQuery,
+            sort_by: sortField,
+            sort_dir: sortAsc ? "asc" : "desc",
+            scan_scope: scanScope,
           },
         )
         if (res.error) {
@@ -119,6 +172,7 @@ export function DashboardActionsTab({
         }
         setActions(res.data?.items || [])
         setTotalFromServer(res.data?.total ?? res.data?.items?.length ?? 0)
+        setLatestCompletedJobId(res.data?.listing_context?.latest_completed_job_id ?? null)
         // Update counts from response if available
         if (res.data?.status_counts) {
           setStatusCounts(res.data.status_counts)
@@ -130,73 +184,39 @@ export function DashboardActionsTab({
       }
     }
 
-    setCurrentPage(1)
     void loadActions()
-  }, [projectId, statusFilter, refreshTrigger])
+  }, [projectId, statusFilter, refreshTrigger, currentPage, debouncedSearchQuery, sortField, sortAsc])
 
   const activeStatusLabel = useMemo(
     () => STATUS_TABS.find((tab) => tab.value === statusFilter)?.label ?? statusFilter,
     [statusFilter],
   )
 
-  // Client-side search + sort on already-filtered-by-status data
-  const filteredActions = useMemo(() => {
-    let filtered = [...actions]
-
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase()
-      filtered = filtered.filter(
-        (action) =>
-          action.url.toLowerCase().includes(q) ||
-          action.type.toLowerCase().includes(q) ||
-          (action.rationale && action.rationale.toLowerCase().includes(q)),
-      )
-    }
-
-    filtered.sort((a, b) => {
-      let aVal: number
-      let bVal: number
-
-      if (sortField === "priority_score") {
-        aVal = a.priority_score
-        bVal = b.priority_score
-      } else if (sortField === "clicks") {
-        aVal = a.gsc_metrics?.clicks || 0
-        bVal = b.gsc_metrics?.clicks || 0
-      } else {
-        aVal = new Date(a.updated_at).getTime()
-        bVal = new Date(b.updated_at).getTime()
-      }
-
-      return sortAsc ? aVal - bVal : bVal - aVal
-    })
-
-    return filtered
-  }, [actions, searchQuery, sortField, sortAsc])
-
-  // Pagination for list view
-  const totalPages = Math.ceil(filteredActions.length / PAGE_SIZE)
+  const filteredActions = actions
+  const totalPages = Math.ceil(Math.max(totalFromServer, 0) / PAGE_SIZE)
   const safePage = Math.min(Math.max(currentPage, 1), Math.max(totalPages, 1))
-  const paginatedActions = viewMode === "list"
-    ? filteredActions.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE)
-    : filteredActions
+  const paginatedActions = filteredActions
+
+  useEffect(() => {
+    if (currentPage !== safePage) {
+      setCurrentPage(safePage)
+    }
+  }, [currentPage, safePage])
 
   // Group actions by type for the grouped view
   const groupedActions = useMemo(() => {
-    const groups: Record<string, Action[]> = {}
+    const groups = new Map<string, DashboardAction[]>()
     for (const action of filteredActions) {
       const type = action.type
-      if (!groups[type]) groups[type] = []
-      groups[type].push(action)
+      const existing = groups.get(type)
+      if (existing) {
+        existing.push(action)
+      } else {
+        groups.set(type, [action])
+      }
     }
-    // Sort groups by total priority (highest first)
-    return Object.entries(groups).sort(
-      ([, a], [, b]) => {
-        const sumA = a.reduce((s, act) => s + act.priority_score, 0)
-        const sumB = b.reduce((s, act) => s + act.priority_score, 0)
-        return sumB - sumA
-      },
-    )
+    // Preserve server ordering so grouped mode respects the active backend sort.
+    return Array.from(groups.entries())
   }, [filteredActions])
 
   const handleBatchApproveGroup = async (type: string) => {
@@ -317,6 +337,16 @@ export function DashboardActionsTab({
         </div>
       </div>
 
+      {statusFilter === "APPROVED" ? (
+        <div className="rounded-lg border border-blue-200 bg-blue-50/40 px-4 py-3 text-xs text-muted-foreground">
+          Approved actions can still include items that are already scheduled or running. Use
+          {" "}
+          <span className="font-medium text-foreground">Publish</span>
+          {" "}
+          for one-click-ready execution state.
+        </div>
+      ) : null}
+
       {/* Batch approve all banner */}
       {proposedCount > 0 && onBatchApprove && viewMode === "grouped" && (
         <div className="flex items-center justify-between rounded-lg border border-primary/20 bg-primary/5 px-4 py-3">
@@ -350,6 +380,10 @@ export function DashboardActionsTab({
             {viewMode === "grouped" && groupedActions.length > 0 && (
               <> &middot; {groupedActions.length} type{groupedActions.length !== 1 ? "s" : ""}</>
             )}
+            {scanScope === "latest_completed" && latestCompletedJobId ? (
+              <> &middot; latest scan {latestCompletedJobId.slice(0, 8)}</>
+            ) : null}
+            {viewMode === "grouped" ? <> &middot; grouped on this page only</> : null}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -375,53 +409,13 @@ export function DashboardActionsTab({
               {paginatedActions.map((action) => (
                 <ActionRow key={action.id} action={action} onActionClick={onActionClick} />
               ))}
-              {totalPages > 1 && (
-                <div className="flex items-center justify-between border-t border-border pt-4 mt-4">
-                  <p className="text-xs text-muted-foreground">
-                    Showing <span className="font-data tabular-nums">{(safePage - 1) * PAGE_SIZE + 1}</span>–
-                    <span className="font-data tabular-nums">{Math.min(safePage * PAGE_SIZE, filteredActions.length)}</span>{" "}
-                    of <span className="font-data tabular-nums">{filteredActions.length}</span>
-                  </p>
-                  <div className="flex gap-1">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                      disabled={safePage <= 1}
-                    >
-                      <ChevronLeft className="h-4 w-4" />
-                    </Button>
-                    {(() => {
-                      const windowSize = 5
-                      let start = Math.max(1, safePage - Math.floor(windowSize / 2))
-                      const end = Math.min(totalPages, start + windowSize - 1)
-                      start = Math.max(1, end - windowSize + 1)
-                      return Array.from({ length: end - start + 1 }, (_, i) => {
-                        const pageNumber = start + i
-                        return (
-                          <Button
-                            key={pageNumber}
-                            variant={safePage === pageNumber ? "default" : "outline"}
-                            size="sm"
-                            onClick={() => setCurrentPage(pageNumber)}
-                            className="w-8 font-data tabular-nums"
-                          >
-                            {pageNumber}
-                          </Button>
-                        )
-                      })
-                    })()}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                      disabled={safePage >= totalPages}
-                    >
-                      <ChevronRight className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </div>
-              )}
+              <PaginationControls
+                currentPage={currentPage}
+                safePage={safePage}
+                totalPages={totalPages}
+                totalItems={totalFromServer}
+                onPageChange={setCurrentPage}
+              />
             </div>
           ) : (
             /* ─── Grouped view ─────────────────────────── */
@@ -526,6 +520,13 @@ export function DashboardActionsTab({
                   </div>
                 )
               })}
+              <PaginationControls
+                currentPage={currentPage}
+                safePage={safePage}
+                totalPages={totalPages}
+                totalItems={totalFromServer}
+                onPageChange={setCurrentPage}
+              />
             </div>
           )}
         </CardContent>
@@ -541,8 +542,8 @@ function ActionRow({
   onActionClick,
   compact = false,
 }: {
-  action: Action
-  onActionClick?: (action: Action) => void
+  action: DashboardAction
+  onActionClick?: (action: DashboardAction) => void
   compact?: boolean
 }) {
   return (
@@ -571,9 +572,21 @@ function ActionRow({
             </Badge>
           ) : null}
           <StatusBadge status={action.status} className="shrink-0" />
+          <RecommendationConfidenceBadge confidence={action.recommendation_confidence} />
+          {action.write_policy?.mode ? <WritePolicyBadge mode={action.write_policy.mode} /> : null}
+          {action.page_type ? (
+            <Badge variant="outline" className="shrink-0 text-[10px] uppercase tracking-wide">
+              {action.page_type}
+            </Badge>
+          ) : null}
+          {action.needs_reaudit ? (
+            <Badge variant="secondary" className="shrink-0 text-[10px] uppercase tracking-wide border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+              Re-audit
+            </Badge>
+          ) : null}
         </div>
         <p className="truncate font-mono text-sm text-muted-foreground">{action.url.replace(/^https?:\/\//, "")}</p>
-        {action.rationale ? <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">{action.rationale}</p> : null}
+        {(action.problem_summary || action.rationale) ? <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">{action.problem_summary || action.rationale}</p> : null}
       </div>
 
       <div className="hidden shrink-0 items-center gap-6 text-sm md:flex">

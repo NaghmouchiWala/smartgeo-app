@@ -6,6 +6,7 @@ from typing import Any, Optional
 from pymongo import ASCENDING, DESCENDING, ReturnDocument
 from pymongo.database import Database
 
+from app.services.actions import SCAN_SCOPE_LATEST_COMPLETED, _build_scan_scope_filter
 from app.services.mongo import get_db
 from app.services.utils import validate_object_id
 
@@ -134,10 +135,11 @@ def _load_geo_actions_by_page_ids(
             },
             {
                 "_id": 1,
-                "page_id": 1,
-                "type": 1,
-                "status": 1,
-                "rationale": 1,
+            "page_id": 1,
+            "page_type": 1,
+            "type": 1,
+            "status": 1,
+            "rationale": 1,
                 "payload.current": 1,
                 "payload.proposed": 1,
                 "source_rule.score_key": 1,
@@ -162,6 +164,7 @@ def _load_geo_actions_by_page_ids(
                 "proposed": ((row.get("payload") or {}).get("proposed") if isinstance(row.get("payload"), dict) else None),
                 "score_key": (((row.get("source_rule") or {}).get("score_key")) if isinstance(row.get("source_rule"), dict) else None),
                 "score_value": (((row.get("geo_score_context") or {}).get("score_value")) if isinstance(row.get("geo_score_context"), dict) else None),
+                "page_type": str(row.get("page_type") or "other"),
             }
         )
     return by_page
@@ -355,6 +358,47 @@ def get_geo_overview(*, project_id: str, db: Optional[Database] = None) -> dict[
     }
 
 
+def get_geo_actions_summary(*, project_id: str, db: Optional[Database] = None) -> dict[str, Any]:
+    validate_object_id(project_id, "project_id")
+    scope_filter, _ = _build_scan_scope_filter(
+        project_id=project_id,
+        scan_scope=SCAN_SCOPE_LATEST_COMPLETED,
+        db=db,
+    )
+    pipeline = [
+        {
+            "$match": {
+                "project_id": project_id,
+                "source": "geo_analyzer",
+                "status": "PROPOSED",
+                **scope_filter,
+            }
+        },
+        {
+            "$facet": {
+                "total": [{"$count": "count"}],
+                "types": [
+                    {"$group": {"_id": "$type", "count": {"$sum": 1}}},
+                    {"$sort": {"count": -1, "_id": 1}},
+                    {"$limit": 4},
+                ],
+            }
+        },
+    ]
+    row = next(_actions(db).aggregate(pipeline), {})
+    total_row = (row.get("total") or [{}])[0]
+    types = row.get("types") or []
+    return {
+        "project_id": project_id,
+        "pending_geo_actions": int(total_row.get("count") or 0),
+        "top_geo_action_types": [
+            {"type": str(item.get("_id") or ""), "count": int(item.get("count") or 0)}
+            for item in types
+            if str(item.get("_id") or "")
+        ],
+    }
+
+
 def list_geo_pages(
     *,
     project_id: str,
@@ -393,10 +437,13 @@ def list_geo_pages(
     page_ids = [row.get("page_id") for row in rows if row.get("page_id")]
     intent_map = {doc["page_id"]: doc.get("intent", "other") for doc in nlp_col.find({"project_id": project_id, "page_id": {"$in": page_ids}}, {"page_id": 1, "intent": 1})}
     audits_map = {
-        doc.get("page_id"): int(round(float(doc.get("score", 0))))
+        doc.get("page_id"): {
+            "seo_score": int(round(float(doc.get("score", 0)))),
+            "page_type": str(doc.get("page_type") or "other"),
+        }
         for doc in _db(db)["page_audits"].find(
             {"project_id": project_id, "page_id": {"$in": page_ids}},
-            {"page_id": 1, "score": 1},
+            {"page_id": 1, "score": 1, "page_type": 1},
         )
     }
     gsc_map = {
@@ -413,13 +460,14 @@ def list_geo_pages(
             "page_id": row.get("page_id"),
             "url": row.get("url", ""),
             "intent": intent_map.get(row.get("page_id"), "other"),
+            "page_type": (audits_map.get(row.get("page_id")) or {}).get("page_type", "other"),
             "geo_total_score": int(row.get("geo_total_score", 0)),
             "answer_first_score": float(row.get("answer_first_score", 0.0)),
             "citation_readiness_score": float(row.get("citation_readiness_score", 0.0)),
             "entity_coverage_score": float(row.get("entity_coverage_score", 0.0)),
             "freshness_score": float(row.get("freshness_score", 0.0)),
             "structure_score": float(row.get("structure_score", 0.0)),
-            "seo_score": audits_map.get(row.get("page_id")),
+            "seo_score": (audits_map.get(row.get("page_id")) or {}).get("seo_score"),
             "impressions": gsc_map.get(row.get("page_id"), 0),
             "main_blocker": _main_blocker(row),
             "top_blockers": _top_blockers(row),
@@ -443,11 +491,12 @@ def get_geo_page_detail(*, project_id: str, page_id: str, db: Optional[Database]
     if geo_doc is None:
         return None
     nlp_doc = _nlp_latest(db).find_one({"project_id": project_id, "page_id": page_id}) or {}
-    audit_doc = _db(db)["page_audits"].find_one({"project_id": project_id, "page_id": page_id}, {"score": 1}) or {}
+    audit_doc = _db(db)["page_audits"].find_one({"project_id": project_id, "page_id": page_id}, {"score": 1, "page_type": 1}) or {}
     gsc_doc = _db(db)["gsc_metrics_latest"].find_one({"project_id": project_id, "page_id": page_id}, {"impressions": 1}) or {}
     geo_actions = _load_geo_actions_by_page_ids(project_id=project_id, page_ids=[page_id], db=db).get(page_id, [])
     geo_total = int(geo_doc.get("geo_total_score", 0))
     seo_score = int(round(float(audit_doc.get("score", 0)))) if audit_doc else 0
+    page_type = str(audit_doc.get("page_type") or "other")
     impressions = int(float(gsc_doc.get("impressions") or 0))
 
     return {
@@ -455,6 +504,7 @@ def get_geo_page_detail(*, project_id: str, page_id: str, db: Optional[Database]
         "project_id": project_id,
         "url": geo_doc.get("url", ""),
         "intent": nlp_doc.get("intent", "other"),
+        "page_type": page_type,
         "geo_total_score": geo_total,
         "answer_first_score": float(geo_doc.get("answer_first_score", 0.0)),
         "citation_readiness_score": float(geo_doc.get("citation_readiness_score", 0.0)),
@@ -503,73 +553,150 @@ def list_geo_opportunities(
     db: Optional[Database] = None,
 ) -> dict[str, Any]:
     validate_object_id(project_id, "project_id")
-    geo_docs = list(
-        _geo_latest(db).find(_effective_geo_query(project_id)).sort("geo_total_score", ASCENDING).limit(500)
-    )
-    if not geo_docs:
+    pipeline: list[dict[str, Any]] = [
+        {"$match": _effective_geo_query(project_id)},
+        {
+            "$lookup": {
+                "from": "page_audits",
+                "let": {"page_id": "$page_id"},
+                "pipeline": [
+                    {
+                        "$match": {
+                            "project_id": project_id,
+                            "$expr": {"$eq": ["$page_id", "$$page_id"]},
+                        }
+                    },
+                    {"$project": {"score": 1, "page_type": 1, "_id": 0}},
+                    {"$limit": 1},
+                ],
+                "as": "audit_docs",
+            }
+        },
+        {
+            "$lookup": {
+                "from": "gsc_metrics_latest",
+                "let": {"page_id": "$page_id"},
+                "pipeline": [
+                    {
+                        "$match": {
+                            "project_id": project_id,
+                            "$expr": {"$eq": ["$page_id", "$$page_id"]},
+                        }
+                    },
+                    {"$project": {"impressions": 1, "_id": 0}},
+                    {"$limit": 1},
+                ],
+                "as": "gsc_docs",
+            }
+        },
+        {
+            "$lookup": {
+                "from": "nlp_signals_latest",
+                "let": {"page_id": "$page_id"},
+                "pipeline": [
+                    {
+                        "$match": {
+                            "project_id": project_id,
+                            "$expr": {"$eq": ["$page_id", "$$page_id"]},
+                        }
+                    },
+                    {"$project": {"intent": 1, "_id": 0}},
+                    {"$limit": 1},
+                ],
+                "as": "nlp_docs",
+            }
+        },
+        {
+            "$addFields": {
+                "audit_doc": {"$ifNull": [{"$arrayElemAt": ["$audit_docs", 0]}, {}]},
+                "impressions": {"$toInt": {"$ifNull": [{"$arrayElemAt": ["$gsc_docs.impressions", 0]}, 0]}},
+                "intent": {"$ifNull": [{"$arrayElemAt": ["$nlp_docs.intent", 0]}, "other"]},
+            }
+        },
+        {
+            "$addFields": {
+                "seo_score": {"$toInt": {"$round": [{"$ifNull": ["$audit_doc.score", 0]}, 0]}},
+                "page_type": {"$ifNull": ["$audit_doc.page_type", "other"]},
+            }
+        },
+        {"$match": {"seo_score": {"$gte": 60}}},
+        {
+            "$addFields": {
+                "opportunity_score": {
+                    "$add": [
+                        {"$subtract": [100, {"$toInt": {"$ifNull": ["$geo_total_score", 0]}}]},
+                        {"$min": [{"$divide": ["$impressions", 1000.0]}, 20.0]},
+                        {"$divide": [{"$max": [0, {"$subtract": ["$seo_score", 60]}]}, 4.0]},
+                    ]
+                }
+            }
+        },
+        {
+            "$facet": {
+                "items": [
+                    {"$sort": {"opportunity_score": -1, "geo_total_score": 1, "url": 1}},
+                    {"$skip": max(offset, 0)},
+                    {"$limit": max(limit, 0)},
+                    {
+                        "$project": {
+                            "_id": 0,
+                            "page_id": 1,
+                            "url": 1,
+                            "intent": 1,
+                            "page_type": 1,
+                            "geo_total_score": 1,
+                            "answer_first_score": 1,
+                            "citation_readiness_score": 1,
+                            "entity_coverage_score": 1,
+                            "freshness_score": 1,
+                            "structure_score": 1,
+                            "seo_score": 1,
+                            "impressions": 1,
+                            "opportunity_score": 1,
+                        }
+                    },
+                ],
+                "total": [{"$count": "count"}],
+            }
+        },
+    ]
+    bucket = next(iter(_geo_latest(db).aggregate(pipeline)), {})
+    rows = list(bucket.get("items") or [])
+    if not rows:
         return {"items": [], "total": 0, "limit": limit, "offset": offset}
 
-    page_ids = [doc.get("page_id") for doc in geo_docs if doc.get("page_id")]
-    audits_map = {
-        doc.get("page_id"): int(round(float(doc.get("score", 0))))
-        for doc in _db(db)["page_audits"].find(
-            {"project_id": project_id, "page_id": {"$in": page_ids}},
-            {"page_id": 1, "score": 1},
-        )
-    }
-    gsc_map = {
-        doc.get("page_id"): int(float(doc.get("impressions") or 0))
-        for doc in _db(db)["gsc_metrics_latest"].find(
-            {"project_id": project_id, "page_id": {"$in": page_ids}},
-            {"page_id": 1, "impressions": 1},
-        )
-    }
-    intent_map = {
-        doc.get("page_id"): str(doc.get("intent") or "other")
-        for doc in _nlp_latest(db).find(
-            {"project_id": project_id, "page_id": {"$in": page_ids}},
-            {"page_id": 1, "intent": 1},
-        )
-    }
+    total = int(((bucket.get("total") or [{}])[0]).get("count") or 0)
+    page_ids = [str(row.get("page_id") or "") for row in rows if row.get("page_id")]
     geo_actions_map = _load_geo_actions_by_page_ids(project_id=project_id, page_ids=page_ids, db=db)
 
-    candidates = []
-    for geo_doc in geo_docs:
-        page_id = geo_doc.get("page_id")
-        geo_total = int(geo_doc.get("geo_total_score", 0))
-        seo_score = int(audits_map.get(page_id, 0))
-        impressions = int(gsc_map.get(page_id, 0))
-
-        if seo_score < 60:
-            continue
-        opportunity_score = (100 - geo_total) + min(impressions / 1000.0, 20.0) + max(0, seo_score - 60) / 4.0
-        focus = _recommended_focus(geo_doc)
-        actions = geo_actions_map.get(str(page_id), [])
-
-        candidates.append(
+    items = []
+    for row in rows:
+        page_id = str(row.get("page_id") or "")
+        geo_total = int(row.get("geo_total_score") or 0)
+        seo_score = int(row.get("seo_score") or 0)
+        impressions = int(row.get("impressions") or 0)
+        actions = geo_actions_map.get(page_id, [])
+        items.append(
             {
                 "page_id": page_id,
-                "url": geo_doc.get("url", ""),
-                "intent": intent_map.get(page_id, "other"),
+                "url": row.get("url", ""),
+                "intent": str(row.get("intent") or "other"),
+                "page_type": str(row.get("page_type") or "other"),
                 "geo_total_score": geo_total,
                 "seo_score": seo_score,
                 "impressions": impressions,
-                "opportunity_score": round(opportunity_score, 2),
-                "recommended_focus": focus,
-                "main_blocker": _main_blocker(geo_doc),
-                "top_blockers": _top_blockers(geo_doc),
+                "opportunity_score": round(float(row.get("opportunity_score") or 0.0), 2),
+                "recommended_focus": _recommended_focus(row),
+                "main_blocker": _main_blocker(row),
+                "top_blockers": _top_blockers(row),
                 "geo_actions_count": len(actions),
                 "geo_action_types": [item.get("type", "") for item in actions[:3]],
                 "quick_win_reason": _quick_win_reason(
                     geo_total=geo_total,
                     seo_score=seo_score,
                     impressions=impressions,
-                    doc=geo_doc,
+                    doc=row,
                 ),
             }
         )
-
-    candidates.sort(key=lambda item: item["opportunity_score"], reverse=True)
-    total = len(candidates)
-    items = candidates[offset : offset + limit]
     return {"items": items, "total": total, "limit": limit, "offset": offset}

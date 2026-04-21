@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import rate_limit_current_user
 from app.models.geo import (
+    GeoActionSummaryResponse,
     GeoOpportunitiesResponse,
     GeoOverviewResponse,
     GeoPageDetailResponse,
@@ -11,6 +12,7 @@ from app.models.geo import (
 )
 from app.services.auth import get_current_user
 from app.services.geo_store import (
+    get_geo_actions_summary,
     get_geo_overview,
     get_geo_page_detail,
     list_geo_opportunities,
@@ -31,6 +33,17 @@ def geo_overview(
     ensure_user_has_access(current_user["id"], project_id)
     payload = get_geo_overview(project_id=project_id)
     return GeoOverviewResponse(**payload)
+
+
+@router.get("/actions/summary", response_model=GeoActionSummaryResponse)
+def geo_actions_summary(
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    payload = get_geo_actions_summary(project_id=project_id)
+    return GeoActionSummaryResponse(**payload)
 
 
 @router.get("/pages", response_model=GeoPagesResponse)

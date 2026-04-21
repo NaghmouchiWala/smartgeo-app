@@ -75,9 +75,12 @@ class CmsStatusResponse(BaseModel):
     status: CmsConnectionStatus
     cms_type: CmsType | None = None
     base_url: str | None = None
+    updated_at: datetime | None = None
     last_sync_at: datetime | None = None
     sync_error: str | None = None
     capabilities: list[str] = Field(default_factory=list)
+    seo_provider: str | None = None
+    seo_provider_details: dict[str, Any] = Field(default_factory=dict)
     companion_installed: bool = False
     companion_compatible: bool = False
     companion_version: str | None = None
@@ -119,11 +122,17 @@ class CmsPreviewChange(BaseModel):
     diff: list[str] = Field(default_factory=list)
     action_id: str
     action_type: str
+    mode: str | None = None
+    write_target: str | None = None
+    warning: str | None = None
+    provider: str | None = None
+    applies_to_visible_content: bool = False
 
 
 class CmsPreviewResponse(BaseModel):
     changes: list[CmsPreviewChange] = Field(default_factory=list)
     total_changes: int = 0
     safe_to_apply: bool = True
+    warnings: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 

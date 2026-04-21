@@ -12,9 +12,11 @@ import { fetchJSON } from "@/lib/api-client"
 import { formatActionType } from "@/lib/constants"
 import { getCmsStatus } from "@/lib/connections-api"
 import type { CmsStatusResponse } from "@/lib/connections-types"
-import { applyActions, scheduleActions } from "@/lib/executions-api"
+import { applyActions, getProjectExecutions, scheduleActions } from "@/lib/executions-api"
+import type { DashboardAction, PrioritizedActionsResponse } from "@/lib/action-types"
 import { ExecuteActionsDialog } from "./execute-actions-dialog"
 import { ExecutionTimeline } from "./execution-timeline"
+import { CompanionBadge, RecommendationConfidenceBadge, VisibleContentBadge, WritePolicyBadge } from "./write-policy-badge"
 import { StatusBadge } from "@/components/ui/status-badge"
 import {
   Rocket,
@@ -30,43 +32,7 @@ import {
   Info,
 } from "lucide-react"
 
-interface Action {
-  id: string
-  page_id: string
-  url: string
-  cms_resource_type?: string
-  type: string
-  status: "PROPOSED" | "APPROVED" | "REJECTED" | "APPLIED"
-  priority_score: number
-  gsc_metrics?: {
-    clicks?: number
-    impressions?: number
-    position?: number
-  }
-  updated_at: string
-  created_at: string
-  rationale?: string
-  payload?: {
-    current?: string
-    proposed?: string
-    manual_only?: boolean
-    support_mode?: "manual_only" | "auto_supported"
-    count?: number
-    display_count?: number
-    summary?: string
-    faq_candidates?: Array<{
-      question?: string
-      answer?: string
-      evidence_excerpt?: string
-    }>
-    jsonld?: Record<string, unknown>
-  }
-}
-
-interface ActionsResponse {
-  items: Action[]
-  total?: number
-}
+const PAGE_SIZE = 50
 
 const PLATFORM_META: Record<string, { label: string; icon: typeof ShoppingBag; color: string }> = {
   wordpress: { label: "WordPress", icon: Globe, color: "bg-blue-600" },
@@ -98,7 +64,8 @@ export function DashboardDeployTab({
   projectId: string
   refreshTrigger?: number
 }) {
-  const [approvedActions, setApprovedActions] = useState<Action[]>([])
+  const [approvedActions, setApprovedActions] = useState<DashboardAction[]>([])
+  const [currentPage, setCurrentPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selectedPlatform, setSelectedPlatform] = useState<string | null>(null)
@@ -108,6 +75,8 @@ export function DashboardDeployTab({
   const [executeDialogOpen, setExecuteDialogOpen] = useState(false)
   const [reviewActionIds, setReviewActionIds] = useState<string[]>([])
   const [timelineRefresh, setTimelineRefresh] = useState(0)
+  const [scheduledActionIds, setScheduledActionIds] = useState<Set<string>>(new Set())
+  const [runningActionIds, setRunningActionIds] = useState<Set<string>>(new Set())
 
   // Fetch real CMS connection status
   useEffect(() => {
@@ -131,28 +100,73 @@ export function DashboardDeployTab({
     void loadCmsStatus()
   }, [projectId, refreshTrigger])
 
+  const loadExecutionActionIds = useCallback(
+    async (status: "SCHEDULED" | "APPLYING") => {
+      const actionIds = new Set<string>()
+      let offset = 0
+      let total = 0
+
+      do {
+        const res = await getProjectExecutions(projectId, { status, limit: 100, offset })
+        for (const item of res.items) {
+          if (item.action_id) {
+            actionIds.add(item.action_id)
+          }
+        }
+        total = res.total ?? (offset + res.items.length)
+        offset += res.items.length
+        if (res.items.length === 0) break
+      } while (offset < total)
+
+      return actionIds
+    },
+    [projectId],
+  )
+
   const loadApproved = useCallback(async () => {
     try {
       setLoading(true)
       setError(null)
-      const res = await fetchJSON<ActionsResponse>("/actions/prioritized", {
-        project_id: projectId,
-        status: "APPROVED",
-        limit: 2000,
-        offset: 0,
-      })
-      if (res.error) throw new Error(res.error)
-      setApprovedActions(res.data?.items || [])
+      const allApproved: DashboardAction[] = []
+      let offset = 0
+      let total = 0
+      do {
+        const res = await fetchJSON<PrioritizedActionsResponse>(`/projects/${projectId}/actions/prioritized`, {
+          status: "APPROVED",
+          limit: 100,
+          offset,
+          scan_scope: "latest_completed",
+        })
+        if (res.error) throw new Error(res.error)
+        const items = res.data?.items || []
+        total = res.data?.total ?? items.length
+        allApproved.push(...items)
+        offset += items.length
+        if (items.length === 0) break
+      } while (offset < total)
+
+      const [scheduledIds, applyingIds] = await Promise.all([
+        loadExecutionActionIds("SCHEDULED"),
+        loadExecutionActionIds("APPLYING"),
+      ])
+
+      setApprovedActions(allApproved)
+      setScheduledActionIds(scheduledIds)
+      setRunningActionIds(applyingIds)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load actions")
     } finally {
       setLoading(false)
     }
-  }, [projectId])
+  }, [loadExecutionActionIds, projectId])
 
   useEffect(() => {
     void loadApproved()
   }, [loadApproved, refreshTrigger])
+
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [projectId, refreshTrigger])
 
   const isCmsConnected = cmsStatus?.status === "CONNECTED"
   const faqCompanionReady = Boolean(
@@ -164,7 +178,7 @@ export function DashboardDeployTab({
       && (cmsStatus?.companion_capabilities || []).includes("companion_jsonld_render"),
   )
 
-  const hasDeployableFaqPayload = useCallback((action: Action) => {
+  const hasDeployableFaqPayload = useCallback((action: DashboardAction) => {
     const faqCandidates = action.payload?.faq_candidates
     const jsonld = action.payload?.jsonld
     return Array.isArray(faqCandidates)
@@ -176,11 +190,19 @@ export function DashboardDeployTab({
   }, [])
 
   const isActionDeployable = useCallback(
-    (action: Action) => {
+    (action: DashboardAction) => {
+      if (action.needs_reaudit) {
+        return false
+      }
+      const policy = action.write_policy
+      if (policy) {
+        return policy.safe === true && policy.mode !== "manual_review"
+      }
       if (!POTENTIALLY_DEPLOYABLE_ACTION_TYPES.has(action.type)) {
         return false
       }
-      if (action.type === "UPDATE_META_DESCRIPTION" && action.cms_resource_type === "product") {
+      const isProductPage = action.page_type === "product" || (!action.page_type && action.cms_resource_type === "product")
+      if (action.type === "UPDATE_META_DESCRIPTION" && isProductPage) {
         return false
       }
       if (action.type === "ADD_FAQ_SCHEMA") {
@@ -194,10 +216,52 @@ export function DashboardDeployTab({
     () => approvedActions.filter((action) => isActionDeployable(action)),
     [approvedActions, isActionDeployable],
   )
-  const manualOnlyActions = useMemo(
-    () => approvedActions.filter((action) => !isActionDeployable(action)),
-    [approvedActions, isActionDeployable],
+  const scheduledActions = useMemo(
+    () => deployableActions.filter((action) => scheduledActionIds.has(action.id)),
+    [deployableActions, scheduledActionIds],
   )
+  const runningActions = useMemo(
+    () => deployableActions.filter((action) => runningActionIds.has(action.id)),
+    [deployableActions, runningActionIds],
+  )
+  const readyActions = useMemo(
+    () => deployableActions.filter((action) => !scheduledActionIds.has(action.id) && !runningActionIds.has(action.id)),
+    [deployableActions, runningActionIds, scheduledActionIds],
+  )
+  const blockedReauditActions = useMemo(
+    () =>
+      approvedActions.filter(
+        (action) => action.needs_reaudit && !scheduledActionIds.has(action.id) && !runningActionIds.has(action.id),
+      ),
+    [approvedActions, runningActionIds, scheduledActionIds],
+  )
+  const manualOnlyActions = useMemo(
+    () =>
+      approvedActions.filter(
+        (action) =>
+          !isActionDeployable(action)
+          && !action.needs_reaudit
+          && !scheduledActionIds.has(action.id)
+          && !runningActionIds.has(action.id),
+      ),
+    [approvedActions, isActionDeployable, runningActionIds, scheduledActionIds],
+  )
+  const companionRecommended = useMemo(
+    () => manualOnlyActions.some((action) => action.write_policy?.companion_recommended),
+    [manualOnlyActions],
+  )
+  const totalPages = Math.ceil(Math.max(readyActions.length, 0) / PAGE_SIZE)
+  const safePage = Math.min(Math.max(currentPage, 1), Math.max(totalPages, 1))
+  const paginatedReadyActions = useMemo(
+    () => readyActions.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
+    [readyActions, safePage],
+  )
+
+  useEffect(() => {
+    if (currentPage !== safePage) {
+      setCurrentPage(safePage)
+    }
+  }, [currentPage, safePage])
 
   // ── Per-action selection (extracted hook) ──────────────────────
   const {
@@ -206,7 +270,7 @@ export function DashboardDeployTab({
     toggleAction,
     toggleAll: toggleAllActions,
     allSelected,
-  } = useActionSelection(deployableActions)
+  } = useActionSelection(paginatedReadyActions)
 
   const platformLabel = useMemo(() => {
     if (isCmsConnected && cmsStatus?.cms_type) {
@@ -221,8 +285,8 @@ export function DashboardDeployTab({
 
   // â”€â”€ Summaries derived from SELECTED actions, not all deployable â”€â”€
   const selectedActions = useMemo(
-    () => deployableActions.filter(a => selectedIds.has(a.id)),
-    [deployableActions, selectedIds],
+    () => paginatedReadyActions.filter(a => selectedIds.has(a.id)),
+    [paginatedReadyActions, selectedIds],
   )
 
   // Group selected actions by type for summary
@@ -315,6 +379,11 @@ export function DashboardDeployTab({
                         Last synced {new Date(cmsStatus.last_sync_at).toLocaleDateString()}
                       </p>
                     )}
+                    {cmsStatus?.updated_at && (
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Connection updated {new Date(cmsStatus.updated_at).toLocaleDateString()}
+                      </p>
+                    )}
                   </div>
                   <Badge variant="outline" className="ml-auto text-green-600 border-green-200">
                     Connected
@@ -371,9 +440,9 @@ export function DashboardDeployTab({
                 <CardDescription>
                   {loading
                     ? "Loading..."
-                    : selectedIds.size === deployableActions.length
-                      ? `${deployableActions.length} change${deployableActions.length !== 1 ? "s" : ""} ready to publish`
-                      : `${selectedIds.size} of ${deployableActions.length} selected`}
+                    : selectedIds.size === paginatedReadyActions.length
+                      ? `${readyActions.length} change${readyActions.length !== 1 ? "s" : ""} ready to publish`
+                      : `${selectedIds.size} of ${readyActions.length} selected`}
                 </CardDescription>
               </div>
               <Button 
@@ -407,20 +476,19 @@ export function DashboardDeployTab({
                     </div>
                   )}
                   {/* â”€â”€ Meta description plugin notice â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
-                  {isCmsConnected && approvedActions.some((a) => a.type === "UPDATE_META_DESCRIPTION") && (
+                  {isCmsConnected && manualOnlyActions.some((a) => a.type === "UPDATE_META_DESCRIPTION" && a.cms_resource_type === "product") && (
                     <div className="flex gap-2.5 rounded-md border border-blue-200 bg-blue-50 p-3 text-xs text-blue-800 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
                       <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
                       <div>
                         <p className="font-medium">Meta description publishing depends on page type</p>
                         <p className="mt-0.5 text-blue-700 dark:text-blue-300">
-                          On <strong>pages and posts</strong>, meta descriptions publish automatically via the excerpt field.{" "}
-                          On <strong>WooCommerce products</strong>, SmartGEO currently blocks one-click meta description publishing
-                          to avoid overwriting the visible short description. Review product meta description changes manually.
+                          Some WooCommerce product meta description changes are still blocked because SmartGEO will not fall back to visible product content when no safe SEO-only target is confirmed.
+                          Use SmartGEO Companion on supported WordPress SEO setups for a safer SEO-specific publishing path.
                         </p>
                       </div>
                     </div>
                   )}
-                  {deployableActions.length > 0 ? (
+                  {readyActions.length > 0 ? (
                     <div className="space-y-2">
                       <div className="flex items-center gap-2 pb-1 border-b border-border mb-2">
                         <Checkbox
@@ -429,13 +497,13 @@ export function DashboardDeployTab({
                           onCheckedChange={toggleAllActions}
                         />
                         <label htmlFor="select-all-actions" className="text-xs font-medium text-muted-foreground cursor-pointer">
-                          {selectedIds.size === deployableActions.length ? "Deselect all" : "Select all"}
+                          {selectedIds.size === paginatedReadyActions.length ? "Deselect all" : "Select all"}
                         </label>
-                        {selectedIds.size > 0 && selectedIds.size < deployableActions.length && (
+                        {selectedIds.size > 0 && selectedIds.size < paginatedReadyActions.length && (
                           <span className="text-xs text-muted-foreground">({selectedIds.size} selected)</span>
                         )}
                       </div>
-                      {deployableActions.map((action) => (
+                      {paginatedReadyActions.map((action) => (
                     (() => {
                       const rawClicks = action.gsc_metrics?.clicks
                       const safeClicks = typeof rawClicks === "number" && Number.isFinite(rawClicks) ? rawClicks : null
@@ -458,7 +526,17 @@ export function DashboardDeployTab({
                                 {formatActionType(action.type)}
                               </Badge>
                               <StatusBadge status="APPROVED" className="text-xs" />
-                              {action.type === "UPDATE_META_DESCRIPTION" && action.cms_resource_type === "product" && (
+                              <WritePolicyBadge mode={action.write_policy?.mode} />
+                              {action.write_policy?.mode === "companion_enhanced" ? <CompanionBadge /> : null}
+                              {action.write_policy?.applies_to_visible_content ? <VisibleContentBadge /> : null}
+                              <RecommendationConfidenceBadge confidence={action.recommendation_confidence} />
+                              {action.needs_reaudit ? (
+                                <Badge variant="secondary" className="text-xs border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+                                  Re-audit
+                                </Badge>
+                              ) : null}
+                              {(action.type === "UPDATE_META_DESCRIPTION"
+                                && (action.page_type === "product" || (!action.page_type && action.cms_resource_type === "product"))) && (
                                 <Badge variant="secondary" className="gap-1 text-xs text-blue-600 border-blue-200 bg-blue-50 dark:text-blue-300 dark:bg-blue-950/30">
                                   <Info className="h-3 w-3" />
                                   Review product support
@@ -468,6 +546,11 @@ export function DashboardDeployTab({
                             <p className="truncate font-mono text-xs text-muted-foreground">
                               {action.url.replace(/^https?:\/\//, "")}
                             </p>
+                            {(action.problem_summary || action.value_summary) && (
+                              <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                                {action.problem_summary || action.value_summary}
+                              </p>
+                            )}
                           </div>
                           <div className="hidden shrink-0 text-right text-xs text-muted-foreground sm:block">
                             {safeClicks !== null && <p><span className="font-data tabular-nums">{safeClicks.toLocaleString()}</span> clicks</p>}
@@ -476,12 +559,57 @@ export function DashboardDeployTab({
                       )
                     })()
                       ))}
+                      {totalPages > 1 ? (
+                        <div className="flex items-center justify-between border-t border-border pt-3 mt-3 text-xs text-muted-foreground">
+                          <p>
+                            Showing <span className="font-data tabular-nums">{Math.min(readyActions.length, (safePage - 1) * PAGE_SIZE + 1)}</span>–
+                            <span className="font-data tabular-nums">{Math.min(safePage * PAGE_SIZE, readyActions.length)}</span> of{" "}
+                            <span className="font-data tabular-nums">{readyActions.length}</span>
+                          </p>
+                          <div className="flex gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setCurrentPage((page) => Math.max(1, page - 1))}
+                              disabled={safePage <= 1}
+                            >
+                              Previous
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setCurrentPage((page) => Math.min(totalPages, page + 1))}
+                              disabled={safePage >= totalPages}
+                            >
+                              Next
+                            </Button>
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
                   ) : (
                     <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
-                      All approved changes still need manual work. No one-click publishing is available yet.
+                      No ready one-click publishing actions are available on the latest scan.
                     </div>
                   )}
+
+                  {(scheduledActions.length > 0 || runningActions.length > 0) ? (
+                    <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-4 dark:border-blue-900 dark:bg-blue-950/20">
+                      <p className="text-sm font-medium text-foreground">Already in progress</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {scheduledActions.length} scheduled and {runningActions.length} running action{scheduledActions.length + runningActions.length !== 1 ? "s" : ""} are excluded until their executions finish.
+                      </p>
+                    </div>
+                  ) : null}
+
+                  {blockedReauditActions.length > 0 ? (
+                    <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-4 dark:border-amber-900 dark:bg-amber-950/20">
+                      <p className="text-sm font-medium text-foreground">Blocked by re-audit</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {blockedReauditActions.length} approved action{blockedReauditActions.length !== 1 ? "s" : ""} are hidden from one-click publish because a newer scan superseded their audit context.
+                      </p>
+                    </div>
+                  ) : null}
 
                   {manualOnlyActions.length > 0 ? (
                     <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-4 dark:border-amber-900 dark:bg-amber-950/20">
@@ -489,7 +617,16 @@ export function DashboardDeployTab({
                       <p className="mt-1 text-xs text-muted-foreground">
                         {manualOnlyActions.length} action{manualOnlyActions.length !== 1 ? "s" : ""} are outside one-click publishing because they still need manual work or are not supported yet.
                       </p>
-                      {manualOnlyActions.some((action) => action.type === "UPDATE_META_DESCRIPTION" && action.cms_resource_type === "product") && (
+                      {companionRecommended && (
+                        <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">
+                          This site has SEO paths that are safer with SmartGEO Companion. Installing it enables more precise SEO-only publishing on supported WordPress setups.
+                        </p>
+                      )}
+                      {manualOnlyActions.some(
+                        (action) =>
+                          action.type === "UPDATE_META_DESCRIPTION"
+                          && (action.page_type === "product" || (!action.page_type && action.cms_resource_type === "product")),
+                      ) && (
                         <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">
                           Product meta description updates stay manual for now because SmartGEO blocks one-click publishing on WooCommerce products.
                         </p>
@@ -586,6 +723,7 @@ export function DashboardDeployTab({
       <ExecuteActionsDialog 
         projectId={projectId}
         actionIds={reviewActionIds}
+        cmsStatus={cmsStatus}
         open={executeDialogOpen}
         onOpenChange={(open) => {
           setExecuteDialogOpen(open)

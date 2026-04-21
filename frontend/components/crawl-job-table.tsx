@@ -65,7 +65,7 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
                   <th className="text-left py-3 px-2">Created</th>
                   <th className="text-left py-3 px-2">Started</th>
                   <th className="text-left py-3 px-2">Finished</th>
-                  <th className="text-right py-3 px-2">Fetched</th>
+                  <th className="text-right py-3 px-2">Handled</th>
                   <th className="text-right py-3 px-2">Failed</th>
                   <th className="text-right py-3 px-2">Actions</th>
                   <th className="text-right py-3 px-2"></th>
@@ -73,7 +73,7 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
               </thead>
               <tbody>
                 {jobs.map((job) => {
-                  const fetched = job.stats.fetched_ok ?? 0
+                  const handled = job.stats.fetched_ok ?? 0
                   const discovered = job.stats.discovered_total ?? 0
                   const maxUrls = job.config.max_urls_total
                   const isCancelling =
@@ -81,7 +81,7 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
                   const displayStatus = isCancelling ? "CANCELLING" : job.status
                   const progressDenominator = discovered > 0 ? discovered : (maxUrls && maxUrls > 0 ? maxUrls : 0)
                   const hasProgress = (job.status === "RUNNING" || job.status === "QUEUED") && progressDenominator > 0
-                  const progressPercent = hasProgress ? Math.min((fetched / progressDenominator) * 100, 100) : 0
+                  const progressPercent = hasProgress ? Math.min((handled / progressDenominator) * 100, 100) : 0
                   
                   return (
                     <Fragment key={job.id}>
@@ -110,7 +110,7 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
                         <td className="py-3 px-2 text-xs text-muted-foreground">{fmtDate(job.created_at)}</td>
                         <td className="py-3 px-2 text-xs text-muted-foreground">{fmtDate(job.started_at)}</td>
                         <td className="py-3 px-2 text-xs text-muted-foreground">{fmtDate(job.finished_at)}</td>
-                        <td className="py-3 px-2 text-right font-semibold font-data tabular-nums">{fetched}</td>
+                        <td className="py-3 px-2 text-right font-semibold font-data tabular-nums">{handled}</td>
                         <td className="py-3 px-2 text-right font-semibold font-data tabular-nums">{job.stats.failed ?? 0}</td>
                         <td className="py-3 px-2 text-right font-semibold font-data tabular-nums">{job.stats.actions_created ?? 0}</td>
                         <td className="py-3 px-2 text-right">
@@ -135,7 +135,7 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
                             <div className="flex items-center gap-3">
                               <Progress value={progressPercent} className="flex-1 h-2" />
                               <span className="text-xs text-muted-foreground whitespace-nowrap font-data tabular-nums">
-                                {fetched.toLocaleString()} / {progressDenominator.toLocaleString()} URLs
+                                {handled.toLocaleString()} / {progressDenominator.toLocaleString()} URLs
                               </span>
                             </div>
                           </td>

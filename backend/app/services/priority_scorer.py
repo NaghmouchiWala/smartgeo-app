@@ -218,6 +218,53 @@ def _intent_component(nlp_signals: dict[str, Any] | None) -> float:
     return 0.7
 
 
+def _page_type_fit_component(action: dict[str, Any] | None) -> float:
+    page_type = str((action or {}).get("page_type") or "").lower()
+    if page_type in {"product", "category", "article", "guide", "support", "landing"}:
+        return 1.0
+    if page_type == "other":
+        return 0.7
+    if page_type == "utility":
+        return 0.2
+    return 0.5
+
+
+def _confidence_component(action: dict[str, Any] | None) -> float:
+    confidence = str((action or {}).get("recommendation_confidence") or "").upper()
+    if confidence == "HIGH":
+        return 1.0
+    if confidence == "MEDIUM":
+        return 0.7
+    if confidence == "LOW":
+        return 0.35
+    return 0.5
+
+
+def _write_policy_component(action: dict[str, Any] | None) -> float:
+    write_policy = (action or {}).get("write_policy")
+    if not isinstance(write_policy, dict):
+        return 0.6
+    mode = str(write_policy.get("mode") or "").lower()
+    if mode == "auto_safe":
+        return 1.0
+    if mode == "companion_enhanced":
+        return 0.85
+    if mode == "manual_review":
+        return 0.45
+    return 0.6
+
+
+def _title_value_component(action: dict[str, Any] | None) -> float:
+    if str((action or {}).get("type") or "") != "UPDATE_TITLE":
+        return 0.5
+    raw_value = (action or {}).get("title_value_score")
+    try:
+        value = float(raw_value)
+    except (TypeError, ValueError):
+        return 0.5
+    return _clamp01(value / 100.0)
+
+
 def calculate_priority_score_v2(
     *,
     action: dict[str, Any],
@@ -229,11 +276,15 @@ def calculate_priority_score_v2(
     Smart Priority v2 combines severity + GSC + GEO + freshness + intent.
 
     score_raw = (
-        severity_component * 0.30
-        + gsc_opportunity_component * 0.25
-        + geo_improvement_component * 0.25
-        + freshness_component * 0.10
-        + intent_component * 0.10
+        severity_component * 0.22
+        + gsc_opportunity_component * 0.20
+        + geo_improvement_component * 0.20
+        + freshness_component * 0.08
+        + intent_component * 0.08
+        + confidence_component * 0.12
+        + page_type_fit_component * 0.05
+        + write_policy_component * 0.05
+        + title_value_component * 0.05
     )
     """
     severity = _extract_action_severity(action)
@@ -242,13 +293,21 @@ def calculate_priority_score_v2(
     geo_component = _geo_improvement_component(action, geo_signals)
     freshness_component = _freshness_component(action, geo_signals)
     intent_component = _intent_component(nlp_signals)
+    confidence_component = _confidence_component(action)
+    page_type_fit_component = _page_type_fit_component(action)
+    write_policy_component = _write_policy_component(action)
+    title_value_component = _title_value_component(action)
 
     raw = (
-        (severity_component * 0.30)
-        + (gsc_component * 0.25)
-        + (geo_component * 0.25)
-        + (freshness_component * 0.10)
-        + (intent_component * 0.10)
+        (severity_component * 0.20)
+        + (gsc_component * 0.19)
+        + (geo_component * 0.18)
+        + (freshness_component * 0.08)
+        + (intent_component * 0.08)
+        + (confidence_component * 0.12)
+        + (page_type_fit_component * 0.05)
+        + (write_policy_component * 0.05)
+        + (title_value_component * 0.05)
     )
     raw = _clamp01(raw)
     score = round(raw * 100.0, 2)
@@ -261,6 +320,10 @@ def calculate_priority_score_v2(
             "geo_improvement_component": round(geo_component, 4),
             "freshness_component": round(freshness_component, 4),
             "intent_component": round(intent_component, 4),
+            "recommendation_confidence_component": round(confidence_component, 4),
+            "page_type_fit_component": round(page_type_fit_component, 4),
+            "write_policy_component": round(write_policy_component, 4),
+            "title_value_component": round(title_value_component, 4),
         },
     }
 

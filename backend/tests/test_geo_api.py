@@ -102,6 +102,46 @@ def test_geo_endpoints_return_expected_shapes(client):
     assert overview["pages_analyzed"] >= 1
     assert "averages" in overview
 
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    db["actions"].insert_many(
+        [
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "page_id": page_id,
+                "url": "https://example.com/geo-page",
+                "type": "ADD_TLDR_SUMMARY",
+                "status": "PROPOSED",
+                "source": "geo_analyzer",
+                "payload": {"current": None, "proposed": "Summary"},
+                "created_at": now,
+                "updated_at": now,
+            },
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "page_id": page_id,
+                "url": "https://example.com/geo-page",
+                "type": "ADD_CITATION_SOURCES",
+                "status": "PROPOSED",
+                "source": "geo_analyzer",
+                "payload": {"current": None, "proposed": "Sources"},
+                "created_at": now,
+                "updated_at": now,
+            },
+        ]
+    )
+
+    actions_summary_res = client.get(
+        f"/projects/{project_id}/geo/actions/summary",
+        headers=_auth_headers(token),
+    )
+    assert actions_summary_res.status_code == 200, actions_summary_res.text
+    actions_summary = actions_summary_res.json()
+    assert actions_summary["pending_geo_actions"] == 2
+    assert actions_summary["top_geo_action_types"][0]["count"] >= 1
+
     pages_res = client.get(
         f"/projects/{project_id}/geo/pages",
         headers=_auth_headers(token),
@@ -211,3 +251,88 @@ def test_geo_endpoints_ignore_quick_scan_placeholder_scores(client):
 
     detail_res = client.get(f"/projects/{project_id}/geo/pages/{page_id}", headers=_auth_headers(token))
     assert detail_res.status_code == 404, detail_res.text
+
+
+def test_geo_actions_summary_aligns_with_latest_completed_scan(client):
+    token = _signup(client, name="Geo Latest", email="geo_latest@example.com", password="password123")
+    project_id = _create_project(client, token=token, name="Geo Latest Project", base_url="https://example.ai")
+    page_id = str(ObjectId())
+    _seed_geo_docs(project_id, page_id=page_id, url="https://example.ai/geo-page", intent="guide")
+
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    old_job_id = ObjectId()
+    latest_job_id = ObjectId()
+    db["crawl_jobs"].insert_many(
+        [
+            {
+                "_id": old_job_id,
+                "project_id": project_id,
+                "status": "DONE",
+                "stats": {"actions_created": 2},
+                "finished_at": datetime(2026, 4, 19, 9, 0, tzinfo=timezone.utc),
+                "updated_at": datetime(2026, 4, 19, 9, 0, tzinfo=timezone.utc),
+            },
+            {
+                "_id": latest_job_id,
+                "project_id": project_id,
+                "status": "DONE",
+                "stats": {"actions_created": 2},
+                "finished_at": datetime(2026, 4, 20, 9, 0, tzinfo=timezone.utc),
+                "updated_at": datetime(2026, 4, 20, 9, 0, tzinfo=timezone.utc),
+            },
+        ]
+    )
+    db["actions"].insert_many(
+        [
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "page_id": page_id,
+                "url": "https://example.ai/geo-page",
+                "type": "ADD_TLDR_SUMMARY",
+                "status": "PROPOSED",
+                "source": "geo_analyzer",
+                "source_job_id": str(old_job_id),
+                "payload": {"current": None, "proposed": "Old summary"},
+                "created_at": now,
+                "updated_at": now,
+            },
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "page_id": page_id,
+                "url": "https://example.ai/geo-page",
+                "type": "ADD_FAQ_SECTION",
+                "status": "PROPOSED",
+                "source": "geo_analyzer",
+                "source_job_id": str(latest_job_id),
+                "payload": {"current": None, "proposed": "FAQ"},
+                "created_at": now,
+                "updated_at": now,
+            },
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "page_id": page_id,
+                "url": "https://example.ai/geo-page",
+                "type": "ADD_CITATION_SOURCES",
+                "status": "PROPOSED",
+                "source": "geo_analyzer",
+                "source_job_id": str(latest_job_id),
+                "superseded_by_job_id": str(ObjectId()),
+                "payload": {"current": None, "proposed": "Sources"},
+                "created_at": now,
+                "updated_at": now,
+            },
+        ]
+    )
+
+    actions_summary_res = client.get(
+        f"/projects/{project_id}/geo/actions/summary",
+        headers=_auth_headers(token),
+    )
+    assert actions_summary_res.status_code == 200, actions_summary_res.text
+    actions_summary = actions_summary_res.json()
+    assert actions_summary["pending_geo_actions"] == 1
+    assert actions_summary["top_geo_action_types"] == [{"type": "ADD_FAQ_SECTION", "count": 1}]

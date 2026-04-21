@@ -36,6 +36,8 @@ def upsert_cms_connection(
     auth_method: str,
     credentials: dict[str, str],
     capabilities: list[str] | None = None,
+    seo_provider: str | None = None,
+    seo_provider_details: dict[str, Any] | None = None,
     companion_installed: bool = False,
     companion_compatible: bool = False,
     companion_version: str | None = None,
@@ -63,6 +65,8 @@ def upsert_cms_connection(
                 "status": status.value,
                 "sync_error": sync_error,
                 "capabilities": list(capabilities or []),
+                "seo_provider": seo_provider,
+                "seo_provider_details": dict(seo_provider_details or {}),
                 "companion_installed": bool(companion_installed),
                 "companion_compatible": bool(companion_compatible),
                 "companion_version": companion_version,
@@ -103,6 +107,8 @@ def set_cms_sync_result(
     project_id: str,
     success: bool,
     sync_error: str | None = None,
+    seo_provider: str | None = None,
+    seo_provider_details: dict[str, Any] | None = None,
     db: Optional[Database] = None,
 ) -> dict | None:
     validate_object_id(project_id, "project_id")
@@ -115,6 +121,9 @@ def set_cms_sync_result(
     }
     if success:
         update["last_sync_at"] = now
+    if seo_provider is not None:
+        update["seo_provider"] = seo_provider
+        update["seo_provider_details"] = dict(seo_provider_details or {})
     doc = _connections(db).find_one_and_update(
         {"project_id": project_id},
         {"$set": update},
@@ -131,21 +140,25 @@ def set_cms_companion_status(
     companion_version: str | None = None,
     companion_capabilities: list[str] | None = None,
     companion_error: str | None = None,
+    seo_provider: str | None = None,
+    seo_provider_details: dict[str, Any] | None = None,
     db: Optional[Database] = None,
 ) -> dict | None:
     validate_object_id(project_id, "project_id")
+    update_fields: dict[str, Any] = {
+        "companion_installed": bool(companion_installed),
+        "companion_compatible": bool(companion_compatible),
+        "companion_version": companion_version,
+        "companion_capabilities": list(companion_capabilities or []),
+        "companion_error": companion_error,
+        "updated_at": _utc_now(),
+    }
+    if seo_provider is not None:
+        update_fields["seo_provider"] = seo_provider
+        update_fields["seo_provider_details"] = dict(seo_provider_details or {})
     doc = _connections(db).find_one_and_update(
         {"project_id": project_id},
-        {
-            "$set": {
-                "companion_installed": bool(companion_installed),
-                "companion_compatible": bool(companion_compatible),
-                "companion_version": companion_version,
-                "companion_capabilities": list(companion_capabilities or []),
-                "companion_error": companion_error,
-                "updated_at": _utc_now(),
-            }
-        },
+        {"$set": update_fields},
         return_document=ReturnDocument.AFTER,
     )
     return _with_id(doc)
@@ -161,6 +174,8 @@ def disconnect_cms_connection(project_id: str, db: Optional[Database] = None) ->
                 "status": CmsConnectionStatus.DISCONNECTED.value,
                 "credentials_encrypted": None,
                 "sync_error": None,
+                "seo_provider": None,
+                "seo_provider_details": {},
                 "companion_installed": False,
                 "companion_compatible": False,
                 "companion_version": None,

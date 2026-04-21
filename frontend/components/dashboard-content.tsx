@@ -22,8 +22,10 @@ import {
   getUser,
   logout,
   setProjectId as setStoredProjectId,
+  isEmailVerificationRequired,
 } from "@/lib/auth"
 import { fetchJSON } from "@/lib/api-client"
+import type { DashboardAction } from "@/lib/action-types"
 import { useToast } from "@/hooks/use-toast"
 import { ProjectSwitcher } from "@/components/project-switcher"
 
@@ -31,60 +33,13 @@ interface User {
   id: string
   name: string
   email: string
+  email_verified: boolean
 }
 
 interface Project {
   id: string
   name: string
   base_url: string
-}
-
-interface Action {
-  id: string
-  page_id: string
-  url: string
-  type: string
-  status: "PROPOSED" | "APPROVED" | "REJECTED" | "APPLIED"
-  priority_score: number
-  gsc_metrics?: {
-    clicks?: number
-    impressions?: number
-    position?: number
-  }
-  updated_at: string
-  created_at: string
-  rationale?: string
-  source?: string
-  geo_score_context?: {
-    score_key: string
-    score_value: number
-    threshold: number
-    geo_total: number
-  }
-  payload?: {
-    current?: string
-    proposed?: string
-    manual_only?: boolean
-    support_mode?: "manual_only" | "auto_supported"
-    count?: number
-    display_count?: number
-    summary?: string
-    items?: Array<{
-      img_src?: string | null
-      link_href?: string | null
-      anchor_text?: string | null
-      context_text?: string | null
-      img_alt?: string | null
-      suggested_alt?: string | null
-      image_index?: number
-    }>
-    faq_candidates?: Array<{
-      question?: string
-      answer?: string
-      evidence_excerpt?: string
-    }>
-    jsonld?: Record<string, unknown>
-  }
 }
 
 export function DashboardContent() {
@@ -102,7 +57,7 @@ export function DashboardContent() {
     return tab || "overview"
   })()
   const [activeTab, setActiveTab] = useState(initialTab)
-  const [selectedAction, setSelectedAction] = useState<Action | null>(null)
+  const [selectedAction, setSelectedAction] = useState<DashboardAction | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [refreshTrigger, setRefreshTrigger] = useState(0)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -124,6 +79,11 @@ export function DashboardContent() {
 
     if (!isAuth || !pid) {
       router.push("/login")
+      return
+    }
+
+    if (isEmailVerificationRequired() && currentUser && currentUser.email_verified === false) {
+      router.push("/verify-email")
       return
     }
 
@@ -164,7 +124,7 @@ export function DashboardContent() {
     router.push("/login")
   }
 
-  const handleActionClick = (action: Action) => {
+  const handleActionClick = (action: DashboardAction) => {
     setSelectedAction(action)
     setDrawerOpen(true)
   }
@@ -427,11 +387,14 @@ export function DashboardContent() {
           {activeTab === "geo" && activeProjectId && <GeoOverviewTab projectId={activeProjectId} />}
 
           {activeTab === "crawl" && activeProjectId && (
-            <DashboardCrawlTab projectId={activeProjectId} />
+            <DashboardCrawlTab
+              projectId={activeProjectId}
+              onDataChanged={() => setRefreshTrigger((prev) => prev + 1)}
+            />
           )}
 
           {activeTab === "pages" && activeProjectId && (
-            <DashboardPagesTab projectId={activeProjectId} onNavigateToCrawl={() => handleTabChange("crawl")} />
+            <DashboardPagesTab projectId={activeProjectId} onNavigateToCrawl={() => handleTabChange("crawl")} refreshTrigger={refreshTrigger} />
           )}
 
           {activeTab === "connections" && activeProjectId && (
