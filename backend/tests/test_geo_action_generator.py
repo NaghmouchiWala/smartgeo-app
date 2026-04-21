@@ -65,6 +65,29 @@ def test_low_answer_first_generates_faq_schema_candidate():
     assert "payload" not in faq_action
 
 
+def test_faq_candidate_honors_custom_thresholds_from_project_config():
+    geo = _base_geo_signals()
+    geo["answer_first_score"] = 0.34
+
+    faq_action = get_faq_action_candidate(
+        geo_signals=geo,
+        features=_base_features(),
+        nlp_signals=_base_nlp(),
+        clean_text=FAQ_LONG_TEXT,
+        project_config={"custom_thresholds": {"answer_first_score": 0.35}},
+    )
+    assert faq_action is not None
+
+    suppressed = get_faq_action_candidate(
+        geo_signals=geo,
+        features=_base_features(),
+        nlp_signals=_base_nlp(),
+        clean_text=FAQ_LONG_TEXT,
+        project_config={"custom_thresholds": {"answer_first_score": 0.30}},
+    )
+    assert suppressed is None
+
+
 def test_faq_candidate_requires_allowed_intent():
     geo = _base_geo_signals()
     geo["answer_first_score"] = 0.2
@@ -110,6 +133,22 @@ def test_faq_candidate_skips_existing_faq_schema():
     assert faq_action is None
 
 
+def test_faq_candidate_skips_utility_page_type_even_with_clean_url():
+    geo = _base_geo_signals()
+    geo["answer_first_score"] = 0.2
+    faq_action = get_faq_action_candidate(
+        geo_signals=geo,
+        features={
+            **_base_features(),
+            "url": "https://example.com/orders/update",
+            "title": "Re: Votre commande Example est confirmée",
+        },
+        nlp_signals=_base_nlp(),
+        clean_text=FAQ_LONG_TEXT,
+    )
+    assert faq_action is None
+
+
 def test_low_citation_generates_sources_action():
     geo = _base_geo_signals()
     geo["citation_readiness_score"] = 0.2
@@ -140,6 +179,83 @@ def test_low_structure_generates_structured_data_action():
     )
     action_types = {item["type"] for item in actions}
     assert "ADD_STRUCTURED_DATA" in action_types
+    structured_action = next(item for item in actions if item["type"] == "ADD_STRUCTURED_DATA")
+    assert structured_action["payload"]["jsonld"]["@context"] == "https://schema.org"
+    assert structured_action["payload"]["jsonld"]["url"] == ""
+    assert structured_action["payload"]["jsonld"].get("description")
+    assert structured_action["payload"]["jsonld_type"] in {"Article", "WebPage"}
+
+
+def test_product_page_geo_actions_are_gated_to_structured_data_only():
+    geo = {
+        "answer_first_score": 0.1,
+        "citation_readiness_score": 0.1,
+        "entity_coverage_score": 0.1,
+        "freshness_score": 0.1,
+        "structure_score": 0.1,
+        "geo_total_score": 10,
+    }
+    features = _base_features()
+    features.update(
+        {
+            "url": "https://example.com/product/widget-pro",
+            "primary_image_url": "https://cdn.example.com/widget-pro.jpg",
+        }
+    )
+    nlp = _base_nlp()
+    nlp["intent"] = "product"
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=nlp,
+        clean_text=LONG_TEXT,
+    )
+    action_types = {item["type"] for item in actions}
+    assert action_types == {"ADD_STRUCTURED_DATA"}
+    structured_action = actions[0]
+    assert structured_action["payload"]["jsonld"]["@type"] == "Product"
+    assert structured_action["payload"]["jsonld"]["name"] == "Widget Pro"
+    assert structured_action["payload"]["jsonld"]["url"] == "https://example.com/product/widget-pro"
+    assert structured_action["payload"]["jsonld"].get("description")
+    assert structured_action["payload"]["jsonld"]["image"] == ["https://cdn.example.com/widget-pro.jpg"]
+    assert "ADD_TLDR_SUMMARY" not in action_types
+    assert "ADD_CITATION_SOURCES" not in action_types
+    assert "ADD_STATISTICS" not in action_types
+    assert "IMPROVE_ENTITY_COVERAGE" not in action_types
+    assert "ADD_TABLE_OF_CONTENTS" not in action_types
+    assert "ADD_DEFINITION_LIST" not in action_types
+    assert "UPDATE_CONTENT_FRESHNESS" not in action_types
+    assert "ADD_AUTHOR_EXPERTISE" not in action_types
+
+
+def test_guide_page_generates_article_schema_payload():
+    geo = _base_geo_signals()
+    geo["structure_score"] = 0.2
+    features = _base_features()
+    features.update(
+        {
+            "url": "https://example.com/guides/technical-seo-audit-checklist",
+            "title": "Technical SEO Audit Checklist",
+            "primary_image_url": "https://cdn.example.com/checklist.jpg",
+        }
+    )
+    nlp = _base_nlp()
+    nlp["intent"] = "guide"
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=nlp,
+        clean_text=LONG_TEXT,
+    )
+
+    structured_action = next(item for item in actions if item["type"] == "ADD_STRUCTURED_DATA")
+    jsonld = structured_action["payload"]["jsonld"]
+    assert jsonld["@type"] == "Article"
+    assert jsonld["headline"] == "Technical SEO Audit Checklist"
+    assert jsonld["mainEntityOfPage"] == "https://example.com/guides/technical-seo-audit-checklist"
+    assert jsonld["image"] == ["https://cdn.example.com/checklist.jpg"]
 
 
 def test_informational_low_entity_generates_definition_list():
@@ -266,6 +382,88 @@ def test_actions_capped_at_max():
         clean_text=LONG_TEXT,
     )
     assert len(actions) <= MAX_GEO_ACTIONS_PER_PAGE
+
+
+def test_conservative_strictness_reduces_action_cap():
+    geo = {
+        "answer_first_score": 0.1,
+        "citation_readiness_score": 0.1,
+        "entity_coverage_score": 0.1,
+        "freshness_score": 0.1,
+        "structure_score": 0.1,
+        "geo_total_score": 10,
+    }
+    features = {
+        "jsonld_types": [],
+        "jsonld_items_count": 0,
+        "links_external": 0,
+        "h1_count": 1,
+        "h2_count": 4,
+        "h3_count": 4,
+    }
+    nlp = {
+        "intent": "guide",
+        "entities": [{"text": "A", "label": "ORG"}],
+        "entity_type_counts": {},
+    }
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=nlp,
+        clean_text=LONG_TEXT,
+        project_config={"suppression_strictness": "conservative"},
+    )
+    assert len(actions) <= 4
+
+
+def test_conservative_strictness_raises_minimum_words_for_tldr():
+    geo = _base_geo_signals()
+    geo["answer_first_score"] = 0.2
+    text = " ".join(["word"] * 125)
+    nlp = _base_nlp()
+    nlp["word_count"] = 125
+
+    default_actions = generate_geo_actions(
+        geo_signals=geo,
+        features=_base_features(),
+        nlp_signals=nlp,
+        clean_text=text,
+    )
+    assert "ADD_TLDR_SUMMARY" in {item["type"] for item in default_actions}
+
+    conservative_actions = generate_geo_actions(
+        geo_signals=geo,
+        features=_base_features(),
+        nlp_signals=nlp,
+        clean_text=text,
+        project_config={"suppression_strictness": "conservative"},
+    )
+    assert "ADD_TLDR_SUMMARY" not in {item["type"] for item in conservative_actions}
+
+
+def test_custom_thresholds_can_disable_default_citation_rule():
+    geo = _base_geo_signals()
+    geo["citation_readiness_score"] = 0.28
+    features = _base_features()
+    features["links_external"] = 1
+
+    default_actions = generate_geo_actions(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=_base_nlp(),
+        clean_text=LONG_TEXT,
+    )
+    assert "ADD_CITATION_SOURCES" in {item["type"] for item in default_actions}
+
+    tuned_actions = generate_geo_actions(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=_base_nlp(),
+        clean_text=LONG_TEXT,
+        project_config={"custom_thresholds": {"citation_sources_score": 0.20}},
+    )
+    assert "ADD_CITATION_SOURCES" not in {item["type"] for item in tuned_actions}
 
 
 # ── New rule-specific tests (previously untested rules) ──────────

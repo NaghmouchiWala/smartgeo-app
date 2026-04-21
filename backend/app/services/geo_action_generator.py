@@ -3,7 +3,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.services.action_payloads import brand_from_url, title_from_url_slug
 from app.services.action_policy import should_suppress_action_recommendations
+from app.services.action_quality import build_action_quality_contract
+from app.services.audit_engine import ENGINE_VERSION
+from app.services.page_type_inference import infer_page_type_details
 from app.services.utils import get_logger
 
 
@@ -20,8 +24,24 @@ FAQ_MIN_WORDS_BY_INTENT = {
 
 MIN_CONTENT_WORDS = 20
 MAX_GEO_ACTIONS_PER_PAGE = 5
+_JSONLD_CONTEXT = "https://schema.org"
 
 _SEVERITY_RANK = {"HIGH": 3, "MEDIUM": 2, "LOW": 1}
+_STRICTNESS_WORD_MULTIPLIER = {
+    "conservative": 1.15,
+    "balanced": 1.0,
+    "aggressive": 0.85,
+}
+_STRICTNESS_THRESHOLD_MULTIPLIER = {
+    "conservative": 0.9,
+    "balanced": 1.0,
+    "aggressive": 1.1,
+}
+_STRICTNESS_ACTION_CAP = {
+    "conservative": 4,
+    "balanced": MAX_GEO_ACTIONS_PER_PAGE,
+    "aggressive": 6,
+}
 
 
 def _as_float(value: Any, default: float = 0.0) -> float:
@@ -61,6 +81,28 @@ def _heading_total(features: dict[str, Any]) -> int:
     )
 
 
+def _word_count(nlp_signals: dict[str, Any], clean_text: str) -> int:
+    return _as_int(nlp_signals.get("word_count"), len(clean_text.split()))
+
+
+def _normalized_strictness(project_config: dict[str, Any] | None) -> str:
+    value = str((project_config or {}).get("suppression_strictness") or "balanced").strip().lower()
+    return value if value in _STRICTNESS_WORD_MULTIPLIER else "balanced"
+
+
+def _threshold(project_config: dict[str, Any] | None, key: str, default: float) -> float:
+    custom = (project_config or {}).get("custom_thresholds") or {}
+    if key in custom:
+        return _as_float(custom.get(key), default)
+    strictness = _normalized_strictness(project_config)
+    return round(default * _STRICTNESS_THRESHOLD_MULTIPLIER[strictness], 4)
+
+
+def _minimum_words(project_config: dict[str, Any] | None, default: int) -> int:
+    strictness = _normalized_strictness(project_config)
+    return max(MIN_CONTENT_WORDS, int(round(default * _STRICTNESS_WORD_MULTIPLIER[strictness])))
+
+
 def _faq_signal_count(*, features: dict[str, Any], nlp_signals: dict[str, Any]) -> int:
     signals = 0
     if _as_int(features.get("h2_count")) + _as_int(features.get("h3_count")) >= 2:
@@ -72,6 +114,109 @@ def _faq_signal_count(*, features: dict[str, Any], nlp_signals: dict[str, Any]) 
     return signals
 
 
+def _first_non_empty(*values: Any) -> str | None:
+    for value in values:
+        text = re.sub(r"\s+", " ", str(value or "")).strip()
+        if text:
+            return text
+    return None
+
+
+def _truncate_to_words(text: str, max_words: int) -> str:
+    words = re.sub(r"\s+", " ", str(text or "")).strip().split()
+    if len(words) <= max_words:
+        return " ".join(words)
+    return " ".join(words[:max_words]).rstrip(" -|,:;")
+
+
+def _structured_data_name_from_slug(page_url: str) -> str | None:
+    slug_title = title_from_url_slug(page_url, brand=None, max_len=80)
+    if slug_title:
+        return slug_title
+
+    path = str(page_url or "").strip().rstrip("/")
+    if not path:
+        return None
+    slug = path.rsplit("/", 1)[-1]
+    if not slug or slug in {"index", "index.html", "index.php"}:
+        return None
+
+    words = [part for part in re.split(r"[-_]+", slug) if part]
+    if not words or not any(re.search(r"[A-Za-z]", word) for word in words):
+        return None
+    return " ".join(word.capitalize() for word in words)
+
+
+def _structured_data_schema_type(page_type: str) -> str:
+    if page_type == "product":
+        return "Product"
+    if page_type in {"article", "guide"}:
+        return "Article"
+    return "WebPage"
+
+
+def _structured_data_name(*, features: dict[str, Any], page_url: str) -> str | None:
+    return _first_non_empty(
+        features.get("title"),
+        features.get("h1"),
+        _structured_data_name_from_slug(page_url),
+    )
+
+
+def _structured_data_description(*, clean_text: str, features: dict[str, Any]) -> str | None:
+    return _first_non_empty(features.get("meta_description"), _truncate_to_words(clean_text, 28))
+
+
+def _build_structured_data_jsonld(
+    *,
+    page_type: str,
+    features: dict[str, Any],
+    clean_text: str,
+    page_url: str,
+) -> dict[str, Any]:
+    schema_type = _structured_data_schema_type(page_type)
+    resolved_url = str(page_url or features.get("url") or "").strip()
+    name = _structured_data_name(features=features, page_url=resolved_url) or "Page"
+    description = _structured_data_description(clean_text=clean_text, features=features)
+    image_url = _first_non_empty(features.get("primary_image_url"))
+    brand = brand_from_url(resolved_url)
+
+    jsonld: dict[str, Any] = {
+        "@context": _JSONLD_CONTEXT,
+        "@type": schema_type,
+        "url": resolved_url,
+    }
+
+    if schema_type == "Product":
+        jsonld["name"] = name
+        if description:
+            jsonld["description"] = description
+        if image_url:
+            jsonld["image"] = [image_url]
+        if brand:
+            jsonld["brand"] = {"@type": "Brand", "name": brand}
+        return jsonld
+
+    if schema_type == "Article":
+        jsonld["headline"] = name
+        if description:
+            jsonld["description"] = description
+        jsonld["mainEntityOfPage"] = resolved_url
+        if image_url:
+            jsonld["image"] = [image_url]
+        if brand:
+            jsonld["author"] = {"@type": "Organization", "name": brand}
+        return jsonld
+
+    jsonld["name"] = name
+    if description:
+        jsonld["description"] = description
+    jsonld["mainEntityOfPage"] = resolved_url
+    if image_url:
+        jsonld["primaryImageOfPage"] = {"@type": "ImageObject", "url": image_url}
+    return jsonld
+
+
 def get_faq_action_candidate(
     *,
     geo_signals: dict[str, Any],
@@ -79,14 +224,20 @@ def get_faq_action_candidate(
     nlp_signals: dict[str, Any],
     clean_text: str = "",
     page_url: str = "",
+    project_config: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     normalized_page_url = str(page_url or features.get("url") or "").strip()
+    page_type_details = infer_page_type_details(features=features, nlp_signals=nlp_signals)
+    if page_type_details["page_type"] == "utility":
+        logger.debug("FAQ schema skipped for utility page_type url=%s", normalized_page_url)
+        return None
     if normalized_page_url and should_suppress_action_recommendations(normalized_page_url):
         logger.debug("FAQ schema skipped for utility page url=%s", normalized_page_url)
         return None
 
     answer_first = _as_float(geo_signals.get("answer_first_score"), 1.0)
-    if answer_first >= 0.30:
+    answer_first_threshold = _threshold(project_config, "answer_first_score", 0.30)
+    if answer_first >= answer_first_threshold:
         return None
 
     intent = str(nlp_signals.get("intent") or "other").lower()
@@ -97,8 +248,8 @@ def get_faq_action_candidate(
     if _has_faq_schema(features):
         return None
 
-    word_count = _as_int(nlp_signals.get("word_count"), len(clean_text.split()))
-    min_words = FAQ_MIN_WORDS_BY_INTENT.get(intent, 999_999)
+    word_count = _word_count(nlp_signals, clean_text)
+    min_words = _minimum_words(project_config, FAQ_MIN_WORDS_BY_INTENT.get(intent, 999_999))
     if word_count < min_words:
         logger.debug(
             "FAQ schema skipped for short content intent=%s words=%s min_words=%s url=%s",
@@ -114,7 +265,7 @@ def get_faq_action_candidate(
         return None
 
     geo_total = _as_int(geo_signals.get("geo_total_score"), 0)
-    return {
+    action = {
         "type": "ADD_FAQ_SCHEMA",
         "target": {"scope": "page"},
         "rationale": (
@@ -127,12 +278,12 @@ def get_faq_action_candidate(
             "severity": "HIGH",
             "ease_of_fix": "MEDIUM",
             "score_key": "answer_first_score",
-            "threshold": 0.30,
+            "threshold": answer_first_threshold,
         },
         "geo_score_context": {
             "score_key": "answer_first_score",
             "score_value": round(answer_first, 4),
-            "threshold": 0.30,
+            "threshold": answer_first_threshold,
             "geo_total": geo_total,
         },
         "debug_context": {
@@ -141,6 +292,65 @@ def get_faq_action_candidate(
             "faq_signal_count": _faq_signal_count(features=features, nlp_signals=nlp_signals),
         },
     }
+    action.update(
+        build_action_quality_contract(
+            action=action,
+            page_type_details=page_type_details,
+            engine_version=ENGINE_VERSION,
+            features=features,
+        )
+    )
+    return action
+
+
+def _build_structured_data_action(
+    *,
+    structure: float,
+    structured_data_threshold: float,
+    jsonld_items_count: int,
+    geo_total: int,
+    page_type_details: dict[str, Any],
+    features: dict[str, Any],
+    clean_text: str,
+    normalized_page_url: str,
+) -> dict[str, Any] | None:
+    page_type = str(page_type_details.get("page_type") or "other")
+    if page_type not in {"article", "guide", "support", "product", "category", "landing", "other"}:
+        return None
+    if structure >= structured_data_threshold or jsonld_items_count != 0:
+        return None
+
+    jsonld = _build_structured_data_jsonld(
+        page_type=page_type,
+        features=features,
+        clean_text=clean_text,
+        page_url=normalized_page_url,
+    )
+    schema_type = str(jsonld.get("@type") or "WebPage")
+    return _build_action(
+        action_type="ADD_STRUCTURED_DATA",
+        rule_id="geo_structured_data",
+        rationale=(
+            f"Structure score is low ({structure:.0%}) and no JSON-LD is present. "
+            f"A concrete {schema_type} schema improves machine-readability and citation extraction."
+        ),
+        current="No JSON-LD structured data detected.",
+        proposed=f"Add concrete schema.org JSON-LD ({schema_type}) matching the page content.",
+        severity="HIGH",
+        ease_of_fix="MEDIUM",
+        score_key="structure_score",
+        score_value=structure,
+        threshold=structured_data_threshold,
+        geo_total=geo_total,
+        page_type_details=page_type_details,
+        features=features,
+        payload={
+            "jsonld": jsonld,
+            "jsonld_type": schema_type,
+            "jsonld_context": _JSONLD_CONTEXT,
+            "jsonld_strategy": "deterministic_page_type_payload",
+        },
+    )
 
 
 def _build_action(
@@ -156,11 +366,17 @@ def _build_action(
     score_value: float,
     threshold: float,
     geo_total: int,
+    page_type_details: dict[str, Any],
+    features: dict[str, Any],
+    payload: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    return {
+    action_payload = {"current": current, "proposed": proposed}
+    if payload:
+        action_payload.update(payload)
+    action = {
         "type": action_type,
         "target": {"scope": "page"},
-        "payload": {"current": current, "proposed": proposed},
+        "payload": action_payload,
         "rationale": rationale,
         "source": "geo_analyzer",
         "source_rule": {
@@ -177,6 +393,15 @@ def _build_action(
             "geo_total": geo_total,
         },
     }
+    action.update(
+        build_action_quality_contract(
+            action=action,
+            page_type_details=page_type_details,
+            engine_version=ENGINE_VERSION,
+            features=features,
+        )
+    )
+    return action
 
 
 def generate_geo_actions(
@@ -186,6 +411,7 @@ def generate_geo_actions(
     nlp_signals: dict[str, Any],
     clean_text: str = "",
     page_url: str = "",
+    project_config: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """
     Generate deterministic GEO-specific actions from low GEO scores.
@@ -202,6 +428,22 @@ def generate_geo_actions(
 
     actions: list[dict[str, Any]] = []
     existing_types: set[str] = set()
+    page_type_details = infer_page_type_details(features=features, nlp_signals=nlp_signals)
+    page_type = page_type_details["page_type"]
+    strictness = _normalized_strictness(project_config)
+    enabled_action_types = {str(value).strip() for value in (project_config or {}).get("enabled_action_types") or [] if str(value).strip()}
+    disabled_action_types = {str(value).strip() for value in (project_config or {}).get("disabled_action_types") or [] if str(value).strip()}
+    answer_first_threshold = _threshold(project_config, "answer_first_score", 0.40)
+    citation_sources_threshold = _threshold(project_config, "citation_sources_score", 0.30)
+    statistics_threshold = _threshold(project_config, "statistics_score", 0.40)
+    entity_coverage_low_threshold = _threshold(project_config, "entity_coverage_score", 0.30)
+    entity_definition_threshold = _threshold(project_config, "definition_list_score", 0.40)
+    freshness_threshold = _threshold(project_config, "freshness_score", 0.30)
+    structured_data_threshold = _threshold(project_config, "structured_data_score", 0.30)
+    table_of_contents_threshold = _threshold(project_config, "table_of_contents_score", 0.40)
+    author_expertise_threshold = _threshold(project_config, "author_expertise_score", 0.40)
+    minimum_informational_words = _minimum_words(project_config, 150)
+    minimum_tldr_words = _minimum_words(project_config, 120)
 
     geo_total = _as_int(geo_signals.get("geo_total_score"), 0)
     answer_first = _as_float(geo_signals.get("answer_first_score"), 1.0)
@@ -217,6 +459,7 @@ def generate_geo_actions(
     links_external = _as_int(features.get("links_external"), 0)
     jsonld_items_count = _as_int(features.get("jsonld_items_count"), 0)
     headings_total = _heading_total(features)
+    word_count = _word_count(nlp_signals, clean_text)
 
     has_tldr = _has_tldr(clean_text)
     has_stats = _has_stats(clean_text)
@@ -226,10 +469,31 @@ def generate_geo_actions(
         action_type = str(action.get("type") or "")
         if not action_type or action_type in existing_types:
             return
+        if enabled_action_types and action_type not in enabled_action_types:
+            return
+        if action_type in disabled_action_types:
+            return
         existing_types.add(action_type)
         actions.append(action)
 
-    if answer_first < 0.40 and not has_tldr:
+    if page_type == "product":
+        if enabled_action_types and "ADD_STRUCTURED_DATA" not in enabled_action_types:
+            return []
+        if "ADD_STRUCTURED_DATA" in disabled_action_types:
+            return []
+        structured_data_action = _build_structured_data_action(
+            structure=structure,
+            structured_data_threshold=structured_data_threshold,
+            jsonld_items_count=jsonld_items_count,
+            geo_total=geo_total,
+            page_type_details=page_type_details,
+            features=features,
+            clean_text=clean_text,
+            normalized_page_url=normalized_page_url,
+        )
+        return [structured_data_action] if structured_data_action else []
+
+    if page_type in {"article", "guide", "support", "landing", "other"} and answer_first < answer_first_threshold and not has_tldr and word_count >= minimum_tldr_words:
         push(
             _build_action(
                 action_type="ADD_TLDR_SUMMARY",
@@ -244,12 +508,14 @@ def generate_geo_actions(
                 ease_of_fix="EASY",
                 score_key="answer_first_score",
                 score_value=answer_first,
-                threshold=0.40,
+                threshold=answer_first_threshold,
                 geo_total=geo_total,
+                page_type_details=page_type_details,
+                features=features,
             )
         )
 
-    if citation_readiness < 0.30 and links_external < 2:
+    if page_type in {"article", "guide", "support", "other"} and citation_readiness < citation_sources_threshold and intent in INFORMATIONAL_INTENTS and word_count >= minimum_informational_words and links_external < 2:
         push(
             _build_action(
                 action_type="ADD_CITATION_SOURCES",
@@ -259,17 +525,19 @@ def generate_geo_actions(
                     "AI systems trust pages that cite credible references."
                 ),
                 current=f"External reference links: {links_external}",
-                proposed="Add 3-5 authoritative external sources supporting key claims.",
+                proposed="Add 3-5 authoritative external sources that support the page's key claims.",
                 severity="HIGH",
                 ease_of_fix="MEDIUM",
                 score_key="citation_readiness_score",
                 score_value=citation_readiness,
-                threshold=0.30,
+                threshold=citation_sources_threshold,
                 geo_total=geo_total,
+                page_type_details=page_type_details,
+                features=features,
             )
         )
 
-    if citation_readiness < 0.40 and intent in INFORMATIONAL_INTENTS and not has_stats:
+    if page_type in {"article", "guide", "support"} and citation_readiness < statistics_threshold and intent in INFORMATIONAL_INTENTS and word_count >= minimum_informational_words and links_external >= 2 and not has_stats:
         push(
             _build_action(
                 action_type="ADD_STATISTICS",
@@ -279,17 +547,19 @@ def generate_geo_actions(
                     "Concrete statistics improve factual reuse in AI answers."
                 ),
                 current="No clear percentages or quantified claims detected.",
-                proposed="Add 2-3 quantified metrics with source attribution.",
+                proposed="Add 2-3 sourced quantitative metrics with clear attribution.",
                 severity="MEDIUM",
                 ease_of_fix="MEDIUM",
                 score_key="citation_readiness_score",
                 score_value=citation_readiness,
-                threshold=0.40,
+                threshold=statistics_threshold,
                 geo_total=geo_total,
+                page_type_details=page_type_details,
+                features=features,
             )
         )
 
-    if entity_coverage < 0.30 and len(entities) < 3:
+    if page_type in {"article", "guide", "support", "landing", "other"} and entity_coverage < entity_coverage_low_threshold and len(entities) < 3:
         push(
             _build_action(
                 action_type="IMPROVE_ENTITY_COVERAGE",
@@ -304,32 +574,27 @@ def generate_geo_actions(
                 ease_of_fix="MEDIUM",
                 score_key="entity_coverage_score",
                 score_value=entity_coverage,
-                threshold=0.30,
+                threshold=entity_coverage_low_threshold,
                 geo_total=geo_total,
+                page_type_details=page_type_details,
+                features=features,
             )
         )
 
-    if structure < 0.30 and jsonld_items_count == 0:
-        push(
-            _build_action(
-                action_type="ADD_STRUCTURED_DATA",
-                rule_id="geo_structured_data",
-                rationale=(
-                    f"Structure score is low ({structure:.0%}) and no JSON-LD is present. "
-                    "Structured data improves machine-readability and citation extraction."
-                ),
-                current="No JSON-LD structured data detected.",
-                proposed="Add schema.org JSON-LD matching content type (Article/Product/FAQ/HowTo).",
-                severity="HIGH",
-                ease_of_fix="MEDIUM",
-                score_key="structure_score",
-                score_value=structure,
-                threshold=0.30,
-                geo_total=geo_total,
-            )
-        )
+    structured_data_action = _build_structured_data_action(
+        structure=structure,
+        structured_data_threshold=structured_data_threshold,
+        jsonld_items_count=jsonld_items_count,
+        geo_total=geo_total,
+        page_type_details=page_type_details,
+        features=features,
+        clean_text=clean_text,
+        normalized_page_url=normalized_page_url,
+    )
+    if structured_data_action is not None:
+        push(structured_data_action)
 
-    if structure < 0.40 and headings_total > 5:
+    if page_type in {"article", "guide", "support"} and structure < table_of_contents_threshold and headings_total >= 7:
         push(
             _build_action(
                 action_type="ADD_TABLE_OF_CONTENTS",
@@ -344,12 +609,14 @@ def generate_geo_actions(
                 ease_of_fix="EASY",
                 score_key="structure_score",
                 score_value=structure,
-                threshold=0.40,
+                threshold=table_of_contents_threshold,
                 geo_total=geo_total,
+                page_type_details=page_type_details,
+                features=features,
             )
         )
 
-    if entity_coverage < 0.40 and intent in INFORMATIONAL_INTENTS:
+    if page_type in {"article", "guide", "support"} and entity_coverage < entity_definition_threshold and intent in INFORMATIONAL_INTENTS:
         push(
             _build_action(
                 action_type="ADD_DEFINITION_LIST",
@@ -364,12 +631,14 @@ def generate_geo_actions(
                 ease_of_fix="EASY",
                 score_key="entity_coverage_score",
                 score_value=entity_coverage,
-                threshold=0.40,
+                threshold=entity_definition_threshold,
                 geo_total=geo_total,
+                page_type_details=page_type_details,
+                features=features,
             )
         )
 
-    if freshness < 0.30:
+    if page_type in {"article", "guide", "support", "landing", "other"} and freshness < freshness_threshold:
         push(
             _build_action(
                 action_type="UPDATE_CONTENT_FRESHNESS",
@@ -384,12 +653,14 @@ def generate_geo_actions(
                 ease_of_fix="MEDIUM",
                 score_key="freshness_score",
                 score_value=freshness,
-                threshold=0.30,
+                threshold=freshness_threshold,
                 geo_total=geo_total,
+                page_type_details=page_type_details,
+                features=features,
             )
         )
 
-    if citation_readiness < 0.40 and intent in INFORMATIONAL_INTENTS and not has_person_entity:
+    if page_type in {"article", "guide", "support"} and citation_readiness < author_expertise_threshold and intent in {"guide", "blog", "support"} and word_count >= minimum_informational_words and not has_person_entity:
         push(
             _build_action(
                 action_type="ADD_AUTHOR_EXPERTISE",
@@ -404,16 +675,23 @@ def generate_geo_actions(
                 ease_of_fix="EASY",
                 score_key="citation_readiness_score",
                 score_value=citation_readiness,
-                threshold=0.40,
+                threshold=author_expertise_threshold,
                 geo_total=geo_total,
+                page_type_details=page_type_details,
+                features=features,
             )
         )
 
-    if len(actions) > MAX_GEO_ACTIONS_PER_PAGE:
+    max_actions = _STRICTNESS_ACTION_CAP[strictness]
+    if len(actions) > max_actions:
         actions.sort(
-            key=lambda a: _SEVERITY_RANK.get((a.get("source_rule") or {}).get("severity", ""), 0),
+            key=lambda a: (
+                _SEVERITY_RANK.get((a.get("source_rule") or {}).get("severity", ""), 0),
+                -float(((a.get("geo_score_context") or {}).get("score_value") or 1.0)),
+                1.0 if a.get("page_type_confirmed") else 0.0,
+            ),
             reverse=True,
         )
-        actions = actions[:MAX_GEO_ACTIONS_PER_PAGE]
+        actions = actions[:max_actions]
 
     return actions

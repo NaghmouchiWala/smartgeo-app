@@ -37,6 +37,9 @@ def _fill_defaults(doc: dict) -> dict:
     doc.setdefault("viewport", None)
     doc.setdefault("og_tags_count", 0)
     doc.setdefault("twitter_tags_count", 0)
+    doc.setdefault("og_image", None)
+    doc.setdefault("twitter_image", None)
+    doc.setdefault("primary_image_url", None)
 
     # flags defaults
     doc.setdefault("title_missing", doc.get("title") is None)

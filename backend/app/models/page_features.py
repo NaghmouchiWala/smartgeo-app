@@ -24,6 +24,9 @@ class PageFeatures:
     viewport: str | None = None
     og_tags_count: int = 0
     twitter_tags_count: int = 0
+    og_image: str | None = None
+    twitter_image: str | None = None
+    primary_image_url: str | None = None
 
     # Core SEO features
     title: str | None = None
@@ -78,6 +81,9 @@ class PageFeatures:
             "viewport": self.viewport,
             "og_tags_count": self.og_tags_count,
             "twitter_tags_count": self.twitter_tags_count,
+            "og_image": self.og_image,
+            "twitter_image": self.twitter_image,
+            "primary_image_url": self.primary_image_url,
 
             "title": self.title,
             "title_length": self.title_length,

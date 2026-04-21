@@ -221,10 +221,43 @@ def test_fatal_does_not_affect_optimization_score():
     assert result["score"] > 0    # But not zeroed by FATAL
 
 
-def test_engine_version_is_1_1():
+def test_engine_version_is_2_4():
     features = _base_features()
     result = run_audit(features)
-    assert result["engine_version"] == "1.1"
+    assert result["engine_version"] == "2.4"
+
+
+def test_run_audit_reports_suppressed_actions_total():
+    result = run_audit(
+        _base_features(
+            url="https://exampleshop.com/liste-de-souhait",
+            title="Identifiant",
+            title_length=len("Identifiant"),
+            meta_description=None,
+            meta_description_length=0,
+            html_lang="fr",
+        )
+    )
+    assert result["action_candidates_total"] >= 1
+    assert result["action_surfaced_total"] == 0
+    assert result["action_suppressed_total"] == result["action_candidates_total"]
+
+
+def test_run_audit_splits_config_and_payload_filtered_action_totals():
+    result = run_audit(
+        _base_features(
+            title="Example Domain",
+            title_length=len("Example Domain"),
+            meta_description=None,
+            meta_description_length=0,
+        ),
+        project_config={"disabled_action_types": ["UPDATE_META_DESCRIPTION"]},
+    )
+    assert result["action_candidates_total"] >= 2
+    assert result["action_surfaced_total"] == 0
+    assert result["action_suppressed_total"] == 0
+    assert result["action_filtered_by_config_total"] == 1
+    assert result["action_filtered_by_payload_total"] == 1
 
 
 def test_clean_page_scores_100():

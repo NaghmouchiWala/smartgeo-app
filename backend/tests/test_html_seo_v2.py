@@ -28,6 +28,24 @@ def test_jsonld_objects_extracted():
     assert obj["image"] == "https://img.com/w.jpg"
 
 
+def test_primary_image_url_is_extracted_from_og_or_first_img():
+    html = """
+    <html lang="en">
+    <head>
+        <title>Shop</title>
+        <meta property="og:image" content="/media/og-widget.jpg">
+    </head>
+    <body>
+        <h1>Shop</h1>
+        <img src="/media/fallback-widget.jpg" alt="Widget">
+    </body>
+    </html>
+    """
+    features = extract_features(html, "https://example.com/shop")
+    assert features["og_image"] == "https://example.com/media/og-widget.jpg"
+    assert features["primary_image_url"] == "https://example.com/media/og-widget.jpg"
+
+
 def test_links_images_missing_alt_count():
     """<a><img> without alt and without anchor text = missing alt counted."""
     html = """

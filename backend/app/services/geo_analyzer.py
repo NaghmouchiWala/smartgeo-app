@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import re
 from datetime import datetime, timezone
 from typing import Any
@@ -314,7 +315,8 @@ def compute_geo_signals(
     # Extract a clean body text for semantic coherence (not lowered, for embeddings).
     # Remove script/style/nav/noise tags first so JSON-LD and CSS don't pollute
     # the embedding fed to compute_similarity.
-    clean_soup = BeautifulSoup(html, "lxml")
+    # Reuse the already-parsed tree instead of re-parsing the same HTML.
+    clean_soup = copy.copy(soup)
     for tag in clean_soup(["script", "style", "noscript", "nav", "footer", "header", "aside"]):
         tag.decompose()
     body_text = clean_soup.get_text(separator=" ", strip=True)

@@ -44,3 +44,32 @@ def test_priority_v2_fallback_without_gsc_data():
     )
     assert payload["score"] > 0
     assert payload["components"]["gsc_opportunity_component"] >= 0.3
+
+
+def test_priority_v2_rewards_high_value_title_changes_over_cleanup_only_titles():
+    weak_cleanup = calculate_priority_score_v2(
+        action={
+            "type": "UPDATE_TITLE",
+            "page_type": "article",
+            "recommendation_confidence": "HIGH",
+            "write_policy": {"mode": "auto_safe"},
+            "title_value_score": 18,
+        },
+        gsc_metrics={"clicks": 10, "impressions": 500, "position": 12},
+        geo_signals={"geo_total_score": 52, "freshness_score": 0.4},
+        nlp_signals={"intent": "blog"},
+    )
+    meaningful_upgrade = calculate_priority_score_v2(
+        action={
+            "type": "UPDATE_TITLE",
+            "page_type": "article",
+            "recommendation_confidence": "HIGH",
+            "write_policy": {"mode": "auto_safe"},
+            "title_value_score": 78,
+        },
+        gsc_metrics={"clicks": 10, "impressions": 500, "position": 12},
+        geo_signals={"geo_total_score": 52, "freshness_score": 0.4},
+        nlp_signals={"intent": "blog"},
+    )
+    assert meaningful_upgrade["score"] > weak_cleanup["score"]
+    assert meaningful_upgrade["components"]["title_value_component"] > weak_cleanup["components"]["title_value_component"]

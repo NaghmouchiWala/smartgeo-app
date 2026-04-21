@@ -58,6 +58,7 @@ def enqueue_url(
     source: str,
     depth: int,
     params_policy: dict[str, Any],
+    max_urls_total: int | None = None,
     db: Optional[Database] = None,
 ) -> dict[str, Any] | None:
     validate_object_id(job_id, "job_id")
@@ -110,16 +111,25 @@ def enqueue_url(
         upsert=True,
     )
     if update_result.upserted_id is not None:
-        _jobs_col(db).update_one(
-            {"_id": validate_object_id(job_id, "job_id")},
-            {
-                "$inc": {
-                    "stats.queued_total": 1,
-                    "stats.discovered_total": 1,
+        job_update_filter: dict[str, Any] = {"_id": validate_object_id(job_id, "job_id")}
+        if isinstance(max_urls_total, int) and max_urls_total > 0:
+            job_update_filter["$expr"] = {"$lt": [{"$ifNull": ["$stats.discovered_total", 0]}, max_urls_total]}
+
+        job_exists = _jobs_col(db).find_one({"_id": validate_object_id(job_id, "job_id")}, {"_id": 1}) is not None
+        if job_exists:
+            update_job_result = _jobs_col(db).update_one(
+                job_update_filter,
+                {
+                    "$inc": {
+                        "stats.queued_total": 1,
+                        "stats.discovered_total": 1,
+                    },
+                    "$set": {"updated_at": now},
                 },
-                "$set": {"updated_at": now},
-            },
-        )
+            )
+            if update_job_result.modified_count == 0:
+                _col(db).delete_one({"job_id": job_id, "url_key": url_key})
+                return None
 
     doc = _col(db).find_one({"job_id": job_id, "url_key": url_key})
     if doc is None:

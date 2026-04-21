@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from urllib.parse import urlparse, urlunparse
+from urllib.parse import urljoin, urlparse, urlunparse
 
 from bs4 import BeautifulSoup
 
@@ -163,6 +163,21 @@ def _normalize_canonical(url: str | None, page_url: str) -> str | None:
         return raw
 
 
+def _resolve_url(value: str | None, page_url: str) -> str | None:
+    text = _norm_text(value)
+    if not text:
+        return None
+    if text.startswith("//"):
+        base = urlparse(page_url)
+        return f"{base.scheme}:{text}"
+    if text.startswith(("http://", "https://")):
+        return text
+    try:
+        return urljoin(page_url, text)
+    except Exception:
+        return text
+
+
 def extract_features(html: str, url: str) -> dict:
     """
     Pure function: parse HTML -> structured SEO features.
@@ -184,6 +199,10 @@ def extract_features(html: str, url: str) -> dict:
 
     og_tags_count = len(soup.find_all("meta", attrs={"property": re.compile(r"^og:", re.I)}))
     twitter_tags_count = len(soup.find_all("meta", attrs={"name": re.compile(r"^twitter:", re.I)}))
+    og_image_tag = soup.find("meta", attrs={"property": re.compile(r"^og:image(?:$|:)", re.I)})
+    og_image = _resolve_url(og_image_tag.get("content") if og_image_tag else None, url)
+    twitter_image_tag = soup.find("meta", attrs={"name": re.compile(r"^twitter:image(?:$|:)", re.I)})
+    twitter_image = _resolve_url(twitter_image_tag.get("content") if twitter_image_tag else None, url)
 
     # --- Title ---
     title = _norm_text(soup.title.string if soup.title and soup.title.string else None)
@@ -342,11 +361,14 @@ def extract_features(html: str, url: str) -> dict:
     imgs = soup.find_all("img")
     images_total = len(imgs)
     images_missing_alt = 0
+    first_image_url = None
     for img in imgs:
         alt = img.get("alt")
         # Only count truly missing alt (alt=None), not intentional alt="" on decorative images
         if alt is None:
             images_missing_alt += 1
+        if first_image_url is None:
+            first_image_url = _resolve_url(img.get("src"), url)
 
     # --- Canonical normalization ---
     canonical_normalized = _normalize_canonical(canonical, url)
@@ -359,6 +381,9 @@ def extract_features(html: str, url: str) -> dict:
         "viewport": viewport,
         "og_tags_count": og_tags_count,
         "twitter_tags_count": twitter_tags_count,
+        "og_image": og_image,
+        "twitter_image": twitter_image,
+        "primary_image_url": og_image or twitter_image or first_image_url,
 
         # core SEO features
         "title": title,

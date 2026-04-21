@@ -47,12 +47,12 @@ PROMPT_TEMPLATES: dict[str, list[str]] = {
 # Maximum pages to send through prompt tests per crawl (0 = unlimited).
 # Reduces LLM cost on large crawls — only top-N pages are tested live.
 def _prompt_test_page_limit() -> int:
-    raw = os.getenv("MAX_PROMPT_TEST_PAGES", "0").strip()
+    raw = os.getenv("MAX_PROMPT_TEST_PAGES", "25").strip()
     try:
         value = int(raw)
     except ValueError:
-        logger.warning("Invalid MAX_PROMPT_TEST_PAGES=%r, falling back to 0", raw)
-        return 0
+        logger.warning("Invalid MAX_PROMPT_TEST_PAGES=%r, falling back to 25", raw)
+        return 25
     return max(0, value)
 
 

@@ -14,6 +14,9 @@ import os
 from typing import Any
 
 from app.services.actions import STATUS_APPROVED
+from app.services.action_quality import mark_action_needs_reaudit
+from app.services.audit_engine import ENGINE_VERSION
+from app.services.auth import get_user_by_id
 from app.services.cms_connections import get_cms_connection, get_cms_credentials
 from app.services.cms_factory import build_cms_client_from_credentials
 from app.services.execution_engine import (
@@ -26,6 +29,8 @@ from app.services.execution_engine import (
     _extract_proposed_value,
     _extract_resource_updated_at,
 )
+from app.services.cms_write_policy import MANUAL_REVIEW, resolve_action_write_policy
+from app.services.crawl_jobs import schedule_post_apply_recrawl
 from app.services.mongo import get_db
 from app.services.utils import get_logger, utc_now, validate_object_id
 
@@ -134,17 +139,28 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
         if not field or not resource_id:
             raise RuntimeError("Execution missing field or cms_resource_id")
 
-        action = engine._fetch_action_for_project(action_id) if action_id else None
+        action = engine.fetch_action_for_project(action_id) if action_id else None
         if action is None:
             raise RuntimeError(f"Action {action_id} not found for project {project_id}")
         if action.get("status") != STATUS_APPROVED:
             raise RuntimeError(f"Action {action_id} is not APPROVED")
+        if bool(action.get("needs_reaudit")) or mark_action_needs_reaudit(action, current_engine_version=ENGINE_VERSION):
+            raise RuntimeError(f"Action {action_id} requires re-audit before execution")
 
         proposed_value = _extract_proposed_value(action)
+        policy = resolve_action_write_policy(
+            action=action,
+            cms_type=cms_type,
+            resource_type=resource_type,
+            cms_connection=connection,
+            cms_client=client,
+        )
+        if policy.get("mode") == MANUAL_REVIEW or not bool(policy.get("safe")):
+            raise RuntimeError(str(policy.get("warning") or "Scheduled action now requires manual review"))
 
         warning: str | None = None
         if field == "faq_schema":
-            support_error = engine._faq_companion_support_error()
+            support_error = engine.faq_companion_support_error()
             if support_error:
                 raise RuntimeError(support_error)
             scheduled_payload = execution.get("scheduled_payload")
@@ -185,11 +201,26 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
                 "summary": str(updated_faq_state.get("summary") or ""),
                 "remote_updated_at": updated_faq_state.get("updated_at"),
             }
+        elif str(policy.get("write_target") or "").startswith("companion_seo"):
+            current_value, before_remote = await engine.read_companion_seo_value(
+                write_target=str(policy.get("write_target") or ""),
+                resource_type=resource_type,
+                resource_id=resource_id,
+            )
+            after_value, after_remote = await engine.apply_companion_seo_value(
+                write_target=str(policy.get("write_target") or ""),
+                resource_type=resource_type,
+                resource_id=resource_id,
+                value=proposed_value,
+            )
+            remote_apply_succeeded = True
+            before_snapshot = {"value": current_value, "remote_updated_at": before_remote, "etag": None}
+            after_snapshot = {"value": after_value, "remote_updated_at": after_remote}
         elif field == "meta_description":
             resource_before = await client.get_resource(resource_type, resource_id)
             current_value = _extract_current_field_value(resource_before, field)
             before_remote = _extract_resource_updated_at(resource_before)
-            resource_after, warning = await engine._update_meta_description(
+            resource_after, warning = await engine.update_meta_description(
                 resource_type=resource_type,
                 resource_id=resource_id,
                 proposed_value=proposed_value,
@@ -203,7 +234,7 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
             remote_apply_succeeded = True
             resource_after = await client.get_resource(resource_type, resource_id)
 
-        if field != "faq_schema":
+        if field != "faq_schema" and not str(policy.get("write_target") or "").startswith("companion_seo"):
             after_value = _extract_current_field_value(resource_after, field)
             after_remote = _extract_resource_updated_at(resource_after)
             before_snapshot = {"value": current_value, "remote_updated_at": before_remote, "etag": None}
@@ -224,6 +255,10 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
                     "warning_detail": warning,
                     "error_detail": None,
                     "reconcile_needed": False,
+                    "write_mode": policy.get("mode"),
+                    "write_target": policy.get("write_target"),
+                    "write_provider": policy.get("provider"),
+                    "applies_to_visible_content": bool(policy.get("applies_to_visible_content")),
                 }
             },
         )
@@ -240,6 +275,20 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
                     },
                 },
             )
+
+        try:
+            user = get_user_by_id(user_id, db=db) or {}
+            schedule_post_apply_recrawl(
+                project_id=project_id,
+                created_by_user_id=user_id,
+                page_url=str(action.get("url") or execution.get("url") or ""),
+                base_url=str(action.get("url") or execution.get("url") or ""),
+                applied_at=now,
+                plan=str(user.get("plan") or "free"),
+                db=db,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Scheduled execution %s recrawl scheduling failed: %s", execution_id, exc)
 
         logger.info("Scheduled execution %s applied for action %s", execution_id, action_id)
     except Exception as exc:

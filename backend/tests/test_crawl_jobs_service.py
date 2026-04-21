@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
+import pytest
 from bson import ObjectId
 
 from app.services.crawl_jobs import (
@@ -14,13 +15,20 @@ from app.services.crawl_jobs import (
     is_cancel_requested,
     list_crawl_jobs,
     request_cancel_crawl_job,
+    schedule_post_apply_recrawl,
 )
 from app.config.limits import get_limit
-from app.services.mongo import get_db
+from app.services.mongo import close_client, get_db
 
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _reset_crawl_job_client(test_env):
+    close_client()
+    yield
 
 
 def test_claim_next_job_reclaims_expired_running_job(test_env):
@@ -246,3 +254,123 @@ def test_list_crawl_jobs_excludes_heavy_samples_but_keeps_lease(test_env):
     assert lease_in_doc is not None
     expected_lease = lease_until.astimezone(timezone.utc).replace(tzinfo=None)
     assert abs((lease_in_doc - expected_lease).total_seconds()) < 1
+
+
+def test_claim_next_job_ignores_future_not_before_at(test_env):
+    db = get_db()
+    col = db["crawl_jobs"]
+    col.delete_many({})
+
+    future_job = create_crawl_job(
+        project_id=str(ObjectId()),
+        created_by_user_id=str(ObjectId()),
+        plan="free",
+        base_url="https://example.com/future",
+        payload={"not_before_at": _utc_now() + timedelta(minutes=5)},
+        db=db,
+    )
+    ready_job = create_crawl_job(
+        project_id=str(ObjectId()),
+        created_by_user_id=str(ObjectId()),
+        plan="free",
+        base_url="https://example.com/ready",
+        payload={},
+        db=db,
+    )
+
+    claimed = claim_next_job(worker_id="worker-a", db=db)
+    assert claimed is not None
+    assert claimed["id"] == ready_job["id"]
+
+    future_doc = col.find_one({"_id": ObjectId(future_job["id"])})
+    assert future_doc is not None
+    assert future_doc["status"] == STATUS_QUEUED
+
+
+def test_schedule_post_apply_recrawl_creates_delayed_single_page_job(test_env):
+    db = get_db()
+    db["crawl_jobs"].delete_many({})
+
+    applied_at = _utc_now()
+    result = schedule_post_apply_recrawl(
+        project_id=str(ObjectId()),
+        created_by_user_id=str(ObjectId()),
+        page_url="https://example.com/page-a",
+        base_url="https://example.com",
+        applied_at=applied_at,
+        db=db,
+    )
+
+    assert result is not None
+    assert result["mode"] == "scheduled"
+    job = db["crawl_jobs"].find_one({"_id": ObjectId(result["job_id"])})
+    assert job is not None
+    assert job["config"]["seed_url"] == "https://example.com/page-a"
+    assert job["config"]["max_urls_total"] == 1
+    assert job["config"]["max_depth"] == 0
+    assert job["config"]["concurrency"] == 1
+    assert job["source"] == "post_apply_recrawl"
+    not_before_at = job["not_before_at"].replace(tzinfo=timezone.utc)
+    assert not_before_at >= applied_at + timedelta(minutes=9, seconds=50)
+
+
+def test_schedule_post_apply_recrawl_enqueues_into_active_job(test_env):
+    db = get_db()
+    db["crawl_jobs"].delete_many({})
+    db["crawl_job_urls"].delete_many({})
+
+    project_id = str(ObjectId())
+    active_job = create_crawl_job(
+        project_id=project_id,
+        created_by_user_id=str(ObjectId()),
+        plan="free",
+        base_url="https://example.com",
+        payload={},
+        db=db,
+    )
+
+    result = schedule_post_apply_recrawl(
+        project_id=project_id,
+        created_by_user_id=str(ObjectId()),
+        page_url="https://example.com/after-apply",
+        base_url="https://example.com",
+        db=db,
+    )
+
+    assert result is not None
+    assert result["mode"] == "enqueued"
+    assert result["job_id"] == active_job["id"]
+
+    queued = db["crawl_job_urls"].find_one({"job_id": active_job["id"], "url_normalized": "https://example.com/after-apply"})
+    assert queued is not None
+    assert "post_apply_recrawl" in list(queued.get("sources") or [])
+
+
+def test_schedule_post_apply_recrawl_reuses_existing_delayed_job_for_same_page(test_env):
+    db = get_db()
+    db["crawl_jobs"].delete_many({})
+
+    project_id = str(ObjectId())
+    user_id = str(ObjectId())
+    first = schedule_post_apply_recrawl(
+        project_id=project_id,
+        created_by_user_id=user_id,
+        page_url="https://example.com/after-apply",
+        base_url="https://example.com",
+        db=db,
+    )
+
+    second = schedule_post_apply_recrawl(
+        project_id=project_id,
+        created_by_user_id=user_id,
+        page_url="https://example.com/after-apply",
+        base_url="https://example.com",
+        db=db,
+    )
+
+    assert first is not None
+    assert second is not None
+    assert first["mode"] == "scheduled"
+    assert second["mode"] in {"enqueued", "already_scheduled"}
+    assert second["job_id"] == first["job_id"]
+    assert db["crawl_jobs"].count_documents({"project_id": project_id, "source": "post_apply_recrawl"}) == 1

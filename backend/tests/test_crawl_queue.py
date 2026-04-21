@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from bson import ObjectId
+
 from app.services.crawl_queue import (
     URL_STATE_FAILED,
     URL_STATE_PENDING,
@@ -45,6 +47,52 @@ def test_enqueue_url_dedupes_by_url_key(test_env):
     assert len(docs) == 1
     assert docs[0]["url_key"] == "https://example.com/products?page=2"
     assert set(docs[0]["sources"]) == {"SITEMAP", "CRAWL"}
+
+
+def test_enqueue_url_honors_job_url_cap(test_env):
+    db = get_db()
+    db["crawl_job_urls"].delete_many({})
+    db["crawl_jobs"].delete_many({})
+
+    job_id = "507f1f77bcf86cd799439041"
+    project_id = "507f1f77bcf86cd799439042"
+    policy = {"allow_params": ["page", "p", "paged"], "pagination_max": 10}
+
+    db["crawl_jobs"].insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "created_by_user_id": "507f1f77bcf86cd799439043",
+            "status": "RUNNING",
+            "strategy": "HYBRID",
+            "seed_url": "https://example.com",
+            "config": {"max_urls_total": 1},
+            "stats": {"queued_total": 1, "discovered_total": 1},
+            "errors_sample": [],
+            "missing_from_sitemap_sample": [],
+            "not_crawlable_from_sitemap_sample": [],
+            "created_at": _utc_now(),
+            "updated_at": _utc_now(),
+            "started_at": _utc_now(),
+            "finished_at": None,
+            "cancel_requested_at": None,
+            "locked_by": None,
+            "lease_expires_at": None,
+            "heartbeat_at": None,
+        }
+    )
+
+    doc = enqueue_url(
+        job_id=job_id,
+        project_id=project_id,
+        raw_url="https://example.com/another-page",
+        source="CRAWL",
+        depth=1,
+        params_policy=policy,
+        max_urls_total=1,
+    )
+    assert doc is None
+    assert db["crawl_job_urls"].count_documents({"job_id": job_id}) == 0
 
 
 def test_mark_retry_then_fail(test_env):

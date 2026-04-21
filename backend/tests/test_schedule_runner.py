@@ -94,6 +94,8 @@ def _insert_action(
     proposed: str = "Better Title",
     action_type: str = "UPDATE_TITLE",
     payload: dict | None = None,
+    needs_reaudit: bool = False,
+    engine_version: str = "2.4",
 ) -> str:
     now = datetime.now(timezone.utc)
     oid = ObjectId()
@@ -106,6 +108,8 @@ def _insert_action(
             "type": action_type,
             "status": status,
             "payload": payload if payload is not None else {"current": "Old", "proposed": proposed},
+            "needs_reaudit": needs_reaudit,
+            "engine_version": engine_version,
             "created_at": now,
             "updated_at": now,
         }
@@ -196,11 +200,11 @@ async def test_process_due_batch_fails_when_action_not_approved(monkeypatch):
 
 
 @pytest.mark.anyio
-async def test_process_due_batch_applies_when_action_is_approved(monkeypatch):
+async def test_process_due_batch_fails_when_action_requires_reaudit(monkeypatch):
     project_id = str(ObjectId())
     page_id = str(ObjectId())
     user_id = str(ObjectId())
-    action_id = _insert_action(project_id=project_id, page_id=page_id, status="APPROVED", proposed="New Title")
+    action_id = _insert_action(project_id=project_id, page_id=page_id, status="APPROVED", needs_reaudit=True)
     execution_oid = _insert_scheduled_execution(project_id=project_id, user_id=user_id, action_id=action_id, page_id=page_id)
 
     cms = _FakeCmsClient()
@@ -222,6 +226,47 @@ async def test_process_due_batch_applies_when_action_is_approved(monkeypatch):
     monkeypatch.setattr("app.services.schedule_runner.asyncio.sleep", _fast_sleep)
 
     processed = await schedule_runner._process_due_batch()
+    assert processed == 0
+    assert cms.update_calls == 0
+
+    execution = get_db()["action_executions"].find_one({"_id": execution_oid})
+    assert execution is not None
+    assert execution["status"] == "APPLY_FAILED"
+    assert "re-audit" in str(execution.get("error_detail", "")).lower()
+
+
+@pytest.mark.anyio
+async def test_process_due_batch_applies_when_action_is_approved(monkeypatch):
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    user_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id, status="APPROVED", proposed="New Title")
+    execution_oid = _insert_scheduled_execution(project_id=project_id, user_id=user_id, action_id=action_id, page_id=page_id)
+
+    cms = _FakeCmsClient()
+    cms.add_resource(resource_type="page", resource_id="101", title="Old Title")
+
+    monkeypatch.setattr(
+        "app.services.schedule_runner.get_cms_connection",
+        lambda project_id, db=None: {"project_id": project_id, "status": "CONNECTED", "cms_type": "wordpress", "base_url": "https://example.com"},
+    )
+    monkeypatch.setattr(
+        "app.services.schedule_runner.get_cms_credentials",
+        lambda project_id, db=None: {"username": "admin", "app_password": "secret"},
+    )
+    monkeypatch.setattr("app.services.schedule_runner.build_cms_client_from_credentials", lambda **kwargs: cms)
+    scheduled_recrawls: list[dict] = []
+    monkeypatch.setattr(
+        "app.services.schedule_runner.schedule_post_apply_recrawl",
+        lambda **kwargs: scheduled_recrawls.append(kwargs) or {"mode": "scheduled", "job_id": "recrawl-job"},
+    )
+
+    async def _fast_sleep(_: float) -> None:
+        return None
+
+    monkeypatch.setattr("app.services.schedule_runner.asyncio.sleep", _fast_sleep)
+
+    processed = await schedule_runner._process_due_batch()
     assert processed == 1
     assert cms.update_calls == 1
 
@@ -235,6 +280,8 @@ async def test_process_due_batch_applies_when_action_is_approved(monkeypatch):
     action = db["actions"].find_one({"_id": ObjectId(action_id)})
     assert action is not None
     assert action["status"] == "APPLIED"
+    assert scheduled_recrawls
+    assert scheduled_recrawls[0]["page_url"] == "https://example.com/page"
 
 
 @pytest.mark.anyio

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.services.action_payloads import propose_meta_description, propose_title
+from app.services.action_payloads import propose_h1, propose_meta_description, propose_title
 from app.services.action_payloads import build_action_payload
 from app.services.action_policy import should_suppress_action_recommendations
 from app.services.audit_engine import run_audit
@@ -63,10 +63,128 @@ def test_propose_title_returns_none_when_no_safe_improvement_exists():
     assert propose_title("Example Domain", "https://example.com/") is None
 
 
-def test_propose_title_trims_dangling_french_preposition():
+def test_propose_title_returns_none_when_only_blunt_truncation_would_help():
     current = "Vente composants ordinateur et périphériques informatique en Tunisie"
     proposed = propose_title(current=current, url="https://exampleshop.com/19-peripheriques-composants-informatique")
-    assert proposed == "Vente composants ordinateur et périphériques informatique"
+    assert proposed is None
+
+
+def test_propose_title_does_not_drop_product_attributes_on_first_separator():
+    current = 'PC Portable Apple MacBook Air M2 (2023) 15" / 8 Go / 512 Go SSD / Midnight'
+    proposed = propose_title(current=current, url="https://tdiscount.tn/produit/mac-2/macbook-air-m2")
+    assert proposed is None
+
+
+def test_propose_title_strips_brand_suffix_for_article_page_types_even_when_not_too_long():
+    current = "Guide SEO complet | ExampleShop"
+    proposed = propose_title(
+        current=current,
+        url="https://exampleshop.com/blog/guide-seo-complet",
+        page_type="article",
+    )
+    assert proposed == "Guide SEO complet"
+
+
+def test_build_action_payload_suppresses_cleanup_only_article_title_changes():
+    payload = build_action_payload(
+        "UPDATE_TITLE",
+        _base_features(
+            title="Guide SEO complet | ExampleShop",
+            title_length=len("Guide SEO complet | ExampleShop"),
+            url="https://exampleshop.com/blog/guide-seo-complet",
+        ),
+        nlp_signals={
+            "intent": "blog",
+            "entities": [{"text": "SEO", "label": "ORG"}],
+            "topics": [{"topic": "seo", "count": 8}],
+        },
+    )
+    assert payload == {}
+
+
+def test_propose_title_cleans_trailing_period_after_marketplace_suffix_removal():
+    current = "Harman Kadon Onyx Studio Mini, Reviews & Experiences | Marketplace Tdiscount."
+    proposed = propose_title(
+        current=current,
+        url="https://tdiscount.tn/harman-kadon-onyx-studio-mini-reviews-experiences",
+        page_type="article",
+    )
+    assert proposed == "Harman Kadon Onyx Studio Mini, Reviews & Experiences"
+
+
+def test_propose_title_returns_none_for_transactional_email_subject():
+    proposed = propose_title(
+        current="Re: Votre commande sur Marketplace Tdiscount est mai",
+        url="https://tdiscount.tn/re-votre-commande-sur-marketplace-tdiscount-est-mai",
+        page_type="article",
+    )
+    assert proposed is None
+
+
+def test_propose_title_allows_editorial_tracking_guide_titles():
+    proposed = propose_title(
+        current="Tracking product usage across teams | ExampleShop",
+        url="https://exampleshop.com/blog/tracking-product-usage-across-teams",
+        page_type="article",
+    )
+    assert proposed == "Tracking product usage across teams"
+
+
+def test_propose_title_allows_editorial_invoice_guide_titles():
+    proposed = propose_title(
+        current="Invoice reconciliation guide | ExampleShop",
+        url="https://exampleshop.com/blog/invoice-reconciliation-guide",
+        page_type="guide",
+    )
+    assert proposed == "Invoice reconciliation guide"
+
+
+def test_propose_title_does_not_apply_article_cleanup_rules_to_product_titles():
+    current = "MacBook Air M2 | ExampleShop"
+    proposed = propose_title(
+        current=current,
+        url="https://exampleshop.com/produit/macbook-air-m2",
+        page_type="product",
+    )
+    assert proposed is None
+
+
+def test_propose_title_can_extend_short_category_titles_with_brand():
+    proposed = propose_title(
+        current="Laptops",
+        url="https://exampleshop.com/category/laptops",
+        page_type="category",
+    )
+    assert proposed == "Laptops | Exampleshop"
+
+
+def test_propose_title_does_not_extend_short_product_titles_with_brand():
+    proposed = propose_title(
+        current="MacBook",
+        url="https://exampleshop.com/produit/macbook",
+        page_type="product",
+    )
+    assert proposed is None
+
+
+def test_build_action_payload_keeps_title_value_metadata_for_meaningful_title_upgrade():
+    payload = build_action_payload(
+        "UPDATE_TITLE",
+        _base_features(
+            title="Laptops",
+            title_length=len("Laptops"),
+            url="https://exampleshop.com/category/laptops",
+        ),
+        nlp_signals={
+            "intent": "category",
+            "entities": [{"text": "Laptops", "label": "PRODUCT"}],
+            "topics": [{"topic": "laptops", "count": 5}],
+        },
+    )
+    assert payload["proposed"] == "Laptops | Exampleshop"
+    assert payload["title_change_class"] == "semantic_enrichment"
+    assert payload["title_strategy"] == "brand_completion"
+    assert payload["title_value_score"] >= 50
 
 
 def test_run_audit_skips_update_title_action_when_payload_would_be_noop():
@@ -105,6 +223,25 @@ def test_run_audit_suppresses_actions_for_utility_urls():
     )
     assert any(issue["code"] == "TITLE_TOO_SHORT" for issue in result["issues"])
     assert any(issue["code"] == "META_DESCRIPTION_MISSING" for issue in result["issues"])
+    assert result["actions"] == []
+
+
+def test_run_audit_suppresses_actions_for_transactional_email_subject_pages():
+    result = run_audit(
+        _base_features(
+            url="https://example.com/re-votre-commande-sur-marketplace-est-mai",
+            title="Re: Votre commande sur Marketplace Example est mai | Marketplace Example",
+            title_length=len("Re: Votre commande sur Marketplace Example est mai | Marketplace Example"),
+            meta_description=None,
+            meta_description_length=0,
+            word_count=1205,
+            h2_count=5,
+            h3_count=5,
+            html_lang="fr",
+        ),
+        nlp_signals={"intent": "blog"},
+    )
+    assert result["page_type"] == "utility"
     assert result["actions"] == []
 
 
@@ -325,3 +462,301 @@ def test_propose_meta_description_falls_back_to_simple_suffix_for_unknown_langua
         html_lang="de",
     )
     assert proposed == "Gaming Laptop - Exampleshop"
+
+
+def test_build_action_payload_uses_project_title_length_thresholds():
+    payload = build_action_payload(
+        "UPDATE_TITLE",
+        _base_features(
+            url="https://exampleshop.com/blog/guide-seo-complet",
+            title="Guide SEO complet | ExampleShop",
+            title_length=len("Guide SEO complet | ExampleShop"),
+        ),
+        project_config={"custom_thresholds": {"title_max_len_guide": 30}},
+        nlp_signals={"intent": "blog"},
+    )
+    assert payload["proposed"] == "Guide SEO complet"
+
+
+def test_build_action_payload_respects_locale_preference_for_meta_templates():
+    payload = build_action_payload(
+        "UPDATE_META_DESCRIPTION",
+        _base_features(
+            url="https://exampleshop.com/gaming-laptop",
+            title="Gaming Laptop | ExampleShop",
+            h1="Gaming Laptop",
+            meta_description=None,
+            meta_description_length=0,
+            html_lang="de",
+        ),
+        project_config={"locale_preference": "en"},
+        nlp_signals={"intent": "category"},
+    )
+    assert payload["proposed"].startswith("Explore our selection of Gaming Laptop")
+
+
+def test_build_action_payload_uses_project_meta_length_thresholds():
+    payload = build_action_payload(
+        "UPDATE_META_DESCRIPTION",
+        _base_features(
+            url="https://exampleshop.com/pc-portable-gamer",
+            title="Pc Portable Gamer | Exampleshop",
+            h1="Pc Portable Gamer",
+            meta_description="Short meta",
+            meta_description_length=len("Short meta"),
+            html_lang="fr",
+        ),
+        project_config={"custom_thresholds": {"meta_min_length": 70, "meta_max_length": 140}},
+    )
+    assert "Pc Portable Gamer" in payload["proposed"]
+    assert len(payload["proposed"]) >= 70
+
+
+def test_build_action_payload_skips_attribute_heavy_meta_rewrite_for_product_like_labels():
+    payload = build_action_payload(
+        "UPDATE_META_DESCRIPTION",
+        _base_features(
+            url="https://tdiscount.tn/produit/mac-2/macbook-air-m2",
+            title='PC Portable Apple MacBook Air M2 (2023) 15" / 8 Go / 512 Go SSD / Midnight',
+            h1='PC Portable Apple MacBook Air M2 (2023) 15" / 8 Go / 512 Go SSD / Midnight',
+            meta_description=None,
+            meta_description_length=0,
+            html_lang="fr",
+        ),
+    )
+    assert payload == {}
+
+
+def test_propose_h1_strips_safe_branding_suffix():
+    proposed = propose_h1("Guide SEO complet | ExampleShop", "https://exampleshop.com/guide-seo")
+    assert proposed == "Guide SEO complet"
+
+
+def test_propose_h1_returns_none_for_ambiguous_separator_title():
+    proposed = propose_h1("Support : compte et livraison", "https://example.com/support")
+    assert proposed is None
+
+
+def test_propose_h1_support_rejects_multi_topic_heading_without_separator():
+    proposed = propose_h1(
+        "Account and delivery help",
+        "https://example.com/support",
+        page_type="support",
+    )
+    assert proposed is None
+
+
+def test_propose_h1_landing_allows_clean_short_heading():
+    proposed = propose_h1(
+        "Free Trial",
+        "https://example.com/pricing",
+        page_type="landing",
+    )
+    assert proposed == "Free Trial"
+
+
+def test_propose_h1_landing_rejects_support_markers():
+    proposed = propose_h1(
+        "Support Center",
+        "https://example.com/pricing",
+        page_type="landing",
+    )
+    assert proposed is None
+
+
+def test_build_action_payload_skips_add_h1_for_category_pages():
+    payload = build_action_payload(
+        "ADD_H1",
+        _base_features(
+            url="https://exampleshop.com/category/laptops",
+            title="Laptops",
+            h1=None,
+            h1_count=0,
+        ),
+        nlp_signals={"intent": "category"},
+        cms_mapping={"cms_resource_type": "category"},
+    )
+    assert payload == {}
+
+
+def test_build_action_payload_skips_add_h1_when_only_ambiguous_title_exists():
+    payload = build_action_payload(
+        "ADD_H1",
+        _base_features(
+            title="Support : compte et livraison",
+            h1=None,
+            h1_count=0,
+        ),
+    )
+    assert payload == {}
+
+
+def test_build_action_payload_set_canonical_uses_normalized_url_and_rejects_query_guess():
+    payload = build_action_payload(
+        "SET_CANONICAL",
+        _base_features(
+            canonical=None,
+            url="https://example.com/page?utm_source=newsletter",
+            page_url_normalized="https://example.com/page",
+        ),
+    )
+    assert payload["proposed"] == "https://example.com/page"
+
+    rejected = build_action_payload(
+        "SET_CANONICAL",
+        _base_features(
+            canonical=None,
+            url="https://example.com/page?utm_source=newsletter",
+            page_url_normalized=None,
+        ),
+    )
+    assert rejected == {}
+
+
+def test_run_audit_skips_add_h1_when_title_is_ambiguous():
+    result = run_audit(
+        _base_features(
+            title="Support : compte et livraison",
+            title_length=len("Support : compte et livraison"),
+            h1=None,
+            h1_count=0,
+        )
+    )
+    assert any(issue["code"] == "MAIN_HEADING_MISSING" for issue in result["issues"])
+    assert all(action["type"] != "ADD_H1" for action in result["actions"])
+
+
+def test_run_audit_skips_set_canonical_when_only_query_url_is_available():
+    result = run_audit(
+        _base_features(
+            canonical=None,
+            canonical_normalized=None,
+            url="https://example.com/page?utm_source=newsletter",
+            page_url_normalized=None,
+        )
+    )
+    assert any(issue["code"] == "CANONICAL_MISSING" for issue in result["issues"])
+    assert all(action["type"] != "SET_CANONICAL" for action in result["actions"])
+
+
+# ------------------------------------------------------------------ #
+# Missing title/meta/H1 — TDiscount-style product page scenario     #
+# ------------------------------------------------------------------ #
+
+_TDISCOUNT_PRODUCT_URL = (
+    "https://tdiscount.tn/produit/mac-2/"
+    "apple-macbook-air-m3-13-2024-8-go-256-go-bleu-minuit"
+)
+_TDISCOUNT_SHORT_URL = (
+    "https://tdiscount.tn/produit/telephonie-tablette/"
+    "accessoire-telephonie/support-telephone/godox-selfie-ging-light-led-m32"
+)
+_GENERIC_LONG_PRODUCT_URL = (
+    "https://example.com/produit/"
+    "premium-wireless-noise-cancelling-headphones-bluetooth-long-battery-life"
+)
+
+
+def _empty_product_features(url=_TDISCOUNT_PRODUCT_URL):
+    """Simulate a TDiscount product page with no title, h1, or meta desc."""
+    return _base_features(
+        url=url,
+        title=None,
+        title_length=0,
+        h1=None,
+        h1_count=0,
+        meta_description=None,
+        meta_description_length=0,
+        canonical=None,
+        canonical_normalized=None,
+        page_url_normalized=url,
+    )
+
+
+class TestMissingTitleProductPage:
+    """Verify the full pipeline for pages with no title/meta/H1."""
+
+    def test_update_title_generates_from_slug(self):
+        payload = build_action_payload("UPDATE_TITLE", _empty_product_features())
+        assert payload, "UPDATE_TITLE must produce a non-empty payload"
+        assert payload["current"] is None
+        assert "Apple Macbook Air" in payload["proposed"]
+        assert payload["title_change_class"] == "missing_title"
+        assert payload["title_strategy"] == "url_slug_derived"
+
+    def test_title_value_score_scales_with_slug_quality(self):
+        # Long product slug (10 words) -> high score
+        long_payload = build_action_payload(
+            "UPDATE_TITLE", _empty_product_features(_TDISCOUNT_PRODUCT_URL)
+        )
+        # Short slug (3 words) -> lower score
+        short_payload = build_action_payload(
+            "UPDATE_TITLE", _empty_product_features(
+                "https://tdiscount.tn/produit/sac-sport-bleu"
+            )
+        )
+        assert long_payload and short_payload
+        assert long_payload["title_value_score"] > short_payload["title_value_score"]
+        # No score should exceed 85 (max for slug-derived)
+        assert long_payload["title_value_score"] <= 85.0
+        # No score should be below 55 (min for slug-derived)
+        assert short_payload["title_value_score"] >= 55.0
+
+    def test_add_h1_generates_from_slug(self):
+        payload = build_action_payload("ADD_H1", _empty_product_features())
+        assert payload, "ADD_H1 must produce a non-empty payload"
+        assert "Apple Macbook Air" in payload["proposed"]
+        # H1 should NOT include brand suffix
+        assert "Tdiscount" not in payload["proposed"]
+
+    def test_update_meta_description_generates_from_slug(self):
+        payload = build_action_payload(
+            "UPDATE_META_DESCRIPTION", _empty_product_features()
+        )
+        assert payload, "UPDATE_META_DESCRIPTION must produce a non-empty payload"
+        assert payload["current"] is None
+        assert "Apple Macbook Air" in payload["proposed"]
+
+    def test_existing_title_not_affected(self):
+        """Pages that already have a title should go through normal assessment."""
+        features = _base_features(title="MacBook Air", title_length=10)
+        payload = build_action_payload("UPDATE_TITLE", features)
+        # Normal path: must NOT use "missing_title" class.
+        if payload:
+            assert payload.get("title_change_class") != "missing_title"
+
+    def test_root_url_no_title_returns_empty(self):
+        """Root URLs with no slug should not generate a slug-based title."""
+        features = _empty_product_features("https://tdiscount.tn/")
+        payload = build_action_payload("UPDATE_TITLE", features)
+        assert payload == {}
+
+    def test_propose_h1_page_type_guards(self):
+        """Verify page_type guards on propose_h1 slug fallback."""
+        url = _TDISCOUNT_PRODUCT_URL
+        # product and category are allowed
+        assert propose_h1(None, url, page_type="product") is not None
+        assert propose_h1(None, url, page_type="category") is not None
+        # utility is blocked
+        assert propose_h1(None, url, page_type="utility") is None
+        # other is allowed
+        assert propose_h1(None, url, page_type="other") is not None
+
+    def test_long_slug_truncation_clean(self):
+        """Long slugs should be truncated at word boundaries."""
+        url = (
+            "https://example.com/produit/"
+            "this-is-an-extremely-long-product-title-that-exceeds-sixty"
+        )
+        from app.services.action_payloads import _title_from_url_slug
+        result = _title_from_url_slug(url, brand="Example", max_len=60)
+        if result:
+            assert len(result) <= 60
+            assert not result.endswith((" ", "|", "-"))
+
+    def test_end_to_end_run_audit_missing_seo_on_long_clean_slug(self):
+        """Full run_audit should surface title, meta, and H1 for a clean long slug."""
+        result = run_audit(_empty_product_features(_GENERIC_LONG_PRODUCT_URL))
+        action_types = {a["type"] for a in result["actions"]}
+        assert result["page_type"] == "product"
+        assert action_types == {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION", "ADD_H1"}

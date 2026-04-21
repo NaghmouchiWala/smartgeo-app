@@ -10,6 +10,11 @@ def test_prompt_templates_cover_supported_intents():
     assert expected.issubset(set(prompt_tester.PROMPT_TEMPLATES.keys()))
 
 
+def test_prompt_test_page_limit_defaults_to_reasonable_budget(monkeypatch):
+    monkeypatch.delenv("MAX_PROMPT_TEST_PAGES", raising=False)
+    assert prompt_tester._prompt_test_page_limit() == 25
+
+
 @pytest.mark.anyio
 async def test_prompt_tester_returns_mock_when_provider_none(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDER", "none")

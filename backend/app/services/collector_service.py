@@ -298,6 +298,7 @@ def ingest_html(
     project = get_project(project_id)
     if not project:
         raise ValueError(f"Project {project_id} not found")
+    source_scan_kind: str | None = None
 
     base_url = project["base_url"]
     base_host = (urlparse(base_url).hostname or "").lower().strip(".")
@@ -342,6 +343,17 @@ def ingest_html(
                     f"URL is locked by another collector ('{doc_locked_by}'). "
                     f"Anti-replay: each task can only be submitted by its claimer."
                 )
+        try:
+            job_doc = _jobs_col(db).find_one(
+                {"_id": validate_object_id(job_id, "job_id")},
+                {"config": 1},
+            )
+            config = job_doc.get("config") if isinstance(job_doc, dict) else {}
+            max_urls_total = int(config.get("max_urls_total", 500) or 500) if isinstance(config, dict) else 500
+            max_depth = int(config.get("max_depth", 3) or 3) if isinstance(config, dict) else 3
+            source_scan_kind = "quick" if max_urls_total <= 50 and max_depth <= 2 else "deep"
+        except Exception:
+            source_scan_kind = None
 
     now = _utc_now()
     html_sha = hashlib.sha256(html.encode("utf-8", errors="ignore")).hexdigest()
@@ -374,7 +386,7 @@ def ingest_html(
     upsert_features(page_id=page_id, url=url, project_id=project_id, extracted=extracted)
 
     # 3. NLP analysis
-    nlp_signals = extract_nlp_signals(html, url)
+    nlp_signals = extract_nlp_signals(html, url, features=extracted)
     clean_text = str(nlp_signals.pop("clean_text", "") or "")
     embedding = compute_embedding(clean_text)
     nlp_latest = upsert_nlp_signals_latest(
@@ -418,7 +430,11 @@ def ingest_html(
     append_geo_signals_history(latest_doc=geo_latest)
 
     # 5. Audit
-    audit = run_audit({"page_id": page_id, "url": url, **extracted})
+    audit = run_audit(
+        {"page_id": page_id, "url": url, **extracted},
+        nlp_signals=nlp_signals,
+        project_config=project.get("recommendation_config"),
+    )
     audit_history_id = upsert_audit(audit=audit, project_id=project_id)
 
     # 6. Actions
@@ -428,6 +444,8 @@ def ingest_html(
         actions=audit.get("actions", []),
         project_id=project_id,
         source_audit_history_id=audit_history_id,
+        source_job_id=job_id,
+        source_scan_kind=source_scan_kind,
     )
 
     # 7. Update URL state if linked to a crawl job
@@ -456,6 +474,7 @@ def ingest_html(
             {
                 "$inc": {
                     "stats.fetched_ok": 1,
+                    "stats.pages_loaded": 1,
                     "stats.extracted_done": 1,
                     "stats.audits_done": 1,
                     "stats.actions_created": len(action_ids),

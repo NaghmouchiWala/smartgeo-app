@@ -126,6 +126,19 @@ FAQ_GENERATION_TIMEOUT_SECONDS = _faq_generation_timeout_seconds()
 MAX_FAQ_LLM_ACTIONS_PER_CRAWL = 10
 
 
+def _prompt_test_timeout_fail_limit() -> int:
+    raw = os.getenv("CRAWL_PROMPT_TEST_TIMEOUT_FAIL_LIMIT", "3").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        logger.warning("Invalid CRAWL_PROMPT_TEST_TIMEOUT_FAIL_LIMIT=%r, using default 3", raw)
+        return 3
+    return max(1, value)
+
+
+PROMPT_TEST_TIMEOUT_FAIL_LIMIT = _prompt_test_timeout_fail_limit()
+
+
 def _nlp_stage_timeout_seconds() -> float:
     raw = os.getenv("CRAWL_NLP_STAGE_TIMEOUT_SECONDS", "45").strip()
     try:
@@ -160,6 +173,8 @@ class JobRuntime:
     forced_status: str | None = None
     forced_reason: str | None = None
     prompt_tested: int = 0  # reserved prompt-test slots for current crawl job
+    prompt_test_timeout_count: int = 0
+    prompt_test_disabled: bool = False
     faq_generated: int = 0  # reserved FAQ LLM generation slots for current crawl job
 
 
@@ -225,10 +240,26 @@ def _format_failure_reason(reason: str | None, *, fallback: str) -> str:
 
 async def _claim_prompt_test_slot(*, runtime: JobRuntime, runtime_lock: asyncio.Lock) -> bool:
     async with runtime_lock:
+        if runtime.prompt_test_disabled:
+            return False
         if MAX_PROMPT_TEST_PAGES > 0 and runtime.prompt_tested >= MAX_PROMPT_TEST_PAGES:
             return False
         runtime.prompt_tested += 1
         return True
+
+
+async def _record_prompt_test_success(*, runtime: JobRuntime, runtime_lock: asyncio.Lock) -> None:
+    async with runtime_lock:
+        runtime.prompt_test_timeout_count = 0
+
+
+async def _record_prompt_test_timeout(*, runtime: JobRuntime, runtime_lock: asyncio.Lock) -> bool:
+    async with runtime_lock:
+        runtime.prompt_test_timeout_count += 1
+        if runtime.prompt_test_timeout_count >= PROMPT_TEST_TIMEOUT_FAIL_LIMIT:
+            runtime.prompt_test_disabled = True
+            return True
+        return False
 
 
 async def _claim_faq_generation_slot(*, runtime: JobRuntime, runtime_lock: asyncio.Lock) -> bool:
@@ -338,6 +369,7 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
         "pagination_max": 10,
     }
     quick_scan = _is_quick_scan(config)
+    source_scan_kind = "quick" if quick_scan else "deep"
     crawl_discovery_budget = max(1, int(max_urls_total * discovery_ratio))
     mobile = bool(config.get("mobile", False))
 
@@ -355,6 +387,7 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
             source="CRAWL",
             depth=0,
             params_policy=params_policy,
+            max_urls_total=max_urls_total,
         )
 
         discovered_sitemap = await _discover_from_sitemaps(
@@ -382,6 +415,7 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
                     worker_id=f"{worker_id}-c{i}",
                     job_id=job_id,
                     project_id=project_id,
+                    project_config=project.get("recommendation_config"),
                     fetcher=fetcher,
                     allowed_hosts=allowed_hosts,
                     allow_subdomains=allow_subdomains,
@@ -397,6 +431,7 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
                     stop_event=stop_event,
                     base_host=base_host,
                     quick_scan=quick_scan,
+                    source_scan_kind=source_scan_kind,
                 )
             )
             for i in range(concurrency)
@@ -440,6 +475,11 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
             )
 
         finalize_job(job_id=job_id, status=STATUS_DONE)
+        _backfill_action_job_completion(
+            job_id=job_id,
+            project_id=project_id,
+            finished_at=_utc_now(),
+        )
     finally:
         heartbeat_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -503,10 +543,11 @@ async def _discover_from_sitemaps(
                 source="SITEMAP",
                 depth=1,
                 params_policy=params_policy,
+                max_urls_total=max_urls_total,
             )
-            discovered += 1
             if count_job_urls(job_id=job_id) >= max_urls_total:
                 return discovered
+            discovered += 1
     return discovered
 
 
@@ -541,6 +582,7 @@ async def _url_worker_loop(
     worker_id: str,
     job_id: str,
     project_id: str,
+    project_config: dict[str, Any] | None = None,
     fetcher: CrawlFetcher,
     allowed_hosts: set[str],
     allow_subdomains: bool,
@@ -556,8 +598,20 @@ async def _url_worker_loop(
     stop_event: asyncio.Event,
     base_host: str,
     quick_scan: bool = False,
+    source_scan_kind: str = "deep",
 ) -> None:
     crawl_discovered_local = 0
+    recommendation_config = project_config or {}
+    enabled_action_types = {
+        str(value).strip()
+        for value in recommendation_config.get("enabled_action_types") or []
+        if str(value).strip()
+    }
+    disabled_action_types = {
+        str(value).strip()
+        for value in recommendation_config.get("disabled_action_types") or []
+        if str(value).strip()
+    }
 
     while not stop_event.is_set():
         if is_cancel_requested(job_id=job_id):
@@ -691,7 +745,7 @@ async def _url_worker_loop(
             },
             keep_lock=True,
         )
-        increment_job_stats(job_id=job_id, increments={"fetched_ok": 1})
+        increment_job_stats(job_id=job_id, increments={"fetched_ok": 1, "pages_loaded": 1})
         renew_url_lock(job_id=job_id, url_key=url_key, worker_id=worker_id)
 
         if is_cancel_requested(job_id=job_id):
@@ -869,7 +923,11 @@ async def _url_worker_loop(
         if quick_scan:
             prompt_test = _skipped_prompt_test(reason="QUICK_SCAN")
         elif not should_run_prompt_test:
-            prompt_test = _skipped_prompt_test(reason="PROMPT_TEST_LIMIT")
+            prompt_test = _skipped_prompt_test(
+                reason="PROMPT_TEST_DISABLED"
+                if runtime.prompt_test_disabled
+                else "PROMPT_TEST_LIMIT"
+            )
         else:
             try:
                 prompt_test_started_at = time.perf_counter()
@@ -888,13 +946,21 @@ async def _url_worker_loop(
                     url_key=url_key,
                     started_at=prompt_test_started_at,
                 )
+                await _record_prompt_test_success(runtime=runtime, runtime_lock=runtime_lock)
             except asyncio.TimeoutError:
+                disabled_after_timeout = await _record_prompt_test_timeout(runtime=runtime, runtime_lock=runtime_lock)
                 logger.warning(
                     "Prompt test timeout job_id=%s url_key=%s timeout=%.1fs",
                     job_id,
                     url_key,
                     PROMPT_TEST_TIMEOUT_SECONDS,
                 )
+                if disabled_after_timeout:
+                    logger.warning(
+                        "Prompt tests disabled for remaining crawl job after repeated timeouts job_id=%s timeout_fail_limit=%s",
+                        job_id,
+                        PROMPT_TEST_TIMEOUT_FAIL_LIMIT,
+                    )
                 prompt_test = {
                     "prompts_tested": 0,
                     "presence_score": 0.0,
@@ -903,6 +969,8 @@ async def _url_worker_loop(
                     "geo_visibility_score": 0.0,
                     "results": [],
                     "mock": True,
+                    "skipped": True,
+                    "skip_reason": "PROMPT_TEST_TIMEOUT",
                     "error_code": "PROMPT_TEST_TIMEOUT",
                     "error_detail": f"Prompt test timed out after {PROMPT_TEST_TIMEOUT_SECONDS:.1f}s",
                 }
@@ -1018,7 +1086,13 @@ async def _url_worker_loop(
                     nlp_signals=nlp_signals,
                     clean_text=clean_text,
                     page_url=doc["url_normalized"],
+                    project_config=recommendation_config,
                 )
+                if faq_candidate:
+                    if enabled_action_types and "ADD_FAQ_SCHEMA" not in enabled_action_types:
+                        faq_candidate = None
+                    if "ADD_FAQ_SCHEMA" in disabled_action_types:
+                        faq_candidate = None
                 geo_actions_started_at = time.perf_counter()
                 geo_actions = await asyncio.to_thread(
                     generate_geo_actions,
@@ -1027,6 +1101,7 @@ async def _url_worker_loop(
                     nlp_signals=nlp_signals,
                     clean_text=clean_text,
                     page_url=doc["url_normalized"],
+                    project_config=recommendation_config,
                 )
                 _log_stage_duration(
                     stage="geo_actions",
@@ -1082,6 +1157,8 @@ async def _url_worker_loop(
                         actions=geo_actions,
                         project_id=project_id,
                         source_audit_history_id=None,
+                        source_job_id=job_id,
+                        source_scan_kind=source_scan_kind,
                     )
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
@@ -1105,7 +1182,12 @@ async def _url_worker_loop(
             return
 
         audit_started_at = time.perf_counter()
-        audit = await asyncio.to_thread(run_audit, {"page_id": page_id, "url": doc["url_normalized"], **extracted})
+        audit = await asyncio.to_thread(
+            run_audit,
+            {"page_id": page_id, "url": doc["url_normalized"], **extracted},
+            nlp_signals=nlp_signals,
+            project_config=recommendation_config,
+        )
         _log_stage_duration(stage="audit", job_id=job_id, url_key=url_key, started_at=audit_started_at)
         audit_history_id = upsert_audit(audit=audit, project_id=project_id)
         transition_url_state(
@@ -1123,6 +1205,8 @@ async def _url_worker_loop(
             actions=audit.get("actions", []),
             project_id=project_id,
             source_audit_history_id=audit_history_id,
+            source_job_id=job_id,
+            source_scan_kind=source_scan_kind,
         )
         action_ids = list({*geo_action_ids, *audit_action_ids})
         transition_url_state(
@@ -1154,8 +1238,6 @@ async def _url_worker_loop(
             continue
         if depth >= max_depth:
             continue
-        if count_job_urls(job_id=job_id) >= max_urls_total:
-            continue
         if crawl_discovered_local >= crawl_discovery_budget:
             continue
 
@@ -1167,18 +1249,39 @@ async def _url_worker_loop(
             host = urlparse(discovered).hostname or ""
             if not is_host_in_scope(host, allowed_hosts, allow_subdomains):
                 continue
-            enqueue_url(
+            queued = enqueue_url(
                 job_id=job_id,
                 project_id=project_id,
                 raw_url=discovered,
                 source="CRAWL",
                 depth=depth + 1,
                 params_policy=params_policy,
+                max_urls_total=max_urls_total,
             )
+            if queued is None:
+                break
             crawl_discovered_local += 1
             if crawl_discovered_local >= crawl_discovery_budget:
                 break
-            if count_job_urls(job_id=job_id) >= max_urls_total:
-                break
 
     return
+
+
+def _backfill_action_job_completion(*, job_id: str, project_id: str, finished_at: datetime) -> None:
+    try:
+        from app.services.mongo import get_db
+
+        get_db()["actions"].update_many(
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+            },
+            {"$set": {"source_job_completed_at": finished_at}},
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Failed to backfill action job completion job_id=%s project_id=%s error=%r",
+            job_id,
+            project_id,
+            exc,
+        )
