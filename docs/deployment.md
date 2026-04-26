@@ -7,6 +7,7 @@ This document covers the deployment shape that actually exists in the repo today
 - local development with MongoDB and Redis from Docker Compose
 - backend and frontend started separately
 - optional early hosted deployment on platforms such as Render and Vercel
+- Fly.io backend deployment with the frontend kept on Vercel
 - an infra-only Docker profile for internal-network deployments
 
 ## 1. What the repository ships today
@@ -15,14 +16,16 @@ The repo includes:
 
 - `docker-compose.yml` for local MongoDB + Redis
 - `docker-compose.prod.yml` for infra-only MongoDB + Redis on an internal Docker network
-- no first-party backend Dockerfile in the repo
+- `backend/Dockerfile` for the Fly.io backend deployment profile
+- `backend/requirements.fly.txt` for the lighter Fly backend image
 - no first-party frontend container image in the repo
 
 In practice, the common working modes are:
 
 1. local development: Docker for Mongo + Redis, backend on the host, frontend on the host
 2. hosted early production: backend on a Python host, frontend on Vercel or equivalent, managed Mongo/Redis
-3. custom container deployment: add your own backend and frontend Dockerfiles around the existing infra files
+3. custom container deployment: reuse or adapt the backend Dockerfile and add your own frontend/service definitions around the existing infra files
+4. Fly.io backend: backend container on Fly.io, frontend still on Vercel, managed Mongo/Redis
 
 ## 2. Local development deployment
 
@@ -187,7 +190,7 @@ Use this profile when:
 - you want infra containers isolated from the host
 - you are composing additional services in another stack
 
-Because the repo does not include a backend Dockerfile, you must supply your own service definition if you want a full containerized deployment from this repository.
+The repo includes a backend Dockerfile for the Fly.io profile. If you want a full containerized deployment from this repository, you still need to supply your own frontend container/service definition and adapt the backend service shape to your target platform.
 
 ## 7. Early hosted deployment profile
 
@@ -248,3 +251,4 @@ After deployment, validate at least:
 - `docs/architecture.md`
 - `docs/production-early-and-scale.md`
 - `docs/NEXT_STEPS.md`
+- `docs/fly-backend-deployment.md`

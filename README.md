@@ -8,7 +8,7 @@ This repository contains:
 - a `Next.js` frontend in `frontend/`
 - local infrastructure via `docker-compose.yml` for `MongoDB` and `Redis`
 
-The codebase has moved far beyond the original Sprint 4/5 scope. This README reflects the current repo state as of March 2026.
+The codebase has moved far beyond the original Sprint 4/5 scope. This README reflects the current repo state as of April 2026.
 
 ## What the product does
 
@@ -73,6 +73,31 @@ SmartGEO helps a user:
 - crawl job tables, drawers, URL/error tabs, scan forms
 - action review and execution dialogs
 - CMS connection, mappings, and preview UI
+
+## Current April 2026 state
+
+This README is the product and local-development overview. For deployment-specific details, use:
+
+- `docs/deployment.md` for the current deployment shape
+- `docs/fly-backend-deployment.md` for the Fly.io backend profile
+- `docs/architecture.md` for the deeper system map
+- `docs/NEXT_STEPS.md` for scoped follow-ups and maturity notes
+
+Current operational shape:
+
+- local development runs MongoDB and Redis from `docker-compose.yml`, with backend and frontend started on the host
+- early hosted production can run backend on Render or a similar Python host, frontend on Vercel, and MongoDB/Redis as managed services
+- a Fly.io backend profile is now present through `fly.toml`, `backend/Dockerfile`, `backend/requirements.fly.txt`, and `docs/fly-backend-deployment.md`
+- local/full backend development is documented for Python 3.12; the current Fly backend image uses Python 3.11 slim and should be kept under version-parity review
+- the Fly profile intentionally runs with `LLM_PROVIDER=none` and `EMBEDDING_PROVIDER=none` unless heavier AI dependencies are added back
+- email verification can be disabled for the current demo/early deployment with `AUTH_ENFORCE_EMAIL_VERIFICATION=0` and `NEXT_PUBLIC_AUTH_ENFORCE_EMAIL_VERIFICATION=0`
+
+Demo data:
+
+- `backend/scripts/seed_demo_account.py` seeds the current demo workspace
+- the demo account is intentionally verified by the seed script for easier demo access
+- the current seeded demo brand/domain is `Amazonn Store` / `https://www.amazonn-demo.com`
+- do not commit real `.env.production` files or production secrets; use platform secrets for Render, Fly, Vercel, MongoDB Atlas, Redis, Google OAuth, and email providers
 
 ## Architecture at a glance
 
@@ -487,7 +512,8 @@ When in doubt, trust:
 
 ### Backend
 
-- Python 3.12
+- Python 3.12 for full local development
+- Python 3.11 slim for the current Fly backend image
 - FastAPI
 - PyMongo
 - redis-py asyncio

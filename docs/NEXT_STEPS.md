@@ -118,6 +118,23 @@ These are intentional follow-ups, not blockers for the current commits.
   - WordPress-only execution
   - or true multi-CMS execution
 
+### CMS sync follow-up
+
+Current state:
+- The current WordPress / WooCommerce content sync is still synchronous.
+- We reduced the payload size and raised the UI timeout so large sites can finish syncing for the current pilot.
+- This is acceptable for the TDiscount pilot, but it is not the final SaaS architecture.
+
+What remains later:
+- Move CMS sync to a background job flow for large catalogs and slower hosting environments.
+- Desired behavior:
+  - `POST /cms/sync` starts a sync job and returns immediately
+  - the dashboard polls a sync-status endpoint
+  - progress, completion, and failure state are persisted
+  - the sync survives long runs, browser refreshes, and hosting request time limits
+- Keep the current lightweight field-only fetch strategy even after the async refactor.
+
+
 ### FAQ execution
 
 - Consider a retry strategy for malformed LLM FAQ output if real-world runs show frequent one-shot failures.

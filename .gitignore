@@ -28,6 +28,8 @@ frontend/.pnpm-debug.log*
 .env
 .env.local
 .env.*.local
+.env.production
+.env.staging
 !.env.example
 .env.prod
 # ======================
