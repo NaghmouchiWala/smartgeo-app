@@ -60,6 +60,8 @@ describe("DashboardActionsTab", () => {
   it("uses server pagination and debounced server search", async () => {
     render(<DashboardActionsTab projectId="project-1" refreshTrigger={0} />)
 
+    fireEvent.click(screen.getByTitle("List view"))
+
     await waitFor(() => {
       expect(fetchJSONMock).toHaveBeenCalledWith(
         "/projects/project-1/actions/prioritized",
@@ -74,7 +76,7 @@ describe("DashboardActionsTab", () => {
       )
     })
 
-    fireEvent.click(screen.getByRole("button", { name: "2" }))
+    fireEvent.click(await screen.findByRole("button", { name: "2" }))
 
     await waitFor(() => {
       expect(fetchJSONMock).toHaveBeenLastCalledWith(
@@ -101,25 +103,21 @@ describe("DashboardActionsTab", () => {
     })
   })
 
-  it("keeps pagination available in grouped mode", async () => {
+  it("groups across filtered results without page-local pagination", async () => {
     render(<DashboardActionsTab projectId="project-1" refreshTrigger={0} />)
 
     await waitFor(() => {
-      expect(fetchJSONMock).toHaveBeenCalled()
-    })
-
-    fireEvent.click(screen.getByTitle("Group by type"))
-
-    fireEvent.click(screen.getByRole("button", { name: "2" }))
-
-    await waitFor(() => {
-      expect(fetchJSONMock).toHaveBeenLastCalledWith(
+      expect(fetchJSONMock).toHaveBeenCalledWith(
         "/projects/project-1/actions/prioritized",
         expect.objectContaining({
-          offset: 50,
+          limit: 100,
+          offset: 0,
         }),
       )
     })
+
+    expect(screen.queryByRole("button", { name: "2" })).not.toBeInTheDocument()
+    expect(screen.getByText(/grouped across filtered results/i)).toBeInTheDocument()
   })
 
   it("labels approved actions truthfully instead of ready-to-publish", async () => {

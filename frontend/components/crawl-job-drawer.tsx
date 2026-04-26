@@ -189,7 +189,7 @@ export function CrawlJobDrawer({
     }
     setLoading(false)
     inFlightRef.current = false
-  }, [projectId, jobId, onJobUpdated])
+  }, [projectId, jobId, onJobUpdated, onDataChanged])
 
   // Initial load
   useEffect(() => {
@@ -353,8 +353,8 @@ export function CrawlJobDrawer({
               <div>
                 <h3 className="text-sm font-medium text-muted-foreground uppercase mb-3">Statistics</h3>
                 <p className="mb-3 text-xs text-muted-foreground">
-                  "URLs Handled" includes pages that were loaded and pages the crawler skipped on purpose. "Pages
-                  Loaded" counts only pages whose content was actually fetched.
+                  &quot;URLs Handled&quot; includes pages that were loaded and pages the crawler skipped on purpose.
+                  &quot;Pages Loaded&quot; counts only pages whose content was actually fetched.
                 </p>
                 <StatsGrid stats={job.stats} />
               </div>

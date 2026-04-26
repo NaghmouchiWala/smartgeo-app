@@ -3,9 +3,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { DashboardOverviewTab } from "@/components/dashboard-overview-tab"
 
 const fetchJSONMock = vi.fn()
+const pushMock = vi.fn()
 
 vi.mock("@/lib/api-client", () => ({
   fetchJSON: (...args: unknown[]) => fetchJSONMock(...args),
+}))
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({
+    push: pushMock,
+  }),
 }))
 
 describe("DashboardOverviewTab", () => {
@@ -15,6 +22,7 @@ describe("DashboardOverviewTab", () => {
       unobserve() {}
       disconnect() {}
     } as typeof ResizeObserver
+    pushMock.mockReset()
     fetchJSONMock.mockReset()
     fetchJSONMock.mockImplementation(async (path: string) => {
       if (path.includes("/stats/overview")) {

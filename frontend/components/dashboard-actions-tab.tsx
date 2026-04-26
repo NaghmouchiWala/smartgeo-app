@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
-import { fetchJSON } from "@/lib/api-client"
+import { fetchJSON, type ApiResponse } from "@/lib/api-client"
 import { formatActionType } from "@/lib/constants"
 import type {
   DashboardAction,
@@ -33,6 +33,8 @@ const STATUS_TABS = [
 ] as const
 
 const PAGE_SIZE = 50
+const GROUPED_VIEW_LIMIT = 2000
+const API_PAGE_LIMIT = 100
 
 type StatusFilter = (typeof STATUS_TABS)[number]["value"]
 
@@ -129,7 +131,7 @@ export function DashboardActionsTab({
   const [sortAsc, setSortAsc] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [viewMode, setViewMode] = useState<ViewMode>("list")
+  const [viewMode, setViewMode] = useState<ViewMode>("grouped")
   const [processingGroup, setProcessingGroup] = useState<string | null>(null)
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>({})
@@ -147,7 +149,7 @@ export function DashboardActionsTab({
 
   useEffect(() => {
     setCurrentPage(1)
-  }, [statusFilter, debouncedSearchQuery, sortField, sortAsc])
+  }, [statusFilter, debouncedSearchQuery, sortField, sortAsc, viewMode])
 
   useEffect(() => {
     const loadActions = async () => {
@@ -155,18 +157,58 @@ export function DashboardActionsTab({
         setLoading(true)
         setError(null)
         const serverStatus = statusFilter === "ALL" ? "ALL" : statusFilter
-        const res = await fetchJSON<PrioritizedActionsResponse>(
-          `/projects/${projectId}/actions/prioritized`,
-          {
-            status: serverStatus,
-            limit: PAGE_SIZE,
-            offset: (currentPage - 1) * PAGE_SIZE,
-            search: debouncedSearchQuery,
-            sort_by: sortField,
-            sort_dir: sortAsc ? "asc" : "desc",
-            scan_scope: scanScope,
-          },
-        )
+        const requestParams = {
+          status: serverStatus,
+          search: debouncedSearchQuery,
+          sort_by: sortField,
+          sort_dir: sortAsc ? "asc" : "desc",
+          scan_scope: scanScope,
+        }
+        const fetchPage = async (limit: number, offset: number) =>
+          fetchJSON<PrioritizedActionsResponse>(`/projects/${projectId}/actions/prioritized`, {
+            ...requestParams,
+            limit,
+            offset,
+          })
+
+        let res: ApiResponse<PrioritizedActionsResponse>
+        if (viewMode === "grouped") {
+          const combinedItems: DashboardAction[] = []
+          let offset = 0
+          let total = 0
+          let firstResponse: PrioritizedActionsResponse | null = null
+
+          do {
+            const pageRes = await fetchPage(API_PAGE_LIMIT, offset)
+            if (pageRes.error) {
+              throw new Error(pageRes.error)
+            }
+            const pageData = pageRes.data
+            if (!firstResponse) {
+              firstResponse = pageData ?? null
+              total = pageData?.total ?? pageData?.items?.length ?? 0
+            }
+            const pageItems = pageData?.items || []
+            combinedItems.push(...pageItems)
+            offset += pageItems.length
+            if (pageItems.length < API_PAGE_LIMIT) {
+              break
+            }
+          } while (offset < total && offset < GROUPED_VIEW_LIMIT)
+
+          res = {
+            data: {
+              ...(firstResponse ?? {}),
+              items: combinedItems,
+              total,
+            },
+            error: null,
+            status: 200,
+          }
+        } else {
+          res = await fetchPage(PAGE_SIZE, (currentPage - 1) * PAGE_SIZE)
+        }
+
         if (res.error) {
           throw new Error(res.error)
         }
@@ -185,7 +227,7 @@ export function DashboardActionsTab({
     }
 
     void loadActions()
-  }, [projectId, statusFilter, refreshTrigger, currentPage, debouncedSearchQuery, sortField, sortAsc])
+  }, [projectId, statusFilter, refreshTrigger, currentPage, debouncedSearchQuery, sortField, sortAsc, scanScope, viewMode])
 
   const activeStatusLabel = useMemo(
     () => STATUS_TABS.find((tab) => tab.value === statusFilter)?.label ?? statusFilter,
@@ -383,7 +425,7 @@ export function DashboardActionsTab({
             {scanScope === "latest_completed" && latestCompletedJobId ? (
               <> &middot; latest scan {latestCompletedJobId.slice(0, 8)}</>
             ) : null}
-            {viewMode === "grouped" ? <> &middot; grouped on this page only</> : null}
+            {viewMode === "grouped" ? <> &middot; grouped across filtered results</> : null}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -455,40 +497,45 @@ export function DashboardActionsTab({
                         </span>
                       </div>
 
-                      {/* Batch buttons — only show if there are PROPOSED actions */}
-                      {proposedInGroup > 0 && onBatchApprove && (
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs text-muted-foreground">
-                            {proposedInGroup} to review
-                          </span>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-7 gap-1 text-xs text-green-700 border-green-200 hover:bg-green-50 dark:text-green-400 dark:border-green-800 dark:hover:bg-green-950"
-                            disabled={isProcessing}
-                            onClick={() => handleBatchApproveGroup(type)}
-                          >
-                            {isGroupProcessing && processingGroup === type ? (
-                              <Loader2 className="h-3 w-3 animate-spin" />
-                            ) : (
-                              <CheckCircle2 className="h-3 w-3" />
-                            )}
-                            Approve all
-                          </Button>
-                          {onBatchReject && (
+                      <div className="flex items-center gap-2">
+                        {proposedInGroup > 0 && onBatchApprove ? (
+                          <>
+                            <span className="text-xs text-muted-foreground">
+                              {proposedInGroup} to review
+                            </span>
                             <Button
                               variant="outline"
                               size="sm"
-                              className="h-7 gap-1 text-xs text-red-700 border-red-200 hover:bg-red-50 dark:text-red-400 dark:border-red-800 dark:hover:bg-red-950"
+                              className="h-7 gap-1 text-xs text-green-700 border-green-200 hover:bg-green-50 dark:text-green-400 dark:border-green-800 dark:hover:bg-green-950"
                               disabled={isProcessing}
-                              onClick={() => handleBatchRejectGroup(type)}
+                              onClick={() => handleBatchApproveGroup(type)}
                             >
-                              <XCircle className="h-3 w-3" />
-                              Reject all
+                              {isGroupProcessing && processingGroup === type ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="h-3 w-3" />
+                              )}
+                              Approve all
                             </Button>
-                          )}
-                        </div>
-                      )}
+                            {onBatchReject && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 gap-1 text-xs text-red-700 border-red-200 hover:bg-red-50 dark:text-red-400 dark:border-red-800 dark:hover:bg-red-950"
+                                disabled={isProcessing}
+                                onClick={() => handleBatchRejectGroup(type)}
+                              >
+                                <XCircle className="h-3 w-3" />
+                                Reject all
+                              </Button>
+                            )}
+                          </>
+                        ) : (
+                          <span className="rounded-full border border-border/70 bg-background/80 px-2.5 py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                            No items pending review
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {/* Preview actions (max 3 by default) */}
@@ -520,13 +567,6 @@ export function DashboardActionsTab({
                   </div>
                 )
               })}
-              <PaginationControls
-                currentPage={currentPage}
-                safePage={safePage}
-                totalPages={totalPages}
-                totalItems={totalFromServer}
-                onPageChange={setCurrentPage}
-              />
             </div>
           )}
         </CardContent>
