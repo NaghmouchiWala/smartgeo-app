@@ -17,6 +17,7 @@ if str(ROOT_DIR) not in sys.path:
 load_dotenv(ROOT_DIR / ".env")
 
 from app.services.audits import upsert_audit
+from app.services.audit_engine import ENGINE_VERSION
 from app.services.auth import hash_password
 from app.services.cms_connections import set_cms_sync_result, upsert_cms_connection, upsert_cms_mapping
 from app.services.features import upsert_features
@@ -32,12 +33,16 @@ from app.services.mongo import get_db, ping
 from app.services.utils import normalize_url, utc_now
 
 
-DEMO_EMAIL = "demo@smartgeo.ai"
-DEMO_PASSWORD = "SmartGEO-demo-2026!"
-DEMO_NAME = "SmartGEO Demo"
-DEMO_PROJECT_NAME = "NovaHome Living"
-DEMO_BASE_URL = "https://www.novahome-living.com"
-DEMO_GSC_PROPERTY = "sc-domain:novahome-living.com"
+DEMO_EMAIL = "DemoAccount@gmail.com"
+DEMO_PASSWORD = "DemoSmartGeo"
+DEMO_NAME = "DemoAccount"
+DEMO_PROJECT_NAME = "Amazonn Store"
+DEMO_BASE_URL = "https://www.amazonn-demo.com"
+DEMO_GSC_PROPERTY = "sc-domain:amazonn-demo.com"
+DEMO_BRAND = "Amazonn"
+DEMO_DOMAIN = "www.amazonn-demo.com"
+SOURCE_BRAND = "NovaHome Living"
+SOURCE_DOMAIN = "www.novahome-living.com"
 
 COMPANION_CAPABILITIES = [
     "companion_installed",
@@ -82,6 +87,31 @@ FAQ_PAGE_CANDIDATES = [
         "evidence_excerpt": "Our team supports larger catalog rollouts and can help coordinate launches, migrations, and merchandising updates",
     },
 ]
+
+
+def _demo_text(value: Any) -> str:
+    text = str(value or "")
+    replacements = [
+        (SOURCE_BRAND, DEMO_PROJECT_NAME),
+        ("NovaHome", DEMO_BRAND),
+        (f"https://{SOURCE_DOMAIN}", DEMO_BASE_URL),
+        (f"http://{SOURCE_DOMAIN}", DEMO_BASE_URL.replace("https://", "http://")),
+        (SOURCE_DOMAIN, DEMO_DOMAIN),
+        ("novahome-living.com", "amazonn-demo.com"),
+    ]
+    for old, new in replacements:
+        text = text.replace(old, new)
+    return text
+
+
+def _rewrite_demo_structure(value: Any) -> Any:
+    if isinstance(value, str):
+        return _demo_text(value)
+    if isinstance(value, list):
+        return [_rewrite_demo_structure(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _rewrite_demo_structure(item) for key, item in value.items()}
+    return value
 
 
 PAGE_BLUEPRINTS: list[dict[str, Any]] = [
@@ -261,6 +291,436 @@ def _now_minus(days: int) -> datetime:
     return utc_now() - timedelta(days=days)
 
 
+def _build_bulk_recommendation_specs(
+    pages: dict[str, dict[str, Any]],
+    *,
+    total_target: int,
+    existing_count: int,
+    existing_pairs: set[tuple[str, str]] | None = None,
+) -> list[dict[str, Any]]:
+    remaining = max(0, total_target - existing_count)
+    if remaining == 0:
+        return []
+    existing_pairs = existing_pairs or set()
+
+    def _alt_text_payload(page: dict[str, Any], index: int) -> dict[str, Any]:
+        blueprint = page["blueprint"]
+        gaps = deepcopy(blueprint["features"].get("link_image_alt_gaps", []))
+        if not gaps:
+            gaps = [
+                {
+                    "img_src": f"{page['url']}/image-{index + 1}.jpg",
+                    "link_href": page["url"],
+                    "anchor_text": None,
+                    "context_text": f"{blueprint['title']} gallery image {index + 1}",
+                    "img_alt": None,
+                    "suggested_alt": f"{blueprint['title']} gallery image {index + 1}",
+                    "image_index": index % 3,
+                }
+            ]
+        return {
+            "manual_only": False,
+            "support_mode": "auto_supported",
+            "count": len(gaps),
+            "display_count": len(gaps),
+            "summary": f"{len(gaps)} linked product images need clearer alt text.",
+            "items": gaps,
+            "targets": [
+                {
+                    "img_src": item["img_src"],
+                    "current_alt": item.get("img_alt"),
+                    "proposed_alt": item.get("suggested_alt"),
+                    "link_href": item.get("link_href"),
+                    "image_index": item.get("image_index", 0),
+                }
+                for item in gaps
+            ],
+        }
+
+    def _faq_payload(page: dict[str, Any], index: int) -> dict[str, Any]:
+        faq_candidates = deepcopy(FAQ_GUIDE_CANDIDATES if page["blueprint"]["intent"] == "guide" else FAQ_PAGE_CANDIDATES)
+        return {
+            "manual_only": True,
+            "support_mode": "manual_only",
+            "summary": f"{len(faq_candidates)} FAQ candidates generated from page content.",
+            "faq_candidates": faq_candidates,
+            "jsonld": _build_faq_jsonld(faq_candidates),
+        }
+
+    def _structured_data_payload(page: dict[str, Any], index: int) -> dict[str, Any]:
+        blueprint = page["blueprint"]
+        schema_type = "Product" if blueprint["resource_type"] == "product" else "Article" if blueprint["intent"] in {"guide", "blog"} else "WebPage"
+        return {
+            "current": f"{blueprint['title']} has no fully grounded JSON-LD yet.",
+            "proposed": f"Add concrete schema.org {schema_type} JSON-LD for {blueprint['title']}.",
+            "jsonld": {
+                "@context": "https://schema.org",
+                "@type": schema_type,
+                "name": blueprint["title"],
+                "description": blueprint["meta_description"],
+                "url": page["url"],
+            },
+        }
+
+    def _simple_payload(page: dict[str, Any], index: int, *, field: str) -> dict[str, Any]:
+        blueprint = page["blueprint"]
+        title = blueprint["title"]
+        meta_description = blueprint["meta_description"]
+        h1 = blueprint["h1"]
+        if field == "title":
+            proposed = f"{title} | Amazonn Store"
+            current = title
+        elif field == "meta":
+            proposed = f"{meta_description} Shop Amazonn for more traffic-ready product and content pages."
+            current = meta_description
+        elif field == "h1":
+            proposed = h1 if h1 else title
+            current = h1 or ""
+        elif field == "tldr":
+            proposed = f"Start with the answer, then expand with product detail, size guidance, and trust signals."
+            current = "No concise answer-first summary exists."
+        elif field == "citations":
+            proposed = "Add 2 to 3 source-backed references on relevant materials, care tips, or comparison points."
+            current = "No source-backed references are included."
+        elif field == "stats":
+            proposed = "Add supporting statistics that reinforce product comparisons, sizing guidance, or buying confidence."
+            current = "No supporting statistics are included."
+        elif field == "expertise":
+            proposed = "Add author or brand expertise signals that explain why this guidance is trustworthy."
+            current = "No author expertise block is included."
+        elif field == "freshness":
+            proposed = "Refresh the page with newer examples, clearer recommendations, and updated commerce language."
+            current = "The content could be refreshed for more current search demand."
+        elif field == "toc":
+            proposed = "Add a table of contents so visitors can jump directly to the sections that matter most."
+            current = "No table of contents exists."
+        elif field == "definition":
+            proposed = "Add a short definition list for the core terms and buying criteria used on the page."
+            current = "No definition list exists."
+        elif field == "canonical":
+            proposed = f"Set a self-referential canonical URL for {page['url']}."
+            current = "Canonical handling is not explicit enough."
+        elif field == "lang":
+            proposed = "Set the HTML lang attribute consistently across the page template."
+            current = "HTML lang should be explicit."
+        else:
+            proposed = f"Improve the page content for {title}."
+            current = f"Current {field} baseline needs improvement."
+        return {"current": current, "proposed": proposed}
+
+    product_templates = [
+        ("UPDATE_TITLE", "title", "TITLE_WEAK", "HIGH", "EASY", "structure_score", 0.4),
+        ("UPDATE_META_DESCRIPTION", "meta", "META_DESCRIPTION_WEAK", "MEDIUM", "EASY", "freshness_score", 0.4),
+        ("ADD_ALT_TEXT", "alt", "LINK_IMAGE_MISSING_ALT", "MEDIUM", "EASY", "structure_score", 0.45),
+        ("ADD_STRUCTURED_DATA", "structured", "JSONLD_MISSING_REQUIRED_PROPS", "HIGH", "MEDIUM", "structure_score", 0.5),
+        ("IMPROVE_ENTITY_COVERAGE", "entity", "ENTITY_COVERAGE_GAP", "MEDIUM", "MEDIUM", "entity_coverage_score", 0.4),
+    ]
+    product_keys = [key for key, item in pages.items() if item["blueprint"]["resource_type"] == "product"]
+    generated: list[dict[str, Any]] = []
+    for page_key in product_keys:
+        page = pages[page_key]
+        blueprint = page["blueprint"]
+        for template_index, (action_type, payload_key, source_code, severity, ease_of_fix, score_key, threshold) in enumerate(product_templates):
+            if len(generated) >= remaining:
+                return generated
+            if (page["id"], action_type) in existing_pairs:
+                continue
+            if payload_key == "alt":
+                payload = _alt_text_payload(page, template_index)
+            elif payload_key == "structured":
+                payload = _structured_data_payload(page, template_index)
+            elif payload_key == "entity":
+                payload = {
+                    "current": "Entity coverage only partially reflects the page's core topics.",
+                    "proposed": f"Add explicit entity coverage for {', '.join(blueprint['entities'][:4])}.",
+                }
+            else:
+                payload = _simple_payload(page, template_index, field=payload_key)
+            generated.append(
+                {
+                    "page_key": page_key,
+                    "action_type": action_type,
+                    "payload": payload,
+                    "rationale": f"Demo recommendation {len(generated) + 1} for {blueprint['title']} to strengthen {action_type.replace('_', ' ').lower()}.",
+                    "source": "demo_generator",
+                    "source_rule": {"code": source_code, "severity": severity, "ease_of_fix": ease_of_fix},
+                    "geo_score_context": _geo_context(blueprint, score_key, threshold),
+                }
+            )
+
+    return generated
+
+
+def _build_extra_demo_product_blueprints() -> list[dict[str, Any]]:
+    families = [
+        {
+            "name": "Washable Rug",
+            "slug": "washable-rug",
+            "resource_base": 601,
+            "room": "living rooms and entryways",
+            "material": "low-pile blend",
+            "benefit": "easy-care layering for busy homes",
+            "topics": ["washable rugs", "family rooms", "easy-care decor"],
+            "entities": ["washable rug", "living room", "pet friendly home"],
+            "clicks": 138,
+            "impressions": 3620,
+            "position": 12.4,
+            "seo_score": 78,
+            "indexability_status": "INDEXABLE",
+            "issues": [
+                {"code": "META_DESCRIPTION_WEAK", "message": "Meta description can be more action-oriented", "severity": "medium"},
+            ],
+            "geo": {"answer_first_score": 0.29, "citation_readiness_score": 0.24, "entity_coverage_score": 0.41, "freshness_score": 0.55, "structure_score": 0.63, "geo_total_score": 44},
+            "features": {"links_internal": 17, "links_external": 0, "images_total": 5, "images_missing_alt": 2, "h2_count": 2, "h3_count": 2, "jsonld_types": ["Product", "BreadcrumbList"]},
+        },
+        {
+            "name": "Table Lamp",
+            "slug": "table-lamp",
+            "resource_base": 621,
+            "room": "reading corners and bedrooms",
+            "material": "brushed brass and linen",
+            "benefit": "warm evening lighting",
+            "topics": ["table lamps", "bedroom lighting", "reading nook"],
+            "entities": ["table lamp", "reading corner", "warm brass"],
+            "clicks": 122,
+            "impressions": 3140,
+            "position": 10.8,
+            "seo_score": 80,
+            "indexability_status": "INDEXABLE",
+            "issues": [
+                {"code": "TITLE_INTENT_GAP", "message": "Title could better reflect warm-light use cases", "severity": "low"},
+            ],
+            "geo": {"answer_first_score": 0.32, "citation_readiness_score": 0.27, "entity_coverage_score": 0.46, "freshness_score": 0.59, "structure_score": 0.66, "geo_total_score": 48},
+            "features": {"links_internal": 15, "links_external": 0, "images_total": 4, "images_missing_alt": 1, "h2_count": 2, "h3_count": 1, "jsonld_types": ["Product", "BreadcrumbList"]},
+        },
+        {
+            "name": "Wall Shelf",
+            "slug": "wall-shelf",
+            "resource_base": 641,
+            "room": "entryways, kitchens and compact halls",
+            "material": "solid oak",
+            "benefit": "shallow storage without floor clutter",
+            "topics": ["wall shelf", "small-space storage", "oak shelf"],
+            "entities": ["wall shelf", "entryway", "oak"],
+            "clicks": 104,
+            "impressions": 2880,
+            "position": 11.3,
+            "seo_score": 82,
+            "indexability_status": "INDEXABLE",
+            "issues": [
+                {"code": "LINK_IMAGE_MISSING_ALT", "message": "Gallery images need descriptive alt text", "severity": "medium"},
+            ],
+            "geo": {"answer_first_score": 0.34, "citation_readiness_score": 0.31, "entity_coverage_score": 0.43, "freshness_score": 0.57, "structure_score": 0.7, "geo_total_score": 51},
+            "features": {"links_internal": 18, "links_external": 0, "images_total": 4, "images_missing_alt": 2, "h2_count": 2, "h3_count": 1, "jsonld_types": ["Product", "BreadcrumbList"]},
+        },
+        {
+            "name": "Storage Basket",
+            "slug": "storage-basket",
+            "resource_base": 661,
+            "room": "closets, shelves and mudrooms",
+            "material": "woven seagrass",
+            "benefit": "tidy open storage",
+            "topics": ["storage baskets", "closet organization", "woven storage"],
+            "entities": ["storage basket", "mudroom", "woven seagrass"],
+            "clicks": 166,
+            "impressions": 4770,
+            "position": 13.9,
+            "seo_score": 74,
+            "indexability_status": "AT_RISK",
+            "issues": [
+                {"code": "TITLE_WEAK", "message": "Title should emphasize use case more clearly", "severity": "high"},
+                {"code": "CONTENT_DEPTH", "message": "Product story is short for high-intent queries", "severity": "medium"},
+            ],
+            "geo": {"answer_first_score": 0.25, "citation_readiness_score": 0.22, "entity_coverage_score": 0.36, "freshness_score": 0.5, "structure_score": 0.58, "geo_total_score": 39},
+            "features": {"links_internal": 13, "links_external": 0, "images_total": 3, "images_missing_alt": 1, "h2_count": 2, "h3_count": 1, "jsonld_types": ["Product", "BreadcrumbList"]},
+        },
+        {
+            "name": "Accent Mirror",
+            "slug": "accent-mirror",
+            "resource_base": 681,
+            "room": "hallways and living rooms",
+            "material": "arched metal frame",
+            "benefit": "light-reflecting decor",
+            "topics": ["accent mirror", "entryway mirror", "decor wall mirror"],
+            "entities": ["accent mirror", "hallway", "decor"],
+            "clicks": 90,
+            "impressions": 2510,
+            "position": 9.6,
+            "seo_score": 83,
+            "indexability_status": "INDEXABLE",
+            "issues": [
+                {"code": "META_DESCRIPTION_LENGTH", "message": "Meta description can foreground the room outcome more clearly", "severity": "low"},
+            ],
+            "geo": {"answer_first_score": 0.37, "citation_readiness_score": 0.29, "entity_coverage_score": 0.48, "freshness_score": 0.6, "structure_score": 0.67, "geo_total_score": 52},
+            "features": {"links_internal": 14, "links_external": 0, "images_total": 4, "images_missing_alt": 1, "h2_count": 2, "h3_count": 2, "jsonld_types": ["Product", "BreadcrumbList"]},
+        },
+        {
+            "name": "Side Table",
+            "slug": "side-table",
+            "resource_base": 701,
+            "room": "sofas, beds and reading corners",
+            "material": "matte wood",
+            "benefit": "compact surface space",
+            "topics": ["side table", "small apartment furniture", "wood side table"],
+            "entities": ["side table", "living room", "wood furniture"],
+            "clicks": 176,
+            "impressions": 5240,
+            "position": 15.1,
+            "seo_score": 75,
+            "indexability_status": "AT_RISK",
+            "issues": [
+                {"code": "TITLE_INTENT_GAP", "message": "Title should highlight compact room use more strongly", "severity": "high"},
+            ],
+            "geo": {"answer_first_score": 0.26, "citation_readiness_score": 0.28, "entity_coverage_score": 0.4, "freshness_score": 0.53, "structure_score": 0.61, "geo_total_score": 41},
+            "features": {"links_internal": 16, "links_external": 0, "images_total": 4, "images_missing_alt": 2, "h2_count": 2, "h3_count": 1, "jsonld_types": ["Product", "BreadcrumbList"]},
+        },
+        {
+            "name": "Throw Pillow",
+            "slug": "throw-pillow",
+            "resource_base": 721,
+            "room": "sofas and bedrooms",
+            "material": "textured cotton",
+            "benefit": "soft styling refresh",
+            "topics": ["throw pillows", "soft decor", "cushion styling"],
+            "entities": ["throw pillow", "sofa", "soft decor"],
+            "clicks": 141,
+            "impressions": 3980,
+            "position": 12.0,
+            "seo_score": 79,
+            "indexability_status": "INDEXABLE",
+            "issues": [
+                {"code": "IMAGE_ALT_GAPS", "message": "Lifestyle images need clearer alt text", "severity": "medium"},
+            ],
+            "geo": {"answer_first_score": 0.31, "citation_readiness_score": 0.23, "entity_coverage_score": 0.44, "freshness_score": 0.56, "structure_score": 0.64, "geo_total_score": 45},
+            "features": {"links_internal": 12, "links_external": 0, "images_total": 5, "images_missing_alt": 2, "h2_count": 2, "h3_count": 1, "jsonld_types": ["Product", "BreadcrumbList"]},
+        },
+        {
+            "name": "Planter",
+            "slug": "planter",
+            "resource_base": 741,
+            "room": "shelves, corners and patios",
+            "material": "ceramic and matte glaze",
+            "benefit": "simple greenery styling",
+            "topics": ["planter", "home decor", "indoor plants"],
+            "entities": ["planter", "indoor plant", "ceramic"],
+            "clicks": 98,
+            "impressions": 2760,
+            "position": 8.9,
+            "seo_score": 84,
+            "indexability_status": "INDEXABLE",
+            "issues": [
+                {"code": "META_DESCRIPTION_OLD", "message": "Meta description should mention indoor styling and care", "severity": "low"},
+            ],
+            "geo": {"answer_first_score": 0.35, "citation_readiness_score": 0.3, "entity_coverage_score": 0.47, "freshness_score": 0.58, "structure_score": 0.69, "geo_total_score": 53},
+            "features": {"links_internal": 11, "links_external": 0, "images_total": 4, "images_missing_alt": 1, "h2_count": 2, "h3_count": 1, "jsonld_types": ["Product", "BreadcrumbList"]},
+        },
+    ]
+    variants = [
+        {"label": "Sand", "slug": "sand"},
+        {"label": "Clay", "slug": "clay"},
+        {"label": "Stone", "slug": "stone"},
+        {"label": "Olive", "slug": "olive"},
+        {"label": "Indigo", "slug": "indigo"},
+    ]
+
+    blueprints: list[dict[str, Any]] = []
+    for family_index, family in enumerate(families):
+        for variant_index, variant in enumerate(variants):
+            resource_id = family["resource_base"] + variant_index
+            path = f"/products/{family['slug']}-{variant['slug']}"
+            title = f"{variant['label']} {family['name']} | {family['benefit'].title()}"
+            meta_description = (
+                f"Shop the {variant['label'].lower()} {family['name'].lower()} for {family['room']}. "
+                f"It combines {family['material']} with {family['benefit']}."
+            )
+            body = [
+                f"The {variant['label']} {family['name']} is designed for {family['room']} where style still has to handle everyday use.",
+                f"Its {family['material']} construction keeps the product practical while still feeling tailored to modern ecommerce merchandising.",
+                f"Shoppers can compare size guidance, styling cues and care notes before they reach checkout.",
+            ]
+            issues = deepcopy(family["issues"])
+            features = deepcopy(family["features"])
+            if variant_index % 2 == 0:
+                issues.append(
+                    {
+                        "code": "LINK_IMAGE_MISSING_ALT",
+                        "message": f"{variant['label']} gallery images need clearer alt text",
+                        "severity": "medium",
+                    }
+                )
+                features["images_missing_alt"] = 2
+                features["link_image_alt_gaps"] = [
+                    {
+                        "img_src": f"{DEMO_BASE_URL}/wp-content/uploads/2026/03/{family['slug']}-{variant['slug']}-front.jpg",
+                        "link_href": f"{DEMO_BASE_URL}{path}",
+                        "anchor_text": None,
+                        "context_text": f"{variant['label']} {family['name']} front view",
+                        "img_alt": None,
+                        "suggested_alt": f"{variant['label']} {family['name']} front view",
+                        "image_index": 0,
+                        "wp_media_id": resource_id * 10,
+                    },
+                    {
+                        "img_src": f"{DEMO_BASE_URL}/wp-content/uploads/2026/03/{family['slug']}-{variant['slug']}-detail.jpg",
+                        "link_href": f"{DEMO_BASE_URL}{path}",
+                        "anchor_text": None,
+                        "context_text": f"Close-up texture of the {variant['label']} {family['name']}",
+                        "img_alt": "",
+                        "suggested_alt": f"Close-up texture of the {variant['label']} {family['name']}",
+                        "image_index": 1,
+                        "wp_media_id": resource_id * 10 + 1,
+                    },
+                ]
+            else:
+                features["images_missing_alt"] = 1
+                features["link_image_alt_gaps"] = [
+                    {
+                        "img_src": f"{DEMO_BASE_URL}/wp-content/uploads/2026/03/{family['slug']}-{variant['slug']}-room.jpg",
+                        "link_href": f"{DEMO_BASE_URL}{path}",
+                        "anchor_text": None,
+                        "context_text": f"{variant['label']} {family['name']} styled in a real room",
+                        "img_alt": None,
+                        "suggested_alt": f"{variant['label']} {family['name']} styled in a real room",
+                        "image_index": 2,
+                        "wp_media_id": resource_id * 10 + 2,
+                    }
+                ]
+            blueprints.append(
+                {
+                    "key": f"{family['slug']}_{variant['slug']}",
+                    "path": path,
+                    "resource_type": "product",
+                    "resource_id": resource_id,
+                    "title": title,
+                    "meta_description": meta_description,
+                    "h1": f"{variant['label']} {family['name']}",
+                    "body": body,
+                    "intent": "product",
+                    "topics": family["topics"] + [variant["label"].lower()],
+                    "entities": family["entities"] + [variant["label"], family["name"]],
+                    "gsc": {
+                        "clicks": family["clicks"] + variant_index * 11 + family_index * 3,
+                        "impressions": family["impressions"] + variant_index * 180 + family_index * 75,
+                        "position": round(family["position"] + variant_index * 0.4 + family_index * 0.1, 1),
+                    },
+                    "seo_score": family["seo_score"] + (variant_index % 3),
+                    "indexability_status": family["indexability_status"],
+                    "issues": issues,
+                    "geo": {
+                        "answer_first_score": round(family["geo"]["answer_first_score"] + variant_index * 0.02, 2),
+                        "citation_readiness_score": round(family["geo"]["citation_readiness_score"] + variant_index * 0.02, 2),
+                        "entity_coverage_score": round(family["geo"]["entity_coverage_score"] + variant_index * 0.02, 2),
+                        "freshness_score": round(family["geo"]["freshness_score"] + variant_index * 0.02, 2),
+                        "structure_score": round(family["geo"]["structure_score"] + variant_index * 0.02, 2),
+                        "geo_total_score": min(79, family["geo"]["geo_total_score"] + variant_index * 2),
+                    },
+                    "features": features,
+                }
+            )
+
+    return blueprints
+
+
 PAGE_BLUEPRINTS.extend(
     [
         {
@@ -418,12 +878,14 @@ PAGE_BLUEPRINTS.extend(
         },
     ]
 )
+PAGE_BLUEPRINTS.extend(_build_extra_demo_product_blueprints())
 
 
 def _clear_existing_demo(db):
-    users = list(db["users"].find({"email": DEMO_EMAIL}, {"_id": 1}))
+    demo_emails = {DEMO_EMAIL.lower(), "demo@smartgeo.ai"}
+    users = list(db["users"].find({"email": {"$in": sorted(demo_emails)}}, {"_id": 1}))
     user_ids = [str(doc["_id"]) for doc in users]
-    project_query: dict[str, Any] = {"base_url": normalize_url(DEMO_BASE_URL)}
+    project_query: dict[str, Any] = {"is_demo": True}
     if user_ids:
         project_query = {"$or": [project_query, {"owner_user_id": {"$in": user_ids}}]}
     projects = list(db["projects"].find(project_query, {"_id": 1}))
@@ -477,8 +939,11 @@ def _build_page_documents(project_id: str) -> tuple[dict[str, dict[str, Any]], d
     for index, blueprint in enumerate(PAGE_BLUEPRINTS):
         page_oid = ObjectId()
         full_url = normalize_url(f"{DEMO_BASE_URL}{blueprint['path']}")
-        body = list(blueprint["body"])
-        content_html = _resource_html(blueprint["title"], blueprint["h1"], body)
+        title = _demo_text(blueprint["title"])
+        meta_description = _demo_text(blueprint["meta_description"])
+        h1 = _demo_text(blueprint["h1"])
+        body = [_demo_text(part) for part in blueprint["body"]]
+        content_html = _resource_html(title, h1, body)
         created_at = now - timedelta(days=45 - index * 3)
         updated_at = now - timedelta(days=max(1, 12 - index))
 
@@ -486,7 +951,7 @@ def _build_page_documents(project_id: str) -> tuple[dict[str, dict[str, Any]], d
             "_id": page_oid,
             "project_id": project_id,
             "url": full_url,
-            "html": f"<html lang='en'><head><title>{blueprint['title']}</title></head><body>{content_html}</body></html>",
+            "html": f"<html lang='en'><head><title>{title}</title></head><body>{content_html}</body></html>",
             "source": "crawler",
             "status_code": 200,
             "url_requested": full_url,
@@ -521,15 +986,15 @@ def _build_page_documents(project_id: str) -> tuple[dict[str, dict[str, Any]], d
                 "slug": blueprint["path"].strip("/").split("/")[-1],
                 "permalink": full_url,
                 "link": full_url,
-                "name": blueprint["title"],
-                "title": {"rendered": blueprint["title"]},
+                "name": title,
+                "title": {"rendered": title},
                 "description": content_html,
                 "content": {"rendered": content_html},
-                "short_description": blueprint["meta_description"],
-                "excerpt": {"rendered": blueprint["meta_description"]},
+                "short_description": meta_description,
+                "excerpt": {"rendered": meta_description},
                 "meta": {
-                    "_yoast_wpseo_metadesc": blueprint["meta_description"],
-                    "rank_math_description": blueprint["meta_description"],
+                    "_yoast_wpseo_metadesc": meta_description,
+                    "rank_math_description": meta_description,
                 },
                 "date_modified_gmt": updated_at.isoformat(),
                 "modified_gmt": updated_at.isoformat(),
@@ -544,12 +1009,12 @@ def _build_page_documents(project_id: str) -> tuple[dict[str, dict[str, Any]], d
                 "id": resource_id,
                 "slug": blueprint["path"].strip("/") or "home",
                 "link": full_url,
-                "title": {"rendered": blueprint["title"]},
+                "title": {"rendered": title},
                 "content": {"rendered": content_html},
-                "excerpt": {"rendered": blueprint["meta_description"]},
+                "excerpt": {"rendered": meta_description},
                 "meta": {
-                    "_yoast_wpseo_metadesc": blueprint["meta_description"],
-                    "rank_math_description": blueprint["meta_description"],
+                    "_yoast_wpseo_metadesc": meta_description,
+                    "rank_math_description": meta_description,
                 },
                 "modified_gmt": updated_at.isoformat(),
                 "updated_at": updated_at,
@@ -796,7 +1261,7 @@ def _geo_context(blueprint: dict[str, Any], score_key: str, threshold: float) ->
     }
 
 
-def _seed_actions(db, project_id: str, pages: dict[str, dict[str, Any]]) -> dict[str, str]:
+def _seed_actions(db, project_id: str, pages: dict[str, dict[str, Any]], *, source_job_id: str, source_scan_kind: str) -> dict[str, str]:
     now = utc_now()
     action_rows: list[dict[str, Any]] = []
     action_ids: dict[str, str] = {}
@@ -804,6 +1269,7 @@ def _seed_actions(db, project_id: str, pages: dict[str, dict[str, Any]]) -> dict
     def add_action(key: str, page_key: str, action_type: str, status: str, payload: dict[str, Any], rationale: str, source: str, source_rule: dict[str, Any], geo_score_context: dict[str, Any] | None = None, age_days: int = 0) -> None:
         action_oid = ObjectId()
         page = pages[page_key]
+        normalized_payload = _rewrite_demo_structure(deepcopy(payload))
         action_rows.append(
             {
                 "_id": action_oid,
@@ -812,10 +1278,13 @@ def _seed_actions(db, project_id: str, pages: dict[str, dict[str, Any]]) -> dict
                 "url": page["url"],
                 "type": action_type,
                 "target": {"page_id": page["id"], "url": page["url"]},
-                "payload": deepcopy(payload),
-                "fingerprint": _content_hash(f"{page['id']}|{action_type}|{payload}"),
-                "rationale": rationale,
+                "payload": normalized_payload,
+                "fingerprint": _content_hash(f"{page['id']}|{action_type}|{normalized_payload}|{status}|{key}"),
+                "rationale": _demo_text(rationale),
                 "source": source,
+                "source_job_id": source_job_id,
+                "source_scan_kind": source_scan_kind,
+                "engine_version": ENGINE_VERSION,
                 "source_rule": deepcopy(source_rule),
                 "geo_score_context": deepcopy(geo_score_context),
                 "status": status,
@@ -842,11 +1311,27 @@ def _seed_actions(db, project_id: str, pages: dict[str, dict[str, Any]]) -> dict
     add_action("storage_title", "storage_collection", "UPDATE_TITLE", "APPROVED", {"current": "Storage Solutions for Small Homes | Shelving, Baskets and Entryway Pieces", "proposed": "Small Space Storage Solutions | Shelving, Baskets and Entryway Organization"}, "This collection can target stronger small-space storage phrasing before the next merch push.", "audit_engine", {"code": "TITLE_INTENT_GAP", "severity": "HIGH", "ease_of_fix": "EASY"}, age_days=1)
     add_action("small_space_meta", "small_space_blog", "UPDATE_META_DESCRIPTION", "APPROVED", {"current": "Practical storage ideas for apartments and compact homes with examples for entryways, living rooms and bedrooms.", "proposed": "12 practical small-space storage ideas for apartments, entryways and living rooms, with product picks and styling tips for 2026."}, "A stronger meta description can improve click-through on this high-impression blog post.", "audit_engine", {"code": "META_DESCRIPTION_WEAK", "severity": "MEDIUM", "ease_of_fix": "EASY"}, age_days=1)
 
+    existing_pairs = {(row["page_id"], row["type"]) for row in action_rows}
+    bulk_specs = _build_bulk_recommendation_specs(pages, total_target=200, existing_count=len(action_rows), existing_pairs=existing_pairs)
+    for offset, spec in enumerate(bulk_specs):
+        add_action(
+            f"demo_{offset:03d}",
+            spec["page_key"],
+            spec["action_type"],
+            "PROPOSED",
+            spec["payload"],
+            spec["rationale"],
+            spec["source"],
+            spec["source_rule"],
+            spec.get("geo_score_context"),
+            age_days=offset % 9,
+        )
+
     db["actions"].insert_many(action_rows)
     return action_ids
 
 
-def _seed_crawl_data(db, project_id: str, pages: dict[str, dict[str, Any]]) -> None:
+def _seed_crawl_data(db, project_id: str, pages: dict[str, dict[str, Any]]) -> str:
     now = utc_now()
     job_done = ObjectId()
     job_failed = ObjectId()
@@ -862,6 +1347,7 @@ def _seed_crawl_data(db, project_id: str, pages: dict[str, dict[str, Any]]) -> N
         {"job_id": str(job_failed), "url": f"{DEMO_BASE_URL}/products/linen-storage-basket", "url_normalized": normalize_url(f"{DEMO_BASE_URL}/products/linen-storage-basket"), "url_key": _content_hash(f"{DEMO_BASE_URL}/products/linen-storage-basket"), "state": "SKIPPED", "sources": ["SITEMAP"], "depth": 1, "attempts": 1, "priority": 76, "http_status": None, "content_type": None, "error_code": "ROBOTS_DISALLOW", "error_detail": "Skipped because the sitemap URL is blocked by robots rules.", "updated_at": now - timedelta(days=3, minutes=-8)},
     ])
     db["crawl_job_urls"].insert_many(queue_rows)
+    return str(job_done)
 
 
 def _seed_executions(db, project_id: str, user_id: str, action_ids: dict[str, str], pages: dict[str, dict[str, Any]]) -> None:
@@ -888,7 +1374,19 @@ def seed_demo_account() -> dict[str, str]:
     user_id = str(user_oid)
     project_id = str(project_oid)
 
-    db["users"].insert_one({"_id": user_oid, "name": DEMO_NAME, "email": DEMO_EMAIL, "password_hash": hash_password(DEMO_PASSWORD), "created_at": now, "updated_at": now})
+    db["users"].insert_one(
+        {
+            "_id": user_oid,
+            "name": DEMO_NAME,
+            "email": DEMO_EMAIL.lower(),
+            "password_hash": hash_password(DEMO_PASSWORD),
+            "email_verified": True,
+            "email_verified_at": now,
+            "auth_provider": "email",
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
     db["projects"].insert_one({"_id": project_oid, "name": DEMO_PROJECT_NAME, "base_url": normalize_url(DEMO_BASE_URL), "owner_user_id": user_id, "created_at": now, "updated_at": now, "is_demo": True, "demo_label": "Landing demo workspace"})
 
     pages, resources, media = _build_page_documents(project_id)
@@ -897,8 +1395,8 @@ def seed_demo_account() -> dict[str, str]:
     _seed_gsc(db, project_id, pages)
     _seed_connections(db, user_id, project_id, pages)
     _seed_demo_cms(db, resources, media)
-    action_ids = _seed_actions(db, project_id, pages)
-    _seed_crawl_data(db, project_id, pages)
+    latest_job_id = _seed_crawl_data(db, project_id, pages)
+    action_ids = _seed_actions(db, project_id, pages, source_job_id=latest_job_id, source_scan_kind="deep")
     _seed_executions(db, project_id, user_id, action_ids, pages)
 
     return {"email": DEMO_EMAIL, "password": DEMO_PASSWORD, "project_id": project_id, "base_url": normalize_url(DEMO_BASE_URL)}

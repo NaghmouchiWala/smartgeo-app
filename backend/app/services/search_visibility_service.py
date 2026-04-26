@@ -107,28 +107,28 @@ def _demo_search_visibility_payload() -> dict[str, Any]:
             "pages_in_top_20": 4,
             "pages_in_top_3": 1,
             "best_position": 2,
-            "best_query": "washable rugs for living room",
-            "best_url": "https://www.novahome-living.com/collections/washable-rugs",
+            "best_query": "Amazonn washable rugs for living room",
+            "best_url": "https://www.amazonn-demo.com/collections/washable-rugs",
             "queries_checked": 12,
             "pages_analyzed": 10,
         },
         "top_hits": [
             {
                 "page_id": "demo-page-washable-rugs",
-                "url": "https://www.novahome-living.com/collections/washable-rugs",
-                "query": "washable rugs for living room",
+                "url": "https://www.amazonn-demo.com/collections/washable-rugs",
+                "query": "Amazonn washable rugs for living room",
                 "position": 2,
             },
             {
                 "page_id": "demo-page-storage-solutions",
-                "url": "https://www.novahome-living.com/collections/storage-solutions",
-                "query": "storage solutions for small homes",
+                "url": "https://www.amazonn-demo.com/collections/storage-solutions",
+                "query": "Amazonn storage solutions for small homes",
                 "position": 7,
             },
             {
                 "page_id": "demo-page-living-room",
-                "url": "https://www.novahome-living.com/blog/living-room-rugs-daily-life",
-                "query": "living room rugs built for daily life",
+                "url": "https://www.amazonn-demo.com/blog/living-room-rugs-daily-life",
+                "query": "Amazonn living room rugs built for daily life",
                 "position": 11,
             },
         ],
@@ -139,9 +139,9 @@ def _demo_search_visibility_payload() -> dict[str, Any]:
                 "total_queries": 12,
                 "avg_position": 6.4,
                 "sample_queries": [
-                    "modern living essentials for real homes",
-                    "living room rugs built for daily life",
-                    "storage solutions for small homes",
+                    "Amazonn modern living essentials",
+                    "Amazonn living room rugs built for daily life",
+                    "Amazonn storage solutions for small homes",
                 ],
             },
             {
@@ -150,9 +150,9 @@ def _demo_search_visibility_payload() -> dict[str, Any]:
                 "total_queries": 12,
                 "avg_position": 3.0,
                 "sample_queries": [
-                    "living room rugs built for daily life",
-                    "living room rugs",
-                    "how to choose a washable rug for",
+                    "Amazonn living room rugs built for daily life",
+                    "Amazonn living room rugs",
+                    "Amazonn washable rug guide",
                 ],
             },
             {
@@ -161,9 +161,9 @@ def _demo_search_visibility_payload() -> dict[str, Any]:
                 "total_queries": 12,
                 "avg_position": 3.7,
                 "sample_queries": [
-                    "modern living essentials for real homes",
-                    "living room rugs built for daily life",
-                    "spring 2026 color trends for warm minimalist",
+                    "Amazonn modern living essentials",
+                    "Amazonn living room rugs built for daily life",
+                    "Amazonn spring 2026 color trends",
                 ],
             },
             {
@@ -172,8 +172,8 @@ def _demo_search_visibility_payload() -> dict[str, Any]:
                 "total_queries": 12,
                 "avg_position": 1.0,
                 "sample_queries": [
-                    "modern living essentials for real homes",
-                    "12 small-space storage ideas that still look",
+                    "Amazonn modern living essentials",
+                    "Amazonn 12 small-space storage ideas",
                 ],
             },
             {
@@ -182,8 +182,8 @@ def _demo_search_visibility_payload() -> dict[str, Any]:
                 "total_queries": 12,
                 "avg_position": 3.0,
                 "sample_queries": [
-                    "storage solutions for small homes",
-                    "12 small-space storage ideas that still look",
+                    "Amazonn storage solutions for small homes",
+                    "Amazonn 12 small-space storage ideas",
                 ],
             },
         ],
