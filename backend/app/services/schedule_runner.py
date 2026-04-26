@@ -112,6 +112,7 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
     project_id = str(execution.get("project_id") or "")
     action_id = str(execution.get("action_id") or "")
     execution_id = str(execution.get("id") or "")
+    engine: ExecutionEngine | None = None
 
     connection = get_cms_connection(project_id, db=db)
     credentials = get_cms_credentials(project_id, db=db)
@@ -314,7 +315,8 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
             logger.error("Scheduled execution %s needs reconciliation: %s", execution_id, exc)
         raise
     finally:
-        await engine.aclose()
+        if engine is not None:
+            await engine.aclose()
 
 
 def _mark_failed(execution: dict[str, Any], error: str) -> None:
