@@ -1,6 +1,7 @@
 // ── Crawl Job Types ──────────────────────────────────────────────
 
 export type CrawlStrategy = "HYBRID" | "SITEMAP_ONLY"
+export type DiscoveryMode = "HYBRID" | "REAL_CRAWL_FIRST"
 
 export type JobStatus = "QUEUED" | "RUNNING" | "DONE" | "FAILED" | "CANCELLED"
 
@@ -12,6 +13,7 @@ export interface ParamsPolicy {
 
 export interface CreateCrawlJobPayload {
   strategy: CrawlStrategy
+  discovery_mode: DiscoveryMode
   max_urls_total: number | null
   max_depth: number
   concurrency: number | null
@@ -33,8 +35,23 @@ export interface CrawlJobStats {
   extracted_done?: number
   audits_done?: number
   actions_created?: number
+  action_candidates_total?: number
+  action_surfaced_total?: number
+  action_suppressed_total?: number
+  action_suppressed_by_gate_total?: number
+  action_filtered_by_config_total?: number
+  action_filtered_by_payload_total?: number
+  action_suppressed_reasons?: Record<string, number>
   sitemap_discovered?: number
   crawl_discovered?: number
+  sitemap_queued?: number
+  crawl_queued?: number
+  sitemap_audited?: number
+  crawl_audited?: number
+  both_sources_audited?: number
+  sitemap_noise_rejected?: number
+  unreliable_snapshots?: number
+  error_snapshots?: number
   missing_from_sitemap_count?: number
   not_crawlable_from_sitemap_count?: number
   noise_ratio?: number
@@ -46,6 +63,7 @@ export interface CrawlJobStats {
 
 export interface CrawlJobConfig {
   strategy?: CrawlStrategy
+  discovery_mode?: DiscoveryMode
   max_urls_total?: number | null
   max_depth?: number
   concurrency?: number | null
@@ -93,6 +111,7 @@ export type UrlState =
   | "SKIPPED"
 
 export type UrlSource = "SITEMAP" | "CRAWL"
+export type UrlSourceFilter = "SITEMAP" | "CRAWL" | "SITEMAP_ONLY" | "CRAWL_ONLY" | "BOTH"
 
 export interface CrawlUrlItem {
   url: string
@@ -136,6 +155,7 @@ export interface CrawlErrorsResponse {
 
 export const DEFAULT_CRAWL_FORM: CreateCrawlJobPayload = {
   strategy: "HYBRID",
+  discovery_mode: "HYBRID",
   max_urls_total: null,
   max_depth: 3,
   concurrency: null,

@@ -191,6 +191,7 @@ def test_create_crawl_job_caps_limits_by_plan(test_env):
         base_url="https://example.com/?utm_source=newsletter",
         payload={
             "strategy": "HYBRID",
+            "discovery_mode": "REAL_CRAWL_FIRST",
             "max_urls_total": 99999,
             "concurrency": 99,
             "crawl_discovery_budget_ratio": 0.5,
@@ -200,6 +201,7 @@ def test_create_crawl_job_caps_limits_by_plan(test_env):
 
     assert job["config"]["max_urls_total"] == get_limit("free", "crawl_max_urls_total")
     assert job["config"]["concurrency"] == get_limit("free", "crawl_concurrency")
+    assert job["config"]["discovery_mode"] == "REAL_CRAWL_FIRST"
     assert job["config"]["crawl_discovery_budget_ratio"] == 0.5
     assert job["config"]["params_policy"]["allow_params"] == ["page", "paged"]
     assert job["config"]["params_policy"]["pagination_max"] == 100

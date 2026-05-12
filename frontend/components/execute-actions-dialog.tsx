@@ -110,9 +110,15 @@ export function ExecuteActionsDialog({
 
   const warningsCount = dryRunResults.reduce((acc, res) => acc + (res.warnings?.length || 0), 0)
   const isSkipStatus = (status: DryRunResult["status"]) =>
-    status === "SKIPPED_NOT_APPROVED" || status === "SKIPPED_UNSUPPORTED"
+    status === "SKIPPED_NOT_APPROVED"
+    || status === "SKIPPED_UNSUPPORTED"
+    || status === "SKIPPED_ALREADY_CLAIMED"
   const isFailStatus = (status: DryRunResult["status"]) => status === "ERROR"
   const skipCount = dryRunResults.filter((r) => isSkipStatus(r.status)).length
+  const alreadyClaimedCount = dryRunResults.filter((r) => r.status === "SKIPPED_ALREADY_CLAIMED").length
+  const manualOrApprovalSkipCount = dryRunResults.filter(
+    (r) => r.status === "SKIPPED_NOT_APPROVED" || r.status === "SKIPPED_UNSUPPORTED",
+  ).length
   const failCount = dryRunResults.filter((r) => isFailStatus(r.status)).length
   const allSelectedActionsBlocked = skipCount + failCount === actionIds.length && actionIds.length > 0
   const manualReviewCount = dryRunResults.filter((result) => result.mode === "manual_review").length
@@ -158,7 +164,8 @@ export function ExecuteActionsDialog({
                   <AlertTitle>Attention Required</AlertTitle>
                   <AlertDescription>
                     {failCount > 0 && <div>{failCount} change(s) could not be published.</div>}
-                    {skipCount > 0 && <div>{skipCount} change(s) still need manual work or approval.</div>}
+                    {manualOrApprovalSkipCount > 0 && <div>{manualOrApprovalSkipCount} change(s) still need manual work or approval.</div>}
+                    {alreadyClaimedCount > 0 && <div>{alreadyClaimedCount} change(s) are already scheduled or running.</div>}
                     {manualReviewCount > 0 && <div>{manualReviewCount} change(s) are blocked by write-safety rules.</div>}
                     {warningsCount > 0 && <div>{warningsCount} note(s) came up during the preview.</div>}
                   </AlertDescription>

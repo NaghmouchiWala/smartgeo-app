@@ -159,7 +159,7 @@ def get_job_urls(
     project_id: str,
     job_id: str,
     state: str | None = Query(default=None),
-    source: str | None = Query(default=None),
+    source: str | None = Query(default=None, description="SITEMAP, CRAWL, SITEMAP_ONLY, CRAWL_ONLY, or BOTH"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     current_user: dict = Depends(get_current_user),

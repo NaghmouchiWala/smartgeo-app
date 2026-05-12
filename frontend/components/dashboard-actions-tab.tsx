@@ -9,9 +9,12 @@ import { fetchJSON, type ApiResponse } from "@/lib/api-client"
 import { formatActionType } from "@/lib/constants"
 import type {
   DashboardAction,
+  PrioritizedActionGroup,
+  PrioritizedActionGroupsResponse,
   PrioritizedActionsResponse,
   PrioritizedActionSortField,
   PrioritizedActionScanScope,
+  PrioritizedActionGroupBy,
 } from "@/lib/action-types"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -33,15 +36,73 @@ const STATUS_TABS = [
 ] as const
 
 const PAGE_SIZE = 50
-const GROUPED_VIEW_LIMIT = 2000
-const API_PAGE_LIMIT = 100
+const GROUPED_ITEMS_PER_GROUP = 50
+type GroupMode = Exclude<PrioritizedActionGroupBy, "type">
 
 type StatusFilter = (typeof STATUS_TABS)[number]["value"]
+
+function automationLabel(value?: string) {
+  if (value === "auto_publish_safe") return "Auto-safe"
+  if (value === "needs_review") return "Needs review"
+  if (value === "manual_only") return "Manual only"
+  return null
+}
+
+function confidenceLabel(value?: string) {
+  if (value === "AUTO_PUBLISH_ELIGIBLE") return "Autopilot eligible"
+  if (value === "AUTO_DRAFT") return "Auto draft"
+  if (value === "REVIEW_READY") return "Review ready"
+  if (value === "DIAGNOSTIC") return "Diagnostic"
+  return null
+}
+
+function confidenceColor(value?: string) {
+  if (value === "AUTO_PUBLISH_ELIGIBLE") return "border-emerald-200 bg-emerald-50 text-emerald-700"
+  if (value === "AUTO_DRAFT") return "border-blue-200 bg-blue-50 text-blue-700"
+  if (value === "DIAGNOSTIC") return "border-slate-200 bg-slate-50 text-slate-700"
+  return "border-amber-200 bg-amber-50 text-amber-700"
+}
+
+function groupModeLabel(value: GroupMode) {
+  return value === "template" ? "template" : "business outcome"
+}
+
+function groupDisplayLabel(group: PrioritizedActionGroup) {
+  if (group.group_by !== "template") {
+    return group.group_label || formatActionType(group.type)
+  }
+  const actionType = group.type.split("::").pop() || ""
+  const templateLabel = group.group_label || group.type.split("::", 1)[0]
+  return `${formatActionType(actionType)} · ${templateLabel}`
+}
+
+function riskColor(value?: string) {
+  if (value === "high") return "border-red-200 bg-red-50 text-red-700"
+  if (value === "medium") return "border-amber-200 bg-amber-50 text-amber-700"
+  return "border-emerald-200 bg-emerald-50 text-emerald-700"
+}
 
 function priorityColor(score: number) {
   if (score >= 85) return "bg-red-500/15 text-red-700 border-red-200"
   if (score >= 65) return "bg-amber-500/15 text-amber-700 border-amber-200"
   return "bg-blue-500/10 text-blue-700 border-blue-200"
+}
+
+function reviewableActionIds(group: PrioritizedActionGroup) {
+  return group.reviewable_action_ids ?? group.proposed_action_ids
+}
+
+function reviewableActionTypeEntries(group: PrioritizedActionGroup) {
+  return Object.entries(group.reviewable_action_type_counts || {})
+    .filter(([, count]) => count > 0)
+    .sort((a, b) => b[1] - a[1])
+}
+
+function actionTypeCountLabel(entries: Array<[string, number]>) {
+  return entries
+    .slice(0, 3)
+    .map(([type, count]) => `${count} ${formatActionType(type)}`)
+    .join(" · ")
 }
 
 function PaginationControls({
@@ -132,6 +193,7 @@ export function DashboardActionsTab({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<ViewMode>("grouped")
+  const [groupMode, setGroupMode] = useState<GroupMode>("business_outcome")
   const [processingGroup, setProcessingGroup] = useState<string | null>(null)
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>({})
@@ -139,6 +201,7 @@ export function DashboardActionsTab({
   const [currentPage, setCurrentPage] = useState(1)
   const [scanScope] = useState<PrioritizedActionScanScope>("latest_completed")
   const [latestCompletedJobId, setLatestCompletedJobId] = useState<string | null>(null)
+  const [actionGroups, setActionGroups] = useState<PrioritizedActionGroup[]>([])
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -149,7 +212,7 @@ export function DashboardActionsTab({
 
   useEffect(() => {
     setCurrentPage(1)
-  }, [statusFilter, debouncedSearchQuery, sortField, sortAsc, viewMode])
+  }, [statusFilter, debouncedSearchQuery, sortField, sortAsc, viewMode, groupMode])
 
   useEffect(() => {
     const loadActions = async () => {
@@ -171,53 +234,35 @@ export function DashboardActionsTab({
             offset,
           })
 
-        let res: ApiResponse<PrioritizedActionsResponse>
         if (viewMode === "grouped") {
-          const combinedItems: DashboardAction[] = []
-          let offset = 0
-          let total = 0
-          let firstResponse: PrioritizedActionsResponse | null = null
-
-          do {
-            const pageRes = await fetchPage(API_PAGE_LIMIT, offset)
-            if (pageRes.error) {
-              throw new Error(pageRes.error)
-            }
-            const pageData = pageRes.data
-            if (!firstResponse) {
-              firstResponse = pageData ?? null
-              total = pageData?.total ?? pageData?.items?.length ?? 0
-            }
-            const pageItems = pageData?.items || []
-            combinedItems.push(...pageItems)
-            offset += pageItems.length
-            if (pageItems.length < API_PAGE_LIMIT) {
-              break
-            }
-          } while (offset < total && offset < GROUPED_VIEW_LIMIT)
-
-          res = {
-            data: {
-              ...(firstResponse ?? {}),
-              items: combinedItems,
-              total,
-            },
-            error: null,
-            status: 200,
+          const groupedRes = await fetchJSON<PrioritizedActionGroupsResponse>(`/projects/${projectId}/actions/prioritized/groups`, {
+            ...requestParams,
+            items_per_group: GROUPED_ITEMS_PER_GROUP,
+            group_by: groupMode,
+          })
+          if (groupedRes.error) {
+            throw new Error(groupedRes.error)
+          }
+          setActions([])
+          setActionGroups(groupedRes.data?.groups || [])
+          setTotalFromServer(groupedRes.data?.total ?? 0)
+          setLatestCompletedJobId(groupedRes.data?.listing_context?.latest_completed_job_id ?? null)
+          if (groupedRes.data?.status_counts) {
+            setStatusCounts(groupedRes.data.status_counts)
           }
         } else {
-          res = await fetchPage(PAGE_SIZE, (currentPage - 1) * PAGE_SIZE)
-        }
-
-        if (res.error) {
-          throw new Error(res.error)
-        }
-        setActions(res.data?.items || [])
-        setTotalFromServer(res.data?.total ?? res.data?.items?.length ?? 0)
-        setLatestCompletedJobId(res.data?.listing_context?.latest_completed_job_id ?? null)
-        // Update counts from response if available
-        if (res.data?.status_counts) {
-          setStatusCounts(res.data.status_counts)
+          const res: ApiResponse<PrioritizedActionsResponse> = await fetchPage(PAGE_SIZE, (currentPage - 1) * PAGE_SIZE)
+          if (res.error) {
+            throw new Error(res.error)
+          }
+          setActions(res.data?.items || [])
+          setActionGroups([])
+          setTotalFromServer(res.data?.total ?? res.data?.items?.length ?? 0)
+          setLatestCompletedJobId(res.data?.listing_context?.latest_completed_job_id ?? null)
+          // Update counts from response if available
+          if (res.data?.status_counts) {
+            setStatusCounts(res.data.status_counts)
+          }
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to load actions")
@@ -227,7 +272,7 @@ export function DashboardActionsTab({
     }
 
     void loadActions()
-  }, [projectId, statusFilter, refreshTrigger, currentPage, debouncedSearchQuery, sortField, sortAsc, scanScope, viewMode])
+  }, [projectId, statusFilter, refreshTrigger, currentPage, debouncedSearchQuery, sortField, sortAsc, scanScope, viewMode, groupMode])
 
   const activeStatusLabel = useMemo(
     () => STATUS_TABS.find((tab) => tab.value === statusFilter)?.label ?? statusFilter,
@@ -245,58 +290,35 @@ export function DashboardActionsTab({
     }
   }, [currentPage, safePage])
 
-  // Group actions by type for the grouped view
-  const groupedActions = useMemo(() => {
-    const groups = new Map<string, DashboardAction[]>()
-    for (const action of filteredActions) {
-      const type = action.type
-      const existing = groups.get(type)
-      if (existing) {
-        existing.push(action)
-      } else {
-        groups.set(type, [action])
-      }
-    }
-    // Preserve server ordering so grouped mode respects the active backend sort.
-    return Array.from(groups.entries())
-  }, [filteredActions])
+  const groupedActions = actionGroups
+  const groupingLabel = groupModeLabel(groupMode)
 
-  const handleBatchApproveGroup = async (type: string) => {
+  const handleBatchApproveGroup = async (group: PrioritizedActionGroup) => {
     if (!onBatchApprove) return
-    const ids = filteredActions
-      .filter((a) => a.type === type && a.status === "PROPOSED")
-      .map((a) => a.id)
+    const ids = reviewableActionIds(group)
     if (ids.length === 0) return
-    setProcessingGroup(type)
+    setProcessingGroup(group.type)
     await onBatchApprove(ids)
     setProcessingGroup(null)
   }
 
-  const handleBatchRejectGroup = async (type: string) => {
+  const handleBatchRejectGroup = async (group: PrioritizedActionGroup) => {
     if (!onBatchReject) return
-    const ids = filteredActions
-      .filter((a) => a.type === type && a.status === "PROPOSED")
-      .map((a) => a.id)
+    const ids = group.proposed_action_ids
     if (ids.length === 0) return
-    setProcessingGroup(type)
+    setProcessingGroup(group.type)
     await onBatchReject(ids)
     setProcessingGroup(null)
   }
 
-  const handleBatchApproveAll = async () => {
-    if (!onBatchApprove) return
-    const ids = filteredActions
-      .filter((a) => a.status === "PROPOSED")
-      .map((a) => a.id)
-    if (ids.length === 0) return
-    setProcessingGroup("__ALL__")
-    await onBatchApprove(ids)
-    setProcessingGroup(null)
-  }
-
   const proposedCount = useMemo(
-    () => filteredActions.filter((a) => a.status === "PROPOSED").length,
-    [filteredActions],
+    () => groupedActions.reduce((sum, group) => sum + reviewableActionIds(group).length, 0),
+    [groupedActions],
+  )
+
+  const proposedCountIsLimited = useMemo(
+    () => groupedActions.some((group) => group.proposed_action_ids_truncated),
+    [groupedActions],
   )
 
   if (error) {
@@ -344,6 +366,7 @@ export function DashboardActionsTab({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="priority_score">Impact score</SelectItem>
+              <SelectItem value="business_value_score">Business value</SelectItem>
               <SelectItem value="clicks">Traffic</SelectItem>
               <SelectItem value="updated_at">Recent updates</SelectItem>
             </SelectContent>
@@ -371,11 +394,22 @@ export function DashboardActionsTab({
               size="icon"
               className="rounded-l-none border-0"
               onClick={() => setViewMode("grouped")}
-              title="Group by type"
+              title={`Group by ${groupingLabel}`}
             >
               <LayoutGrid className="h-4 w-4" />
             </Button>
           </div>
+          {viewMode === "grouped" ? (
+            <Select value={groupMode} onValueChange={(value) => setGroupMode(value as GroupMode)}>
+              <SelectTrigger className="w-44">
+                <SelectValue placeholder="Group by" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="business_outcome">Outcome</SelectItem>
+                <SelectItem value="template">Template</SelectItem>
+              </SelectContent>
+            </Select>
+          ) : null}
         </div>
       </div>
 
@@ -389,26 +423,15 @@ export function DashboardActionsTab({
         </div>
       ) : null}
 
-      {/* Batch approve all banner */}
+      {/* Bulk-review safety banner */}
       {proposedCount > 0 && onBatchApprove && viewMode === "grouped" && (
         <div className="flex items-center justify-between rounded-lg border border-primary/20 bg-primary/5 px-4 py-3">
           <p className="text-sm text-foreground">
             <span className="font-data tabular-nums font-semibold">{proposedCount}</span>{" "}
             action{proposedCount !== 1 ? "s" : ""} pending review
+            {proposedCountIsLimited ? " loaded for bulk review" : ""}
+            <span className="text-muted-foreground"> · approve one concrete action type at a time</span>
           </p>
-          <Button
-            size="sm"
-            className="gap-1.5"
-            disabled={isProcessing}
-            onClick={handleBatchApproveAll}
-          >
-            {processingGroup === "__ALL__" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <CheckCircle2 className="h-3.5 w-3.5" />
-            )}
-            Approve all {proposedCount}
-          </Button>
         </div>
       )}
 
@@ -420,22 +443,31 @@ export function DashboardActionsTab({
             recommendation{(totalFromServer || filteredActions.length) !== 1 ? "s" : ""}{" "}
             {statusFilter !== "ALL" ? `(${activeStatusLabel.toLowerCase()})` : ""}
             {viewMode === "grouped" && groupedActions.length > 0 && (
-              <> &middot; {groupedActions.length} type{groupedActions.length !== 1 ? "s" : ""}</>
+              <> &middot; {groupedActions.length} {groupingLabel}{groupedActions.length !== 1 ? "s" : ""}</>
             )}
             {scanScope === "latest_completed" && latestCompletedJobId ? (
               <> &middot; latest scan {latestCompletedJobId.slice(0, 8)}</>
             ) : null}
-            {viewMode === "grouped" ? <> &middot; grouped across filtered results</> : null}
+            {viewMode === "grouped" ? (
+              <> &middot; grouped by {groupingLabel}</>
+            ) : null}
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {viewMode === "grouped" && groupedActions.some((group) => group.items_truncated) ? (
+            <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50/50 px-4 py-3 text-xs text-blue-900">
+              Grouped view shows the top{" "}
+              <span className="font-data tabular-nums">{GROUPED_ITEMS_PER_GROUP}</span>{" "}
+              recommendations inside large groups. Switch to list view or refine filters to review every item.
+            </div>
+          ) : null}
           {loading ? (
             <div className="space-y-3">
               {[...Array(6)].map((_, i) => (
                 <Skeleton key={i} className="h-16 w-full rounded-lg" />
               ))}
             </div>
-          ) : filteredActions.length === 0 ? (
+          ) : (viewMode === "grouped" ? groupedActions.length === 0 : filteredActions.length === 0) ? (
             <AppEmptyState
               icon={Zap}
               title="No recommendations found"
@@ -462,14 +494,21 @@ export function DashboardActionsTab({
           ) : (
             /* ─── Grouped view ─────────────────────────── */
             <div className="space-y-4">
-              {groupedActions.map(([type, groupActions]) => {
-                const proposedInGroup = groupActions.filter((a) => a.status === "PROPOSED").length
+              {groupedActions.map((group) => {
+                const type = group.type
+                const groupActions = group.items
+                const proposedInGroup = reviewableActionIds(group).length
+                const manualOnlyInGroup = Math.max((group.proposed_count || 0) - proposedInGroup, 0)
+                const reviewableTypes = reviewableActionTypeEntries(group)
+                const canApproveGroup =
+                  proposedInGroup > 0 && reviewableTypes.length === 1 && !group.proposed_action_ids_truncated
+                const actionTypeSummary = actionTypeCountLabel(reviewableTypes)
                 const isGroupProcessing = processingGroup === type
                 const isExpanded = expandedGroups.has(type)
                 const PREVIEW_COUNT = 3
                 const hasMore = groupActions.length > PREVIEW_COUNT
                 const visibleActions = isExpanded ? groupActions : groupActions.slice(0, PREVIEW_COUNT)
-                const hiddenCount = groupActions.length - PREVIEW_COUNT
+                const hiddenCount = Math.max(group.total - PREVIEW_COUNT, 0)
 
                 const toggleExpand = () => {
                   setExpandedGroups((prev) => {
@@ -488,13 +527,21 @@ export function DashboardActionsTab({
                     {/* Group header */}
                     <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/30 px-4 py-3">
                       <div className="flex items-center gap-3">
-                        <Badge variant="outline" className="text-xs font-medium">
-                          {formatActionType(type)}
-                        </Badge>
+                          <Badge variant="outline" className="text-xs font-medium">
+                            {groupDisplayLabel(group)}
+                          </Badge>
+                        {group.group_by === "template" ? (
+                          <Badge variant="secondary" className="text-xs">
+                            Template group
+                          </Badge>
+                        ) : null}
                         <span className="text-sm text-muted-foreground">
-                          <span className="font-data tabular-nums font-medium text-foreground">{groupActions.length}</span>{" "}
-                          action{groupActions.length !== 1 ? "s" : ""}
+                          <span className="font-data tabular-nums font-medium text-foreground">{group.total}</span>{" "}
+                          action{group.total !== 1 ? "s" : ""}
                         </span>
+                        {actionTypeSummary ? (
+                          <span className="text-xs text-muted-foreground">{actionTypeSummary}</span>
+                        ) : null}
                       </div>
 
                       <div className="flex items-center gap-2">
@@ -502,20 +549,28 @@ export function DashboardActionsTab({
                           <>
                             <span className="text-xs text-muted-foreground">
                               {proposedInGroup} to review
+                              {manualOnlyInGroup > 0 ? ` · ${manualOnlyInGroup} manual-only` : ""}
                             </span>
                             <Button
                               variant="outline"
                               size="sm"
                               className="h-7 gap-1 text-xs text-green-700 border-green-200 hover:bg-green-50 dark:text-green-400 dark:border-green-800 dark:hover:bg-green-950"
-                              disabled={isProcessing}
-                              onClick={() => handleBatchApproveGroup(type)}
+                              disabled={isProcessing || !canApproveGroup}
+                              onClick={() => handleBatchApproveGroup(group)}
+                              title={
+                                canApproveGroup
+                                  ? undefined
+                                  : group.proposed_action_ids_truncated
+                                    ? "Refine the group before approving a large batch"
+                                    : "Mixed action types must be reviewed separately"
+                              }
                             >
                               {isGroupProcessing && processingGroup === type ? (
                                 <Loader2 className="h-3 w-3 animate-spin" />
                               ) : (
                                 <CheckCircle2 className="h-3 w-3" />
                               )}
-                              Approve all
+                              {canApproveGroup ? `Approve ${formatActionType(reviewableTypes[0][0])}` : "Review by type"}
                             </Button>
                             {onBatchReject && (
                               <Button
@@ -523,7 +578,7 @@ export function DashboardActionsTab({
                                 size="sm"
                                 className="h-7 gap-1 text-xs text-red-700 border-red-200 hover:bg-red-50 dark:text-red-400 dark:border-red-800 dark:hover:bg-red-950"
                                 disabled={isProcessing}
-                                onClick={() => handleBatchRejectGroup(type)}
+                                onClick={() => handleBatchRejectGroup(group)}
                               >
                                 <XCircle className="h-3 w-3" />
                                 Reject all
@@ -559,7 +614,11 @@ export function DashboardActionsTab({
                         ) : (
                           <>
                             <ChevronDown className="h-4 w-4" />
-                            Show all {groupActions.length} ({hiddenCount} more)
+                            {group.items_truncated ? (
+                              <>Show top {groupActions.length} of {group.total} ({hiddenCount} more)</>
+                            ) : (
+                              <>Show all {group.total} ({hiddenCount} more)</>
+                            )}
                           </>
                         )}
                       </button>
@@ -586,6 +645,31 @@ function ActionRow({
   onActionClick?: (action: DashboardAction) => void
   compact?: boolean
 }) {
+  const business = action.business_context
+  const businessScore = action.business_value_score ?? business?.impact?.score_0_100 ?? action.priority_score
+  const automation = automationLabel(action.automation_level || business?.action_plan?.automation_level)
+  const confidence = confidenceLabel(action.confidence_level)
+  const risk = action.risk_level || business?.safety?.risk_level
+  const kpi = business?.follow_up?.metric_to_monitor || business?.impact?.kpi
+  const estimatedClicks = business?.impact?.estimated_click_uplift_month
+  const noGscMode = Boolean(business?.no_gsc_mode)
+  const actionLabel = formatActionType(action.type)
+  const specificSummary =
+    action.value_summary && action.value_summary !== actionLabel ? action.value_summary : null
+  const contextTitle = business?.title && business.title !== actionLabel ? business.title : null
+  const supportingReason =
+    specificSummary ||
+    action.problem_summary ||
+    action.rationale ||
+    business?.user_problem ||
+    business?.business_reason ||
+    contextTitle
+  const hasGscMetrics = Boolean(
+    action.gsc_metrics?.clicks != null ||
+      action.gsc_metrics?.impressions != null ||
+      action.gsc_metrics?.position != null,
+  )
+
   return (
     <button
       onClick={() => onActionClick?.(action)}
@@ -594,18 +678,16 @@ function ActionRow({
       }`}
     >
       <div
-        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border font-data text-sm font-bold tabular-nums ${priorityColor(action.priority_score)}`}
+        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border font-data text-sm font-bold tabular-nums ${priorityColor(businessScore)}`}
       >
-        {action.priority_score}
+        {businessScore.toFixed(0)}
       </div>
 
       <div className="min-w-0 flex-1">
         <div className="mb-1 flex flex-wrap items-center gap-2">
-          {!compact && (
-            <Badge variant="outline" className="shrink-0 text-xs">
-              {formatActionType(action.type)}
-            </Badge>
-          )}
+          <Badge variant="outline" className="shrink-0 text-xs">
+            {actionLabel}
+          </Badge>
           {action.source === "geo_analyzer" ? (
             <Badge variant="secondary" className="shrink-0 text-[10px] uppercase tracking-wide">
               GEO
@@ -624,25 +706,67 @@ function ActionRow({
               Re-audit
             </Badge>
           ) : null}
+          {automation ? (
+            <Badge variant="outline" className="shrink-0 text-[10px] uppercase tracking-wide">
+              {automation}
+            </Badge>
+          ) : null}
+          {confidence ? (
+            <Badge
+              variant="outline"
+              className={`shrink-0 text-[10px] uppercase tracking-wide ${confidenceColor(action.confidence_level)}`}
+              title={action.confidence_reason || undefined}
+            >
+              {confidence}
+            </Badge>
+          ) : null}
+          {risk ? (
+            <Badge variant="outline" className={`shrink-0 text-[10px] uppercase tracking-wide ${riskColor(risk)}`}>
+              {risk} risk
+            </Badge>
+          ) : null}
         </div>
+        <p className="mb-0.5 line-clamp-1 text-sm font-semibold text-foreground">{actionLabel}</p>
         <p className="truncate font-mono text-sm text-muted-foreground">{action.url.replace(/^https?:\/\//, "")}</p>
-        {(action.problem_summary || action.rationale) ? <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">{action.problem_summary || action.rationale}</p> : null}
+        {supportingReason ? (
+          <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">
+            {supportingReason}
+          </p>
+        ) : null}
+        <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-muted-foreground">
+          {estimatedClicks !== undefined ? (
+            <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700">
+              Est. +{estimatedClicks.toLocaleString()} clicks/28d
+            </span>
+          ) : noGscMode ? (
+            <span className="rounded-full bg-blue-50 px-2 py-0.5 font-medium text-blue-700">
+              Connect GSC to estimate clicks
+            </span>
+          ) : null}
+          {kpi ? (
+            <span className="rounded-full bg-muted px-2 py-0.5">
+              KPI: {kpi}
+            </span>
+          ) : null}
+        </div>
       </div>
 
-      <div className="hidden shrink-0 items-center gap-6 text-sm md:flex">
-        <div className="text-right w-16">
-          <p className="font-data font-semibold tabular-nums">{action.gsc_metrics?.clicks?.toLocaleString() || "--"}</p>
-          <p className="text-[10px] uppercase text-muted-foreground">Clicks</p>
+      {hasGscMetrics ? (
+        <div className="hidden shrink-0 items-center gap-6 text-sm md:flex">
+          <div className="w-16 text-right">
+            <p className="font-data font-semibold tabular-nums">{action.gsc_metrics?.clicks?.toLocaleString() || "--"}</p>
+            <p className="text-[10px] uppercase text-muted-foreground">Clicks</p>
+          </div>
+          <div className="w-16 text-right">
+            <p className="font-data font-semibold tabular-nums">{action.gsc_metrics?.impressions?.toLocaleString() || "--"}</p>
+            <p className="text-[10px] uppercase text-muted-foreground">Impr.</p>
+          </div>
+          <div className="w-16 text-right">
+            <p className="font-data font-semibold tabular-nums">{action.gsc_metrics?.position?.toFixed(1) || "--"}</p>
+            <p className="text-[10px] uppercase text-muted-foreground">Pos.</p>
+          </div>
         </div>
-        <div className="text-right w-16">
-          <p className="font-data font-semibold tabular-nums">{action.gsc_metrics?.impressions?.toLocaleString() || "--"}</p>
-          <p className="text-[10px] uppercase text-muted-foreground">Impr.</p>
-        </div>
-        <div className="text-right w-16">
-          <p className="font-data font-semibold tabular-nums">{action.gsc_metrics?.position?.toFixed(1) || "--"}</p>
-          <p className="text-[10px] uppercase text-muted-foreground">Pos.</p>
-        </div>
-      </div>
+      ) : null}
     </button>
   )
 }

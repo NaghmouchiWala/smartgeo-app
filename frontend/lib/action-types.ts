@@ -4,7 +4,20 @@ export type WritePolicyMode = "auto_safe" | "companion_enhanced" | "manual_revie
 export type RecommendationConfidence = "HIGH" | "MEDIUM" | "LOW"
 export type PageType = "product" | "category" | "article" | "guide" | "support" | "landing" | "utility" | "other"
 export type TitleChangeClass = "cleanup_only" | "compression" | "semantic_enrichment" | "query_alignment" | "llm_assisted"
-export type PrioritizedActionSortField = "priority_score" | "updated_at" | "clicks"
+export type BusinessOutcome =
+  | "crawl_indexing"
+  | "seo_clicks"
+  | "product_category_growth"
+  | "image_accessibility"
+  | "ai_citation_readiness"
+  | "internal_linking"
+  | "structured_data_quality"
+  | "template_impact"
+export type AutomationLevel = "auto_publish_safe" | "needs_review" | "manual_only"
+export type ConfidenceLevel = "DIAGNOSTIC" | "REVIEW_READY" | "AUTO_DRAFT" | "AUTO_PUBLISH_ELIGIBLE"
+export type BusinessRiskLevel = "low" | "medium" | "high"
+export type PrioritizedActionGroupBy = "type" | "business_outcome" | "template"
+export type PrioritizedActionSortField = "priority_score" | "business_value_score" | "updated_at" | "clicks"
 export type PrioritizedActionSortDir = "asc" | "desc"
 export type PrioritizedActionScanScope = "latest_completed" | "all_current"
 
@@ -60,6 +73,48 @@ export interface ActionPayload {
   jsonld?: Record<string, unknown>
 }
 
+export interface BusinessContext {
+  version?: string
+  channel?: "seo" | "geo" | "seo_geo" | "technical" | "commerce"
+  outcome?: BusinessOutcome
+  category?: string
+  grouping_scope?: "url" | "template" | "site" | "query_cluster" | "page_cluster"
+  template_fingerprint?: string
+  template_group_key?: string
+  business_fingerprint?: string
+  title?: string
+  user_problem?: string
+  business_reason?: string
+  evidence?: Record<string, unknown>
+  impact?: {
+    score_0_100?: number
+    confidence?: "low" | "medium" | "high"
+    qualitative_label?: "low" | "medium" | "high"
+    estimated_click_uplift_month?: number
+    kpi?: string
+  }
+  action_plan?: {
+    action_type?: string
+    proposed_change_summary?: string
+    automation_level?: AutomationLevel
+  }
+  safety?: {
+    snapshot_reliable?: boolean
+    page_type_reliable?: boolean
+    content_visible_match?: boolean
+    cms_publish_eligible?: boolean
+    risk_level?: BusinessRiskLevel
+    blockers?: string[]
+  }
+  baseline?: Record<string, unknown>
+  follow_up?: {
+    validation_method?: string
+    metric_to_monitor?: string
+    expected_delay_days?: number | null
+  }
+  no_gsc_mode?: boolean
+}
+
 export interface DashboardAction {
   id: string
   page_id: string
@@ -68,6 +123,17 @@ export interface DashboardAction {
   type: string
   status: ActionStatus
   priority_score: number
+  business_value_score?: number
+  business_context?: BusinessContext
+  business_fingerprint?: string
+  template_fingerprint?: string
+  template_group_key?: string
+  confidence_level?: ConfidenceLevel
+  confidence_reason?: string
+  measurement_status?: "pending" | "validated" | "neutral" | "regressed" | "inconclusive"
+  measurement_verdict?: "pending" | "validated" | "neutral" | "regressed" | "inconclusive"
+  automation_level?: AutomationLevel
+  risk_level?: BusinessRiskLevel
   gsc_metrics?: ActionGscMetrics
   updated_at: string
   created_at: string
@@ -102,6 +168,39 @@ export interface PrioritizedActionsResponse {
   total?: number
   limit?: number
   offset?: number
+  status_counts?: Record<string, number>
+  sorted_by?: PrioritizedActionSortField
+  sort_dir?: PrioritizedActionSortDir
+  search?: string | null
+  scan_scope?: PrioritizedActionScanScope
+  listing_context?: {
+    latest_completed_job_id?: string | null
+    latest_completed_job_finished_at?: string | null
+    scan_scope?: PrioritizedActionScanScope
+  }
+}
+
+export interface PrioritizedActionGroup {
+  type: string
+  group_by?: PrioritizedActionGroupBy
+  group_label?: string | null
+  total: number
+  proposed_count: number
+  reviewable_count?: number
+  items: DashboardAction[]
+  items_truncated?: boolean
+  proposed_action_ids: string[]
+  reviewable_action_ids?: string[]
+  proposed_action_ids_truncated?: boolean
+  action_type_counts?: Record<string, number>
+  reviewable_action_type_counts?: Record<string, number>
+}
+
+export interface PrioritizedActionGroupsResponse {
+  groups: PrioritizedActionGroup[]
+  total?: number
+  group_count?: number
+  items_per_group?: number
   status_counts?: Record<string, number>
   sorted_by?: PrioritizedActionSortField
   sort_dir?: PrioritizedActionSortDir

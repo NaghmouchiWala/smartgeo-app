@@ -37,6 +37,13 @@ describe("DashboardOverviewTab", () => {
               total_impressions: 900,
               avg_priority_score: 67,
             },
+            recommendation_metrics: {
+              pending_actions: 12,
+              approved_actions: 4,
+              applied_actions: 6,
+              avg_priority_score: 67,
+              ready_to_publish_actions: 2,
+            },
             traffic_trend: [],
             issues_by_type: [{ type: "UPDATE_TITLE", count: 8 }],
             quick_wins: [],
@@ -80,5 +87,10 @@ describe("DashboardOverviewTab", () => {
       "/projects/project-1/actions/prioritized",
       expect.objectContaining({ limit: 2000 }),
     )
+
+    await waitFor(() => {
+      expect(document.body).toHaveTextContent("Eligible for one-click publish")
+      expect(document.body).toHaveTextContent("2")
+    })
   })
 })

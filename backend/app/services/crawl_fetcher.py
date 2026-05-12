@@ -296,15 +296,56 @@ class CrawlFetcher:
                 result.error_code,
             )
             try:
-                curl_headers = get_navigation_headers(
-                    self._profile, result.url_fetched, referer=None,
-                )
-                status, html, resp_hdrs = await _curl_fetcher.fetch(
-                    result.url_fetched,
-                    headers=curl_headers,
-                    timeout=MAX_FETCH_TIMEOUT_SECONDS,
-                )
-                ct = (resp_hdrs.get("content-type") or "").lower()
+                curl_url = result.url_fetched
+                html = ""
+                resp_hdrs: dict[str, object] = {}
+                status = 0
+                for _redirect_idx in range(MAX_REDIRECTS + 1):
+                    try:
+                        assert_safe_public_http_url(curl_url)
+                    except ValueError as exc:
+                        result.error_code = "SSRF_BLOCKED"
+                        result.error_detail = str(exc)
+                        break
+
+                    parsed = urlparse(curl_url)
+                    host = parsed.hostname or ""
+                    if not is_host_in_scope(host, allowed_hosts, allow_subdomains):
+                        result.error_code = "OUT_OF_SCOPE_DOMAIN"
+                        result.error_detail = f"host={host}"
+                        break
+
+                    if respect_robots:
+                        allowed, robots_err = await self._is_allowed_by_robots(url=curl_url)
+                        if not allowed:
+                            result.error_code = "ROBOTS_DISALLOW"
+                            break
+                        if robots_err:
+                            logger.info("robots fail-open for curl_cffi %s: %s", curl_url, robots_err)
+
+                    curl_headers = get_navigation_headers(
+                        self._profile,
+                        curl_url,
+                        referer=None if _redirect_idx == 0 else result.url_fetched,
+                    )
+                    status, html, resp_hdrs = await _curl_fetcher.fetch(
+                        curl_url,
+                        headers=curl_headers,
+                        timeout=MAX_FETCH_TIMEOUT_SECONDS,
+                    )
+                    if status in (301, 302, 303, 307, 308):
+                        location = str(resp_hdrs.get("location") or resp_hdrs.get("Location") or "")
+                        if not location:
+                            result.error_code = "REDIRECT_WITHOUT_LOCATION"
+                            break
+                        curl_url = urljoin(curl_url, location)
+                        continue
+                    result.url_fetched = curl_url
+                    break
+                else:
+                    result.error_code = "TOO_MANY_REDIRECTS"
+
+                ct = str(resp_hdrs.get("content-type") or resp_hdrs.get("Content-Type") or "").lower()
                 # Accept HTML even without a proper content-type header:
                 # some WAFs / servers return HTML with text/plain, empty,
                 # or missing content-type.
@@ -333,7 +374,8 @@ class CrawlFetcher:
                         result.url_fetched,
                         status,
                     )
-                    result.error_code = BLOCKED_BY_WAF
+                    if result.error_code in _CURL_TRIGGER_CODES:
+                        result.error_code = BLOCKED_BY_WAF
             except Exception as exc:  # noqa: BLE001
                 logger.warning("L2 curl_cffi error for %s: %s", result.url_fetched, exc)
                 result.error_code = BLOCKED_BY_WAF
@@ -351,7 +393,11 @@ class CrawlFetcher:
                     len(result.html),
                 )
                 try:
-                    pw_status, pw_html = await _playwright_fetcher.fetch(result.url_fetched)
+                    pw_status, pw_html = await _playwright_fetcher.fetch(
+                        result.url_fetched,
+                        allowed_hosts=allowed_hosts,
+                        allow_subdomains=allow_subdomains,
+                    )
                     if pw_status >= 200 and pw_html and not _is_thin_html(pw_html):
                         result = FetchResult(
                             state="FETCHED",

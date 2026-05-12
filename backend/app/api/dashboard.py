@@ -10,6 +10,7 @@ from app.services.actions import (
     STATUS_APPROVED,
     STATUS_PROPOSED,
     STATUS_REJECTED,
+    build_prioritized_action_groups_payload,
     build_prioritized_actions_payload,
 )
 from app.services.auth import get_current_user
@@ -32,7 +33,7 @@ from app.services.serializers import isoify
 router = APIRouter(prefix="/projects/{project_id}", tags=["dashboard"])
 _ALLOWED_STATUSES = {STATUS_PROPOSED, STATUS_APPROVED, STATUS_REJECTED, STATUS_APPLIED}
 _ALLOWED_STATUS_QUERY = _ALLOWED_STATUSES | {"ALL"}
-_ALLOWED_SORT_FIELDS = {"priority_score", "updated_at", "clicks"}
+_ALLOWED_SORT_FIELDS = {"priority_score", "business_value_score", "updated_at", "clicks"}
 _ALLOWED_SORT_DIRS = {"asc", "desc"}
 _ALLOWED_SCAN_SCOPES = {SCAN_SCOPE_LATEST_COMPLETED, SCAN_SCOPE_ALL_CURRENT}
 
@@ -45,6 +46,7 @@ def project_prioritized_actions(
     offset: int = Query(default=0, ge=0),
     search: str | None = Query(default=None, max_length=200),
     action_type: str | None = Query(default=None, max_length=120),
+    business_outcome: str | None = Query(default=None, max_length=80),
     sort_by: str = Query(default="priority_score"),
     sort_dir: str = Query(default="desc"),
     scan_scope: str = Query(default=SCAN_SCOPE_LATEST_COMPLETED),
@@ -69,9 +71,48 @@ def project_prioritized_actions(
         offset=offset,
         search=search,
         action_type=action_type,
+        business_outcome=business_outcome,
         sort_by=sort_by,
         sort_dir=sort_dir,
         scan_scope=scan_scope,
+        include_status_counts=True,
+    )
+    return isoify(payload)
+
+
+@router.get("/actions/prioritized/groups")
+def project_prioritized_action_groups(
+    project_id: str,
+    status: str | None = Query(default=None, description="Filter by status (default: PROPOSED, use ALL for all statuses)"),
+    search: str | None = Query(default=None, max_length=200),
+    sort_by: str = Query(default="priority_score"),
+    sort_dir: str = Query(default="desc"),
+    scan_scope: str = Query(default=SCAN_SCOPE_LATEST_COMPLETED),
+    items_per_group: int = Query(default=50, ge=1, le=100),
+    group_by: str = Query(default="business_outcome", pattern="^(type|business_outcome|template)$"),
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+
+    if status and status not in _ALLOWED_STATUS_QUERY:
+        raise HTTPException(status_code=422, detail="Invalid status")
+    if sort_by not in _ALLOWED_SORT_FIELDS:
+        raise HTTPException(status_code=422, detail="Invalid sort_by")
+    if sort_dir not in _ALLOWED_SORT_DIRS:
+        raise HTTPException(status_code=422, detail="Invalid sort_dir")
+    if scan_scope not in _ALLOWED_SCAN_SCOPES:
+        raise HTTPException(status_code=422, detail="Invalid scan_scope")
+
+    payload = build_prioritized_action_groups_payload(
+        project_id=project_id,
+        status=status,
+        search=search,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        scan_scope=scan_scope,
+        items_per_group=items_per_group,
+        group_by=group_by,
         include_status_counts=True,
     )
     return isoify(payload)

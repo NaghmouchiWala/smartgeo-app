@@ -178,12 +178,53 @@ def test_add_alt_text_respects_payload_support_mode():
     assert safe["safe"] is True
 
 
-def test_non_wordpress_defaults_to_manual_review_until_explicit_support_exists():
+def test_shopify_title_policy_is_auto_safe_for_products():
     policy = resolve_action_write_policy(
         action={"type": "UPDATE_TITLE"},
         cms_type="shopify",
         resource_type="product",
         cms_connection={"cms_type": "shopify", "seo_provider": "unknown"},
+    )
+
+    assert policy["mode"] == AUTO_SAFE
+    assert policy["safe"] is True
+    assert policy["write_target"] == "shopify_title"
+    assert policy["applies_to_visible_content"] is True
+
+
+def test_shopify_meta_description_policy_uses_dedicated_seo_field():
+    policy = resolve_action_write_policy(
+        action={"type": "UPDATE_META_DESCRIPTION"},
+        cms_type="shopify",
+        resource_type="product",
+        cms_connection={"cms_type": "shopify", "seo_provider": "unknown"},
+    )
+
+    assert policy["mode"] == AUTO_SAFE
+    assert policy["safe"] is True
+    assert policy["write_target"] == "shopify_metafields_global_description_tag"
+    assert policy["applies_to_visible_content"] is False
+
+
+def test_shopify_alt_text_stays_manual_review():
+    policy = resolve_action_write_policy(
+        action={"type": "ADD_ALT_TEXT", "payload": {"manual_only": True}},
+        cms_type="shopify",
+        resource_type="product",
+        cms_connection={"cms_type": "shopify", "seo_provider": "unknown"},
+    )
+
+    assert policy["mode"] == MANUAL_REVIEW
+    assert policy["safe"] is False
+    assert policy["write_target"] == "manual_only"
+
+
+def test_unsupported_cms_defaults_to_manual_review():
+    policy = resolve_action_write_policy(
+        action={"type": "UPDATE_TITLE"},
+        cms_type="prestashop",
+        resource_type="product",
+        cms_connection={"cms_type": "prestashop", "seo_provider": "unknown"},
     )
 
     assert policy["mode"] == MANUAL_REVIEW

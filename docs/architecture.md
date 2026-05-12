@@ -1,37 +1,40 @@
 # SmartGEO Architecture
 
-Updated for the current repository state in April 2026.
+This document describes the current architecture of SmartGEO as implemented in the repository.
 
-## Overview
+## System Overview
 
-SmartGEO is a multi-tenant SEO and GEO automation platform built around:
+SmartGEO is a multi-tenant SEO/GEO platform with four main layers:
 
-- a FastAPI backend in `backend/`
-- a Next.js frontend in `frontend/`
-- MongoDB for product data and execution history
-- Redis for rate limiting and crawl resilience
-- optional external integrations such as Google Search Console and CMS providers
+1. Frontend dashboard in `frontend/`
+2. FastAPI backend in `backend/`
+3. MongoDB and Redis infrastructure
+4. External integrations: Google Search Console, CMS providers, browser collector and WordPress Companion
 
-The product flow is no longer limited to the old Sprint 4/5 scope. The running code now covers onboarding, crawl jobs, SEO extraction, audits, GEO signals, CMS connections, and controlled execution workflows.
+The core product flow is:
 
-## System Layout
+```text
+project onboarding
+-> crawl job / quick scan
+-> page snapshot and feature extraction
+-> snapshot quality and page type validation
+-> audit issues and action candidates
+-> recommendation gate
+-> business_context enrichment
+-> dashboard review
+-> optional CMS preview / dry-run / apply / schedule / rollback
+```
 
-### Frontend
+## Frontend
 
-Main frontend entrypoints:
+Entry points:
 
 - `frontend/app/layout.tsx`
 - `frontend/app/page.tsx`
 - `frontend/app/dashboard/page.tsx`
 - `frontend/components/dashboard-content.tsx`
 
-The frontend is mostly client-side and stores session state in `localStorage`:
-
-- `seo_token`
-- `seo_user`
-- `seo_project_id`
-
-Key product routes:
+Important product routes:
 
 - `/`
 - `/login`
@@ -40,33 +43,54 @@ Key product routes:
 - `/dashboard`
 - `/contact`
 
-The dashboard shell orchestrates these sections:
+The current frontend stores auth and project session state in `localStorage`:
+
+- `seo_token`
+- `seo_user`
+- `seo_project_id`
+
+This is acceptable for the current demo/early product profile, but production auth hardening should move toward secure cookie/session handling later.
+
+Dashboard sections:
 
 - Summary
 - Recommendations
-- Site Issues
 - Performance
 - AI Visibility
+- Site Issues
 - Pages
 - Site Scan
 - Connections
 - Publish
 
-### Backend
+Important frontend modules:
 
-Main backend entrypoint:
+- `frontend/lib/api-client.ts`
+- `frontend/lib/auth.ts`
+- `frontend/lib/action-types.ts`
+- `frontend/lib/crawl-api.ts`
+- `frontend/lib/crawl-types.ts`
+- `frontend/lib/geo-api.ts`
+- `frontend/lib/connections-api.ts`
+- `frontend/lib/executions-api.ts`
+
+## Backend
+
+Backend entry point:
 
 - `backend/app/main.py`
 
-At startup the backend:
+Startup responsibilities:
 
-- loads environment variables
-- ensures Mongo indexes
-- cleans zombie executions
-- cleans stale crawl jobs
-- initializes Redis if available
-- starts the crawl worker in an isolated thread
-- starts the schedule runner
+- load environment configuration
+- ensure MongoDB indexes
+- clean zombie executions
+- mark stale crawl jobs as failed
+- initialize Redis-backed rate limiting when available
+- start the crawl worker
+- start the schedule runner
+- start the GSC sync worker
+- start the measurement worker
 
 Primary API modules:
 
@@ -86,98 +110,132 @@ Primary API modules:
 - `backend/app/api/executions.py`
 - `backend/app/api/collector.py`
 
-### Data and Infra
+## Crawl Pipeline
 
-- MongoDB 7 stores users, projects, pages, features, audits, actions, crawl jobs, GEO signals, connections, and execution history.
-- Redis backs rate limiting and the crawl circuit breaker, with local fallbacks when unavailable.
-- Local infrastructure lives in `docker-compose.yml`.
-- An internal-network variant for infra-only deployments lives in `docker-compose.prod.yml`.
-
-## Product Flows
-
-### 1. Auth and project isolation
-
-Auth is JWT-based:
-
-- `POST /auth/signup`
-- `POST /auth/login`
-- `GET /auth/me`
-
-Project ownership is enforced server-side. Most product data flows are scoped by `project_id`, and access is checked through project ownership before returning data.
+Deep crawl is queue-based.
 
 Relevant files:
 
-- `backend/app/services/auth.py`
-- `backend/app/services/projects.py`
-- `backend/app/api/deps.py`
-
-### 2. Onboarding and quick scan
-
-The onboarding flow creates a project, stores the selected `project_id` on the frontend, then starts a quick scan:
-
-- `POST /projects`
-- `POST /projects/{project_id}/quick-scan`
-- `GET /projects/{project_id}/onboarding-status`
-
-Quick scan is intentionally optimized for fast UX. It does not run the full heavy GEO pipeline on every page.
-
-Relevant files:
-
-- `frontend/app/onboarding/page.tsx`
-- `backend/app/api/onboarding.py`
-- `backend/app/services/onboarding.py`
-
-### 3. Crawl pipeline
-
-Deep crawl runs through a queue and worker model:
-
-- job creation and status in `backend/app/api/crawl_jobs.py`
-- job orchestration in `backend/app/services/crawl_jobs.py`
-- queue persistence in `backend/app/services/crawl_queue.py`
-- worker loop in `backend/app/services/crawl_worker.py`
-
-Fetch strategy is layered:
-
-1. `httpx`
-2. `curl_cffi` fallback
-3. Playwright JS-render fallback
-
-Relevant files:
-
+- `backend/app/services/crawl_jobs.py`
+- `backend/app/services/crawl_queue.py`
+- `backend/app/services/crawl_worker.py`
 - `backend/app/services/crawl_fetcher.py`
 - `backend/app/services/_curl_fetcher.py`
 - `backend/app/services/_playwright_fetcher.py`
 - `backend/app/services/crawl_circuit_breaker.py`
 
-### 4. SEO extraction, audits, and recommendations
+Fetch layers:
 
-For crawled pages, the platform can:
+1. `httpx`
+2. `curl_cffi` fallback for stricter TLS/anti-bot behavior
+3. Playwright fallback when JavaScript rendering is required and available
 
-- persist page snapshots
-- extract technical SEO signals
-- compute audit issues and scores
-- generate action payloads
-- score and prioritize recommendations
+Discovery modes:
+
+- `HYBRID`: sitemap plus crawl discovery, with crawl discovery budget enforced.
+- `REAL_CRAWL_FIRST`: starts from the seed URL, follows discovered links first, then fills remaining budget from sitemap candidates.
+
+Crawl statistics include:
+
+- `sitemap_queued`
+- `crawl_queued`
+- `sitemap_audited`
+- `crawl_audited`
+- `both_sources_audited`
+- `sitemap_noise_rejected`
+- `unreliable_snapshots`
+- `error_snapshots`
+- `action_suppressed_reasons`
+
+Non-HTML sitemap noise such as images, PDFs, fonts, videos and archives is rejected before it consumes crawl budget.
+
+## Snapshot Quality
+
+Snapshot quality is evaluated before structural audit issues and recommendations are surfaced.
+
+Relevant file:
+
+- `backend/app/services/snapshot_quality.py`
+
+Signals include:
+
+- core SEO signal count
+- thin HTML detection
+- gibberish/binary-like text detection
+- render-required state
+- WAF/CDN/captcha/error-page patterns
+- `html_sha256`
+- fetch backend
+
+If a snapshot is unreliable, SmartGEO suppresses structural SEO/GEO recommendations from that snapshot. Site-wide crawl failures are converted into a crawl/access diagnostic instead of content recommendations.
+
+## Page Type Inference
+
+Relevant file:
+
+- `backend/app/services/page_type_inference.py`
+
+The inference layer prefers specific types over generic ones:
+
+- Product
+- Article / BlogPosting / NewsArticle / TechnicalArticle
+- FAQPage
+- HowTo
+- category and support patterns
+- utility/account/cart/checkout/search/auth/vendor paths
+
+Generic `WebPage` no longer outranks a specific JSON-LD type such as `Product`.
+
+Persisted page type fields are used across audits, actions, pages and dashboard views:
+
+- `page_type`
+- `page_type_source`
+- `page_type_confirmed`
+- `page_type_confidence`
+
+## Audit and Recommendation Pipeline
 
 Relevant files:
 
-- `backend/app/services/pages.py`
 - `backend/app/services/extractors/html_seo.py`
 - `backend/app/services/audit_rules.py`
 - `backend/app/services/audit_engine.py`
+- `backend/app/services/recommendation_gate.py`
 - `backend/app/services/action_payloads.py`
 - `backend/app/services/actions.py`
+- `backend/app/services/business_context.py`
+- `backend/app/services/template_detection.py`
+- `backend/app/services/confidence_engine.py`
 - `backend/app/services/priority_scorer.py`
 
-### 5. GEO and NLP pipeline
+Pipeline stages:
 
-The GEO stack extends the classic SEO flow with:
+1. HTML and metadata extraction
+2. snapshot-quality evaluation
+3. page-type inference
+4. audit issue generation
+5. action payload generation
+6. quality gate
+7. business-context enrichment
+8. template fingerprint/group-key assignment
+9. dynamic confidence enrichment
+10. write-policy enrichment
+11. prioritization and dashboard grouping
 
-- NLP analysis
-- embeddings
-- prompt testing
-- GEO scoring
-- GEO action generation
+The action contract remains backward compatible, but actions now include business fields:
+
+- `business_context`
+- `business_fingerprint`
+- `business_value_score`
+- `automation_level`
+- `risk_level`
+- `template_fingerprint`
+- `template_group_key`
+- `confidence_level`
+
+For the business recommendation contract, see `docs/recommendation-engine.md`.
+
+## GEO and AI Visibility
 
 Relevant files:
 
@@ -189,41 +247,61 @@ Relevant files:
 - `backend/app/services/geo_action_generator.py`
 - `backend/app/services/geo_llm_actions.py`
 
-### 6. Connections and execution
+The GEO layer is intentionally grounded in crawlable, visible page evidence. It should not promise AI Overview or AI citation inclusion. The product language is "readiness", "clarity", "structure" and "crawl/access policy", not guaranteed AI placement.
 
-External connection surfaces:
-
-- Google Search Console OAuth and sync
-- CMS connections for WordPress, Shopify, and PrestaShop
-- CMS page mappings and previews
-
-Execution workflow:
-
-- dry-run
-- impact estimate
-- apply now
-- schedule
-- rollback
-- timeline/history
+## GSC and Search Visibility
 
 Relevant files:
 
 - `backend/app/api/google_auth.py`
+- `backend/app/api/gsc.py`
 - `backend/app/services/google_oauth.py`
 - `backend/app/services/gsc_sync.py`
+- `backend/app/services/gsc_sync_worker.py`
+- `backend/app/services/search_visibility_service.py`
+
+GSC is the primary source for measured business opportunity:
+
+- clicks
+- impressions
+- CTR
+- average position
+- page-level search performance
+
+Without GSC, SmartGEO can show qualitative crawl and content recommendations, but it must not invent numeric click uplift or revenue estimates.
+
+## CMS and Execution
+
+Relevant files:
+
 - `backend/app/api/cms.py`
+- `backend/app/api/executions.py`
 - `backend/app/services/cms_factory.py`
 - `backend/app/services/cms_wordpress.py`
 - `backend/app/services/cms_shopify.py`
 - `backend/app/services/cms_prestashop.py`
 - `backend/app/services/cms_preview.py`
-- `backend/app/api/executions.py`
+- `backend/app/services/cms_write_policy.py`
 - `backend/app/services/execution_engine.py`
 - `backend/app/services/schedule_runner.py`
+- `backend/app/services/measurement_worker.py`
+
+Execution workflow:
+
+1. review recommendation
+2. preview or dry-run
+3. approve
+4. apply now or schedule
+5. track timeline
+6. rollback where supported
+7. post-apply re-audit
+8. measurement verdict and confidence update
+
+Write support is action-specific and CMS-specific. WordPress is the strongest execution path today. Shopify and PrestaShop are supported integrations, but not every action type is executable across every CMS.
 
 ## Data Model
 
-The most important collections are defined and indexed from:
+Indexes are managed from:
 
 - `backend/app/services/indexes.py`
 
@@ -249,44 +327,16 @@ Core collections:
 - `cms_connections`
 - `cms_page_mappings`
 - `action_executions`
+- `measurement_jobs`
+- `confidence_signals`
 
-The codebase uses a `latest + history` approach for several domains so the dashboard can read the latest state while execution and audit flows preserve history.
+The platform uses a `latest + history` pattern for features, audits and GSC metrics. Dashboard reads favor latest-state collections; review, execution, measurement and regression flows can inspect history.
 
-## Frontend Structure
+## External Companions
 
-The dashboard does not rely on a heavy global client data layer. Instead it uses:
+### Browser Collector
 
-- `frontend/lib/api-client.ts` for authenticated fetches
-- thin typed API helpers in `frontend/lib/*.ts`
-- per-tab `useEffect` and local component state
-
-Important frontend modules:
-
-- `frontend/lib/auth.ts`
-- `frontend/lib/api-client.ts`
-- `frontend/lib/crawl-api.ts`
-- `frontend/lib/geo-api.ts`
-- `frontend/lib/connections-api.ts`
-- `frontend/lib/executions-api.ts`
-
-Important dashboard components:
-
-- `frontend/components/dashboard-sidebar.tsx`
-- `frontend/components/dashboard-overview-tab.tsx`
-- `frontend/components/dashboard-actions-tab.tsx`
-- `frontend/components/dashboard-audit-tab.tsx`
-- `frontend/components/dashboard-insights-tab.tsx`
-- `frontend/components/dashboard-pages-tab.tsx`
-- `frontend/components/dashboard-crawl-tab.tsx`
-- `frontend/components/geo-overview-tab.tsx`
-- `frontend/components/dashboard-connections-tab.tsx`
-- `frontend/components/dashboard-deploy-tab.tsx`
-
-## Integrations Outside the Core Web App
-
-### Browser collector extension
-
-The repository includes a browser-side collector to capture HTML in cases where server-side crawling is blocked by WAF or anti-bot layers.
+The browser collector helps capture HTML when server-side crawling is blocked by WAF, CDN or anti-bot systems.
 
 Relevant files:
 
@@ -297,7 +347,7 @@ Relevant files:
 
 ### WordPress Companion
 
-The WordPress companion plugin is used for SmartGEO-managed FAQ rendering and matching JSON-LD injection on supported WordPress resources.
+The WordPress Companion supports SmartGEO-managed FAQ rendering and matching JSON-LD on supported WordPress resources.
 
 Relevant files:
 
@@ -306,7 +356,7 @@ Relevant files:
 
 ## Security and Guardrails
 
-Implemented safeguards include:
+Implemented safeguards:
 
 - JWT authentication
 - project ownership checks
@@ -316,6 +366,8 @@ Implemented safeguards include:
 - crawl circuit breaker
 - token encryption for third-party credentials
 - request IDs for tracing
+- recommendation quality gates
+- publish-safety gates
 
 Relevant files:
 
@@ -324,28 +376,19 @@ Relevant files:
 - `backend/app/services/ssrf.py`
 - `backend/app/services/token_encryption.py`
 - `backend/app/services/url_policy.py`
+- `backend/app/services/recommendation_gate.py`
 
-## Current Maturity Notes
+## Runtime Maturity
 
-The codebase is beyond the old sprint-only documentation, but execution support is still uneven across CMS and action types.
+Current runtime shape:
 
-Current reality:
+- API, crawl worker, schedule runner, GSC sync worker and measurement worker start in one backend process.
+- This is acceptable for local development and early deployments.
+- At scale, split API, crawl worker, scheduler and measurement/GSC workers into separate processes.
 
-- `ADD_FAQ_SCHEMA` recommendation is multi-site, but auto-apply is currently WordPress Companion-first.
-- `ADD_ALT_TEXT` execution exists for WordPress and WooCommerce-like media flows, but it is not universal across all CMSs.
-- Several GEO content actions still behave as recommendation-first workflows.
-- The frontend auth model is still `localStorage`-based, not cookie/session hardened.
+Current product maturity:
 
-For the latest product maturity snapshot, see:
-
-- `docs/NEXT_STEPS.md`
-- `README.md`
-
-## Source of Truth
-
-When docs and code disagree, trust this order:
-
-1. running code in `backend/` and `frontend/`
-2. backend tests in `backend/tests/`
-3. `README.md`
-4. secondary docs in `docs/`
+- strongest CMS execution path: WordPress
+- current recommendation engine: conservative and business-context aware
+- current GEO positioning: readiness and crawlability, not guaranteed AI placement
+- current auth model: localStorage token, not final production session hardening

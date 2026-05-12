@@ -32,6 +32,14 @@ DEFAULT_RECOMMENDATION_CONFIG: dict[str, object] = {
         "max_actions_per_audit": None,
         "max_syncs_per_day": None,
     },
+    "autopilot": {
+        "enabled": False,
+        "allowed_action_types": [],
+        "max_auto_publish_batch_size": 10,
+        "min_confidence_level": "AUTO_PUBLISH_ELIGIBLE",
+        "require_reaudit_after_publish": True,
+        "require_rollback_safe": True,
+    },
 }
 
 
@@ -41,6 +49,13 @@ def _col(db: Optional[Database] = None):
 
 
 def normalize_recommendation_config(config: dict | None) -> dict:
+    def _bounded_int(value: object, *, default: int, minimum: int, maximum: int) -> int:
+        try:
+            parsed = int(value) if value is not None else default
+        except (TypeError, ValueError):
+            parsed = default
+        return max(minimum, min(parsed, maximum))
+
     merged = {
         "enabled_action_types": [],
         "disabled_action_types": [],
@@ -50,6 +65,14 @@ def normalize_recommendation_config(config: dict | None) -> dict:
         "quotas": {
             "max_actions_per_audit": None,
             "max_syncs_per_day": None,
+        },
+        "autopilot": {
+            "enabled": False,
+            "allowed_action_types": [],
+            "max_auto_publish_batch_size": 10,
+            "min_confidence_level": "AUTO_PUBLISH_ELIGIBLE",
+            "require_reaudit_after_publish": True,
+            "require_rollback_safe": True,
         },
     }
     if isinstance(config, dict):
@@ -63,6 +86,27 @@ def normalize_recommendation_config(config: dict | None) -> dict:
         merged["quotas"] = {
             "max_actions_per_audit": quotas.get("max_actions_per_audit"),
             "max_syncs_per_day": quotas.get("max_syncs_per_day"),
+        }
+        autopilot = dict(config.get("autopilot") or {})
+        min_confidence = str(autopilot.get("min_confidence_level") or "AUTO_PUBLISH_ELIGIBLE").strip().upper()
+        if min_confidence not in {"REVIEW_READY", "AUTO_DRAFT", "AUTO_PUBLISH_ELIGIBLE"}:
+            min_confidence = "AUTO_PUBLISH_ELIGIBLE"
+        merged["autopilot"] = {
+            "enabled": bool(autopilot.get("enabled", False)),
+            "allowed_action_types": [
+                str(item).strip()
+                for item in list(autopilot.get("allowed_action_types") or [])
+                if str(item).strip()
+            ],
+            "max_auto_publish_batch_size": _bounded_int(
+                autopilot.get("max_auto_publish_batch_size"),
+                default=10,
+                minimum=1,
+                maximum=100,
+            ),
+            "min_confidence_level": min_confidence,
+            "require_reaudit_after_publish": bool(autopilot.get("require_reaudit_after_publish", True)),
+            "require_rollback_safe": bool(autopilot.get("require_rollback_safe", True)),
         }
     return merged
 

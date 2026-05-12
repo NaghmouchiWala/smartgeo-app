@@ -27,6 +27,7 @@ URL_STATE_FAILED = "FAILED"
 URL_STATE_SKIPPED = "SKIPPED"
 URL_STATE_PENDING_COLLECTOR = "PENDING_COLLECTOR"
 URL_STATE_FETCHING_COLLECTOR = "FETCHING_COLLECTOR"
+URL_STATE_LOST_CLAIM = "LOST_CLAIM"
 
 FETCH_ACTIVE_STATES = {URL_STATE_PENDING, URL_STATE_FETCHING}
 COLLECTOR_ACTIVE_STATES = {URL_STATE_PENDING_COLLECTOR, URL_STATE_FETCHING_COLLECTOR}
@@ -80,6 +81,9 @@ def enqueue_url(
         has_query=("?" in normalized),
     )
 
+    existing = _col(db).find_one({"job_id": job_id, "url_key": url_key}, {"sources": 1})
+    had_source = source in (existing.get("sources") or []) if existing else False
+
     update_result = _col(db).update_one(
         {"job_id": job_id, "url_key": url_key},
         {
@@ -117,13 +121,17 @@ def enqueue_url(
 
         job_exists = _jobs_col(db).find_one({"_id": validate_object_id(job_id, "job_id")}, {"_id": 1}) is not None
         if job_exists:
+            source_counter = "stats.crawl_queued" if source == "CRAWL" else "stats.sitemap_queued" if source == "SITEMAP" else None
+            increments = {
+                "stats.queued_total": 1,
+                "stats.discovered_total": 1,
+            }
+            if source_counter:
+                increments[source_counter] = 1
             update_job_result = _jobs_col(db).update_one(
                 job_update_filter,
                 {
-                    "$inc": {
-                        "stats.queued_total": 1,
-                        "stats.discovered_total": 1,
-                    },
+                    "$inc": increments,
                     "$set": {"updated_at": now},
                 },
             )
@@ -134,6 +142,8 @@ def enqueue_url(
     doc = _col(db).find_one({"job_id": job_id, "url_key": url_key})
     if doc is None:
         return None
+    doc["_meta_source_added"] = not had_source
+    doc["_meta_inserted"] = update_result.upserted_id is not None
     doc["id"] = str(doc.pop("_id"))
     return doc
 
@@ -194,7 +204,7 @@ def transition_url_state(
     extra: dict[str, Any] | None = None,
     keep_lock: bool = True,
     db: Optional[Database] = None,
-) -> None:
+) -> bool:
     now = _utc_now()
     payload = {"state": state, "updated_at": now}
     if extra:
@@ -205,7 +215,11 @@ def transition_url_state(
     else:
         payload["locked_until"] = None
         payload["locked_by"] = None
-    _col(db).update_one({"job_id": job_id, "url_key": url_key}, {"$set": payload})
+    result = _col(db).update_one(
+        {"job_id": job_id, "url_key": url_key, "locked_by": worker_id},
+        {"$set": payload},
+    )
+    return result.modified_count > 0
 
 
 def mark_retry_or_fail(
@@ -216,13 +230,17 @@ def mark_retry_or_fail(
     error_code: str,
     error_detail: str,
     retryable: bool,
+    worker_id: str | None = None,
     db: Optional[Database] = None,
 ) -> str:
     now = _utc_now()
+    claim_filter: dict[str, Any] = {"job_id": job_id, "url_key": url_key}
+    if worker_id:
+        claim_filter["locked_by"] = worker_id
     if retryable and attempts < URL_MAX_ATTEMPTS:
         backoff = RETRY_BACKOFF_SECONDS[min(attempts - 1, len(RETRY_BACKOFF_SECONDS) - 1)]
-        _col(db).update_one(
-            {"job_id": job_id, "url_key": url_key},
+        result = _col(db).update_one(
+            claim_filter,
             {
                 "$set": {
                     "state": URL_STATE_PENDING,
@@ -235,10 +253,12 @@ def mark_retry_or_fail(
                 }
             },
         )
+        if worker_id and result.modified_count == 0:
+            return URL_STATE_LOST_CLAIM
         return URL_STATE_PENDING
 
-    _col(db).update_one(
-        {"job_id": job_id, "url_key": url_key},
+    result = _col(db).update_one(
+        claim_filter,
         {
             "$set": {
                 "state": URL_STATE_FAILED,
@@ -250,6 +270,8 @@ def mark_retry_or_fail(
             }
         },
     )
+    if worker_id and result.modified_count == 0:
+        return URL_STATE_LOST_CLAIM
     return URL_STATE_FAILED
 
 
@@ -260,8 +282,9 @@ def mark_skipped(
     error_code: str,
     error_detail: str = "",
     extra: dict[str, Any] | None = None,
+    worker_id: str | None = None,
     db: Optional[Database] = None,
-) -> None:
+) -> bool:
     now = _utc_now()
     payload: dict[str, Any] = {
         "state": URL_STATE_SKIPPED,
@@ -273,7 +296,11 @@ def mark_skipped(
     }
     if extra:
         payload |= extra
-    _col(db).update_one({"job_id": job_id, "url_key": url_key}, {"$set": payload})
+    claim_filter: dict[str, Any] = {"job_id": job_id, "url_key": url_key}
+    if worker_id:
+        claim_filter["locked_by"] = worker_id
+    result = _col(db).update_one(claim_filter, {"$set": payload})
+    return result.modified_count > 0
 
 
 def pending_or_fetching_count(*, job_id: str, db: Optional[Database] = None) -> int:
@@ -318,7 +345,14 @@ def list_job_urls(
     if state:
         query["state"] = state
     if source:
-        query["sources"] = source
+        if source == "CRAWL_ONLY":
+            query["$and"] = [{"sources": "CRAWL"}, {"sources": {"$ne": "SITEMAP"}}]
+        elif source == "SITEMAP_ONLY":
+            query["$and"] = [{"sources": "SITEMAP"}, {"sources": {"$ne": "CRAWL"}}]
+        elif source == "BOTH":
+            query["sources"] = {"$all": ["SITEMAP", "CRAWL"]}
+        else:
+            query["sources"] = source
     cursor = _col(db).find(query).sort("updated_at", -1).skip(offset).limit(limit)
     rows: list[dict[str, Any]] = []
     for doc in cursor:
@@ -329,6 +363,14 @@ def list_job_urls(
 
 def compute_coverage_stats(*, job_id: str, db: Optional[Database] = None) -> dict[str, int | float]:
     col = _col(db)
+    crawl_discovered = col.count_documents({"job_id": job_id, "sources": "CRAWL"})
+    sitemap_queued = col.count_documents({"job_id": job_id, "sources": "SITEMAP"})
+    crawl_queued = crawl_discovered
+    sitemap_audited = col.count_documents({"job_id": job_id, "sources": "SITEMAP", "state": URL_STATE_ACTIONED})
+    crawl_audited = col.count_documents({"job_id": job_id, "sources": "CRAWL", "state": URL_STATE_ACTIONED})
+    both_sources_audited = col.count_documents(
+        {"job_id": job_id, "sources": {"$all": ["SITEMAP", "CRAWL"]}, "state": URL_STATE_ACTIONED}
+    )
     missing_from_sitemap = col.count_documents(
         {
             "job_id": job_id,
@@ -347,6 +389,12 @@ def compute_coverage_stats(*, job_id: str, db: Optional[Database] = None) -> dic
     pending_collector = col.count_documents({"job_id": job_id, "state": URL_STATE_PENDING_COLLECTOR})
     noise_ratio = float(skipped / total) if total else 0.0
     return {
+        "crawl_discovered_count": crawl_discovered,
+        "sitemap_queued": sitemap_queued,
+        "crawl_queued": crawl_queued,
+        "sitemap_audited": sitemap_audited,
+        "crawl_audited": crawl_audited,
+        "both_sources_audited": both_sources_audited,
         "missing_from_sitemap_count": missing_from_sitemap,
         "not_crawlable_from_sitemap_count": not_crawlable_from_sitemap,
         "noise_ratio": noise_ratio,

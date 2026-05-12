@@ -16,12 +16,13 @@ from app.services.actions import (
     STATUS_APPROVED,
     STATUS_PROPOSED,
     STATUS_REJECTED,
+    enrich_actions_with_write_policy,
     list_actions_with_priority,
 )
 from app.services.impact_summary_service import get_overview_measured_impact_state
 from app.services.mongo import get_db
 from app.services.search_visibility_service import get_overview_search_visibility_state
-from app.services.utils import get_logger, parse_datetime_or, updated_at_sort_key, utc_now, validate_object_id
+from app.services.utils import get_logger, parse_datetime_or, updated_at_sort_key, utc_now, validate_object_id, with_id
 
 
 logger = get_logger(__name__)
@@ -45,6 +46,10 @@ def _audits_col(db: Optional[Database] = None) -> Collection:
 
 def _actions_col(db: Optional[Database] = None) -> Collection:
     return _db(db)["actions"]
+
+
+def _executions_col(db: Optional[Database] = None) -> Collection:
+    return _db(db)["action_executions"]
 
 
 def _gsc_latest_col(db: Optional[Database] = None) -> Collection:
@@ -201,7 +206,7 @@ def get_project_pages_snapshot(
                             "$expr": {"$eq": ["$page_id", "$$page_id"]},
                         }
                     },
-                    {"$project": {"score": 1, "issues": 1, "_id": 0}},
+                    {"$project": {"score": 1, "issues": 1, "visible_issues": 1, "_id": 0}},
                     {"$limit": 1},
                 ],
                 "as": "audit_docs",
@@ -249,14 +254,15 @@ def get_project_pages_snapshot(
                 "proposed_count": {"$ifNull": [{"$arrayElemAt": ["$proposed_docs.count", 0]}, 0]},
             }
         },
+        {"$addFields": {"audit_issues": {"$ifNull": ["$audit_doc.visible_issues", "$audit_doc.issues"]}}},
         {
             "$addFields": {
                 "title": "$feature_title",
                 "seo_score": {"$toInt": {"$round": [{"$ifNull": ["$audit_doc.score", fallback_score_expr]}, 0]}},
                 "issues_count": {
                     "$cond": [
-                        {"$isArray": "$audit_doc.issues"},
-                        {"$size": "$audit_doc.issues"},
+                        {"$isArray": "$audit_issues"},
+                        {"$size": "$audit_issues"},
                         "$proposed_count",
                     ]
                 },
@@ -391,6 +397,11 @@ def get_project_overview_stats(
     approved_actions = actions_col.count_documents({**latest_scan_match, "status": STATUS_APPROVED})
     applied_actions = actions_col.count_documents({**latest_scan_match, "status": STATUS_APPLIED})
     total_actions = actions_col.count_documents(latest_scan_match)
+    approved_summary = _summarize_approved_publishability(
+        project_id=project_id,
+        latest_scan_match=latest_scan_match,
+        db=db,
+    )
 
     gsc_latest = list(_gsc_latest_col(db).find({"project_id": project_id}, {"clicks": 1, "impressions": 1}))
     total_clicks = int(sum(float(item.get("clicks") or 0) for item in gsc_latest))
@@ -493,6 +504,11 @@ def get_project_overview_stats(
             "approved_actions": approved_actions,
             "applied_actions": applied_actions,
             "avg_priority_score": avg_priority_score,
+            "ready_to_publish_actions": approved_summary["ready_to_publish_actions"],
+            "scheduled_actions": approved_summary["scheduled_actions"],
+            "running_actions": approved_summary["running_actions"],
+            "blocked_reaudit_actions": approved_summary["blocked_reaudit_actions"],
+            "manual_review_actions": approved_summary["manual_review_actions"],
         },
         "project_search_metrics": {
             "total_clicks": total_clicks,
@@ -511,6 +527,70 @@ def get_project_overview_stats(
         {"total": round((perf_counter() - overview_started) * 1000, 2)},
     )
     return payload
+
+
+def _summarize_approved_publishability(
+    *,
+    project_id: str,
+    latest_scan_match: dict[str, Any],
+    db: Optional[Database] = None,
+) -> dict[str, int]:
+    approved_actions = [
+        normalized
+        for doc in _actions_col(db).find({**latest_scan_match, "status": STATUS_APPROVED})
+        if (normalized := with_id(doc)) is not None
+    ]
+    if not approved_actions:
+        return {
+            "ready_to_publish_actions": 0,
+            "scheduled_actions": 0,
+            "running_actions": 0,
+            "blocked_reaudit_actions": 0,
+            "manual_review_actions": 0,
+        }
+
+    enriched_actions = enrich_actions_with_write_policy(project_id=project_id, items=approved_actions, db=db)
+    action_ids = [str(item.get("id") or "") for item in enriched_actions if str(item.get("id") or "")]
+    active_execution_status: dict[str, str] = {}
+    if action_ids:
+        for row in _executions_col(db).find(
+            {
+                "project_id": project_id,
+                "action_id": {"$in": action_ids},
+                "status": {"$in": ["SCHEDULED", "APPLYING"]},
+            },
+            {"action_id": 1, "status": 1},
+        ):
+            action_id = str(row.get("action_id") or "")
+            status = str(row.get("status") or "")
+            if action_id and status:
+                active_execution_status[action_id] = status
+
+    summary = {
+        "ready_to_publish_actions": 0,
+        "scheduled_actions": 0,
+        "running_actions": 0,
+        "blocked_reaudit_actions": 0,
+        "manual_review_actions": 0,
+    }
+    for action in enriched_actions:
+        action_id = str(action.get("id") or "")
+        active_status = active_execution_status.get(action_id)
+        if active_status == "SCHEDULED":
+            summary["scheduled_actions"] += 1
+            continue
+        if active_status == "APPLYING":
+            summary["running_actions"] += 1
+            continue
+        if bool(action.get("needs_reaudit")):
+            summary["blocked_reaudit_actions"] += 1
+            continue
+        policy = action.get("write_policy") or {}
+        if bool(policy.get("safe")) and str(policy.get("mode") or "") != "manual_review":
+            summary["ready_to_publish_actions"] += 1
+            continue
+        summary["manual_review_actions"] += 1
+    return summary
 
 
 def _latest_completed_scan_action_match(
@@ -822,6 +902,10 @@ def get_project_audit_summary(
                 "page_id": 1,
                 "score": 1,
                 "issues": 1,
+                "visible_issues": 1,
+                "suppressed_issues": 1,
+                "auditable": 1,
+                "audit_suppression_reason": 1,
                 "indexability_status": 1,
                 "action_candidates_total": 1,
                 "action_surfaced_total": 1,
@@ -844,6 +928,9 @@ def get_project_audit_summary(
             "action_candidates_total": 0,
             "action_surfaced_total": 0,
             "action_suppressed_total": 0,
+            "unreliable_audit_pages": 0,
+            "suppressed_issues_total": 0,
+            "suppressed_issues_by_reason": {},
         }
 
     scores = [int(round(float(item.get("score") or 0))) for item in audits]
@@ -853,7 +940,7 @@ def get_project_audit_summary(
     grouped: dict[str, dict[str, Any]] = {}
     for audit in audits:
         page_id = audit.get("page_id")
-        issues = audit.get("issues")
+        issues = audit.get("visible_issues") if isinstance(audit.get("visible_issues"), list) else audit.get("issues")
         if not isinstance(issues, list):
             continue
         for issue in issues:
@@ -904,6 +991,15 @@ def get_project_audit_summary(
     action_suppressed_total = sum(int(audit.get("action_suppressed_total") or 0) for audit in audits)
     action_filtered_by_config_total = sum(int(audit.get("action_filtered_by_config_total") or 0) for audit in audits)
     action_filtered_by_payload_total = sum(int(audit.get("action_filtered_by_payload_total") or 0) for audit in audits)
+    unreliable_audit_pages = sum(1 for audit in audits if audit.get("auditable") is False)
+    suppressed_issue_counter: Counter[str] = Counter()
+    for audit in audits:
+        suppressed = audit.get("suppressed_issues")
+        if not isinstance(suppressed, list):
+            continue
+        for issue in suppressed:
+            if isinstance(issue, dict):
+                suppressed_issue_counter[str(issue.get("suppression_reason") or "unknown")] += 1
 
     return {
         "audit_score": int(audit_score),
@@ -921,6 +1017,9 @@ def get_project_audit_summary(
         "action_suppressed_total": int(action_suppressed_total),
         "action_filtered_by_config_total": int(action_filtered_by_config_total),
         "action_filtered_by_payload_total": int(action_filtered_by_payload_total),
+        "unreliable_audit_pages": int(unreliable_audit_pages),
+        "suppressed_issues_total": int(sum(suppressed_issue_counter.values())),
+        "suppressed_issues_by_reason": dict(suppressed_issue_counter),
     }
 
 

@@ -18,12 +18,14 @@ from bson import ObjectId
 
 from app.services.actions import (
     approve_action,
+    batch_approve_actions,
     reject_action,
     STATUS_PROPOSED,
     STATUS_APPROVED,
     STATUS_REJECTED,
     STATUS_APPLIED,
 )
+from app.services.audit_engine import ENGINE_VERSION
 from app.services.cms_preview import generate_preview
 from app.services.mongo import close_client, get_db
 
@@ -39,22 +41,30 @@ def _clean(test_env):
     yield
 
 
-def _insert_action(*, project_id: str, status: str, action_type: str = "UPDATE_TITLE") -> str:
+def _insert_action(
+    *,
+    project_id: str,
+    status: str,
+    action_type: str = "UPDATE_TITLE",
+    extra: dict | None = None,
+) -> str:
     now = datetime.now(timezone.utc)
     oid = ObjectId()
-    get_db()["actions"].insert_one(
-        {
-            "_id": oid,
-            "project_id": project_id,
-            "page_id": str(ObjectId()),
-            "url": "https://example.com/page",
-            "type": action_type,
-            "status": status,
-            "payload": {"current": "Old", "proposed": "New"},
-            "created_at": now,
-            "updated_at": now,
-        }
-    )
+    doc = {
+        "_id": oid,
+        "project_id": project_id,
+        "page_id": str(ObjectId()),
+        "url": "https://example.com/page",
+        "type": action_type,
+        "status": status,
+        "payload": {"current": "Old", "proposed": "New"},
+        "engine_version": ENGINE_VERSION,
+        "created_at": now,
+        "updated_at": now,
+    }
+    if extra:
+        doc.update(extra)
+    get_db()["actions"].insert_one(doc)
     return str(oid)
 
 
@@ -97,6 +107,44 @@ class TestApproveActionGuard:
         result = approve_action(aid)
         assert result is not None
         assert result["status"] == STATUS_APPROVED  # no mutation
+
+    def test_approve_manual_only_action_is_noop(self):
+        pid = str(ObjectId())
+        aid = _insert_action(
+            project_id=pid,
+            status=STATUS_PROPOSED,
+            action_type="CRAWL_ACCESS_BLOCKER",
+            extra={
+                "payload": {"manual_only": True},
+                "automation_level": "manual_only",
+                "business_context": {"action_plan": {"automation_level": "manual_only"}},
+                "quality_gate": {"visible": True, "payload_safe": True},
+            },
+        )
+        result = approve_action(aid)
+        assert result is not None
+        assert result["status"] == STATUS_PROPOSED
+
+    def test_batch_approve_skips_manual_only_actions(self):
+        pid = str(ObjectId())
+        safe_id = _insert_action(project_id=pid, status=STATUS_PROPOSED)
+        manual_id = _insert_action(
+            project_id=pid,
+            status=STATUS_PROPOSED,
+            action_type="AI_BOT_ACCESS_POLICY",
+            extra={
+                "payload": {"manual_only": True},
+                "automation_level": "manual_only",
+                "business_context": {"action_plan": {"automation_level": "manual_only"}},
+                "quality_gate": {"visible": True, "payload_safe": True},
+            },
+        )
+
+        result = batch_approve_actions([safe_id, manual_id], project_id=pid)
+
+        assert result["updated"] == 1
+        assert get_db()["actions"].find_one({"_id": ObjectId(safe_id)})["status"] == STATUS_APPROVED
+        assert get_db()["actions"].find_one({"_id": ObjectId(manual_id)})["status"] == STATUS_PROPOSED
 
 
 # ── reject_action() guard tests ──────────────────────────────────
@@ -372,6 +420,7 @@ class TestScheduleRunnerReconcile:
                 "type": "UPDATE_TITLE",
                 "status": status,
                 "payload": {"current": "Old", "proposed": proposed},
+                "engine_version": ENGINE_VERSION,
                 "created_at": now,
                 "updated_at": now,
             }

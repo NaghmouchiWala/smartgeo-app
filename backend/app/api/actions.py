@@ -37,7 +37,7 @@ router = APIRouter(prefix="/actions", tags=["actions"])
 
 _ALLOWED_STATUSES = {STATUS_PROPOSED, STATUS_APPROVED, STATUS_REJECTED, STATUS_APPLIED}
 _ALLOWED_STATUS_QUERY = _ALLOWED_STATUSES | {"ALL"}
-_ALLOWED_SORT_FIELDS = {"priority_score", "updated_at", "clicks"}
+_ALLOWED_SORT_FIELDS = {"priority_score", "business_value_score", "updated_at", "clicks"}
 _ALLOWED_SORT_DIRS = {"asc", "desc"}
 _ALLOWED_SCAN_SCOPES = {SCAN_SCOPE_LATEST_COMPLETED, SCAN_SCOPE_ALL_CURRENT}
 
@@ -80,6 +80,7 @@ def list_prioritized_actions(
     offset: int = Query(default=0, ge=0, description="Pagination offset"),
     search: str | None = Query(default=None, max_length=200),
     action_type: str | None = Query(default=None, max_length=120),
+    business_outcome: str | None = Query(default=None, max_length=80),
     sort_by: str = Query(default="priority_score"),
     sort_dir: str = Query(default="desc"),
     scan_scope: str = Query(default=SCAN_SCOPE_ALL_CURRENT),
@@ -116,6 +117,7 @@ def list_prioritized_actions(
         offset=offset,
         search=search,
         action_type=action_type,
+        business_outcome=business_outcome,
         sort_by=sort_by,
         sort_dir=sort_dir,
         scan_scope=scan_scope,

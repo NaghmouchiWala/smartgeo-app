@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { ExecutionTimeline } from "@/components/execution-timeline"
 
@@ -63,5 +63,38 @@ describe("ExecutionTimeline", () => {
         "SmartGEO could not confirm the final local state after publishing. Check the live CMS item before retrying or repairing this execution.",
       ),
     ).toBeInTheDocument()
+  })
+
+  it("refreshes parent state and uses a precise message after cancelling a scheduled publish", async () => {
+    const onExecutionChanged = vi.fn()
+    getExecutionTimelineMock.mockResolvedValue({
+      items: [
+        {
+          id: "exec-scheduled",
+          action_id: "action-1",
+          page_id: "page-1",
+          url: "https://example.com/page",
+          action_type: "UPDATE_TITLE",
+          status: "SCHEDULED",
+          created_at: "2026-04-13T00:00:00Z",
+          updated_at: "2026-04-13T00:01:00Z",
+        },
+      ],
+      total: 1,
+    })
+    cancelScheduledExecutionMock.mockResolvedValue({ execution_id: "exec-scheduled", action_id: "action-1", status: "CANCELLED" })
+
+    render(<ExecutionTimeline projectId="project-1" onExecutionChanged={onExecutionChanged} />)
+
+    fireEvent.click(await screen.findByRole("button", { name: /cancel scheduled publish/i }))
+
+    await waitFor(() => {
+      expect(cancelScheduledExecutionMock).toHaveBeenCalledWith("project-1", "exec-scheduled")
+      expect(onExecutionChanged).toHaveBeenCalled()
+    })
+    expect(toastMock).toHaveBeenCalledWith({
+      title: "Scheduled publish cancelled",
+      description: "The schedule was removed. Publish eligibility will refresh from the latest action state.",
+    })
   })
 })

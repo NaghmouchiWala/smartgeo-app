@@ -67,6 +67,7 @@ class RecommendationConfigRequest(BaseModel):
     locale_preference: str | None = None
     suppression_strictness: str = Field(default="balanced")
     quotas: dict[str, int | None] = Field(default_factory=dict)
+    autopilot: dict = Field(default_factory=dict)
 
 
 # ---------------------------------------------------------------------------

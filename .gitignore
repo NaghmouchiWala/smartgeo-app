@@ -58,7 +58,15 @@ Thumbs.db
 test_data/
 frontend/artifacts/
 .playwright-cli/
+.playwright-mcp/
 frontend/tsc_output.txt
+qa_report.json
+qa_analysis_report.json
+scratch_qa.py
+backend/local_qa_test.py
+.qa-*.log
+backend/.qa-*.log
+frontend/.qa-*.log
 
 # ======================
 # IDE / Linter config (machine-specific)

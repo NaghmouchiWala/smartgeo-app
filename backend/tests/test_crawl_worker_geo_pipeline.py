@@ -447,17 +447,18 @@ async def test_crawl_worker_disables_remaining_prompt_tests_after_repeated_timeo
     monkeypatch.setattr("app.services.crawl_worker.run_prompt_tests", _slow_prompt_tests)
     monkeypatch.setattr("app.services.crawl_worker.extract_nlp_signals", lambda *args, **kwargs: _fake_nlp_payload())
     monkeypatch.setattr("app.services.crawl_worker.compute_embedding", lambda *args, **kwargs: [0.1, 0.2, 0.3])
-    monkeypatch.setattr(
-        "app.services.crawl_worker.run_audit",
-        lambda payload, **kwargs: {
+    def _fake_run_audit(payload, **kwargs):
+        assert payload["project_id"] == project_id
+        return {
             "page_id": payload["page_id"],
             "url": payload["url"],
             "score": 90,
             "issues_count": 0,
             "issues": [],
             "actions": [],
-        },
-    )
+        }
+
+    monkeypatch.setattr("app.services.crawl_worker.run_audit", _fake_run_audit)
 
     runtime = JobRuntime()
     runtime_lock = asyncio.Lock()

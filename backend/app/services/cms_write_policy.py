@@ -146,6 +146,54 @@ def _resolve_wordpress_policy(
     }
 
 
+def _resolve_shopify_policy(
+    *,
+    action_type: str,
+    resource_type: str,
+    cms_connection: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    provider = str((cms_connection or {}).get("seo_provider") or SEO_PROVIDER_UNKNOWN)
+    if resource_type not in {"product", "page"}:
+        return {
+            "mode": MANUAL_REVIEW,
+            "write_target": "manual_only",
+            "safe": False,
+            "warning": "Shopify auto-publishing is currently limited to products and pages.",
+            "provider": provider,
+            "applies_to_visible_content": False,
+            "companion_recommended": False,
+        }
+    if action_type == "UPDATE_TITLE":
+        return {
+            "mode": AUTO_SAFE,
+            "write_target": "shopify_title",
+            "safe": True,
+            "warning": None,
+            "provider": provider,
+            "applies_to_visible_content": True,
+            "companion_recommended": False,
+        }
+    if action_type == "UPDATE_META_DESCRIPTION":
+        return {
+            "mode": AUTO_SAFE,
+            "write_target": "shopify_metafields_global_description_tag",
+            "safe": True,
+            "warning": None,
+            "provider": provider,
+            "applies_to_visible_content": False,
+            "companion_recommended": False,
+        }
+    return {
+        "mode": MANUAL_REVIEW,
+        "write_target": "manual_only",
+        "safe": False,
+        "warning": "This Shopify action type is not classified for safe auto-publishing yet.",
+        "provider": provider,
+        "applies_to_visible_content": False,
+        "companion_recommended": False,
+    }
+
+
 def resolve_action_write_policy(
     *,
     action: dict[str, Any],
@@ -179,6 +227,13 @@ def resolve_action_write_policy(
             resource_type=normalized_resource_type,
             cms_connection=cms_connection,
             cms_client=cms_client,
+        )
+
+    if normalized_cms_type == "shopify":
+        return _resolve_shopify_policy(
+            action_type=action_type,
+            resource_type=normalized_resource_type,
+            cms_connection=cms_connection,
         )
 
     return {

@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch"
 import { Badge } from "@/components/ui/badge"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Loader2, X, Play, RotateCcw, Zap, Search, Settings2, ChevronDown, ChevronUp } from "lucide-react"
-import type { CreateCrawlJobPayload, CrawlStrategy } from "@/lib/crawl-types"
+import type { CreateCrawlJobPayload, CrawlStrategy, DiscoveryMode } from "@/lib/crawl-types"
 import { DEFAULT_CRAWL_FORM } from "@/lib/crawl-types"
 
 interface StartScanFormProps {
@@ -229,6 +229,7 @@ export function StartScanForm({
                         ...prev,
                         strategy,
                         sitemap_only: sitemapOnly,
+                        discovery_mode: sitemapOnly ? "HYBRID" : prev.discovery_mode,
                         crawl_discovery_budget_ratio: sitemapOnly ? null : prev.crawl_discovery_budget_ratio,
                       }
                     })
@@ -243,6 +244,29 @@ export function StartScanForm({
                   </SelectContent>
                 </Select>
               </div>
+
+              {!isSitemapOnlyStrategy && (
+                <div className="space-y-2">
+                  <Label className="text-xs font-medium text-muted-foreground uppercase">Discovery Mode</Label>
+                  <Select
+                    value={form.discovery_mode}
+                    onValueChange={(v) =>
+                      handleCustomChange((prev) => ({
+                        ...prev,
+                        discovery_mode: v as DiscoveryMode,
+                      }))
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="HYBRID">Hybrid balanced</SelectItem>
+                      <SelectItem value="REAL_CRAWL_FIRST">Real crawl first</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
 
               {/* Max URLs */}
               <div className="space-y-2">

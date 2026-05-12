@@ -61,6 +61,11 @@ interface OverviewStats {
     approved_actions: number
     applied_actions: number
     avg_priority_score: number
+    ready_to_publish_actions?: number
+    scheduled_actions?: number
+    running_actions?: number
+    blocked_reaudit_actions?: number
+    manual_review_actions?: number
   }
   project_search_metrics?: {
     total_clicks: number
@@ -73,6 +78,11 @@ interface OverviewStats {
     total_clicks: number
     total_impressions: number
     avg_priority_score: number
+    ready_to_publish_actions?: number
+    scheduled_actions?: number
+    running_actions?: number
+    blocked_reaudit_actions?: number
+    manual_review_actions?: number
   }
   traffic_trend: Array<{
     date: string
@@ -175,6 +185,7 @@ export function DashboardOverviewTab({
   const proposedCount = recommendationMetrics?.pending_actions ?? 0
   const approvedCount = recommendationMetrics?.approved_actions ?? 0
   const appliedCount = recommendationMetrics?.applied_actions ?? 0
+  const readyToPublishCount = recommendationMetrics?.ready_to_publish_actions ?? approvedCount
   const allActionsCount = proposedCount + approvedCount + appliedCount
   const avgPriority = recommendationMetrics?.avg_priority_score ?? 0
   const totalClicks = projectSearchMetrics?.total_clicks ?? 0
@@ -364,7 +375,7 @@ export function DashboardOverviewTab({
                         <Info className="h-3.5 w-3.5 cursor-help text-muted-foreground/50 hover:text-muted-foreground" />
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p className="w-50 text-xs">Recommendations you have approved but not yet applied to the site.</p>
+                        <p className="w-56 text-xs">Approved recommendations that are currently eligible for one-click publish. Manual-review, re-audit, scheduled, and in-progress items are excluded.</p>
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
@@ -372,8 +383,8 @@ export function DashboardOverviewTab({
                 <CheckCircle2 className="h-4 w-4 text-green-600" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{approvedCount}</div>
-                <p className="text-xs text-muted-foreground">Validated and ready to push live</p>
+                <div className="text-3xl font-bold font-data">{readyToPublishCount}</div>
+                <p className="text-xs text-muted-foreground">Eligible for one-click publish</p>
               </CardContent>
             </Card>
 
@@ -700,9 +711,9 @@ export function DashboardOverviewTab({
             <div className="space-y-1.5">
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">Ready to publish</span>
-                <span className="font-semibold">{approvedCount}</span>
+                <span className="font-semibold">{readyToPublishCount}</span>
               </div>
-              <Progress value={allActionsCount > 0 ? (approvedCount / allActionsCount) * 100 : 0} className="h-2" />
+              <Progress value={allActionsCount > 0 ? (readyToPublishCount / allActionsCount) * 100 : 0} className="h-2" />
             </div>
             <div className="space-y-1.5">
               <div className="flex justify-between text-sm">

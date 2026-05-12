@@ -29,6 +29,14 @@ def test_project_detail_includes_normalized_recommendation_config(client):
     assert payload["recommendation_config"]["disabled_action_types"] == []
     assert payload["recommendation_config"]["custom_thresholds"] == {}
     assert payload["recommendation_config"]["suppression_strictness"] == "balanced"
+    assert payload["recommendation_config"]["autopilot"] == {
+        "enabled": False,
+        "allowed_action_types": [],
+        "max_auto_publish_batch_size": 10,
+        "min_confidence_level": "AUTO_PUBLISH_ELIGIBLE",
+        "require_reaudit_after_publish": True,
+        "require_rollback_safe": True,
+    }
 
 
 def test_project_recommendation_config_can_be_updated_and_read_back(client):
@@ -45,6 +53,14 @@ def test_project_recommendation_config_can_be_updated_and_read_back(client):
             "locale_preference": "fr",
             "suppression_strictness": "conservative",
             "quotas": {"max_actions_per_audit": 20, "max_syncs_per_day": 3},
+            "autopilot": {
+                "enabled": True,
+                "allowed_action_types": ["UPDATE_TITLE"],
+                "max_auto_publish_batch_size": 5,
+                "min_confidence_level": "AUTO_DRAFT",
+                "require_reaudit_after_publish": True,
+                "require_rollback_safe": True,
+            },
         },
     )
     assert update_res.status_code == 200, update_res.text
@@ -62,6 +78,14 @@ def test_project_recommendation_config_can_be_updated_and_read_back(client):
     assert config["locale_preference"] == "fr"
     assert config["suppression_strictness"] == "conservative"
     assert config["quotas"] == {"max_actions_per_audit": 20, "max_syncs_per_day": 3}
+    assert config["autopilot"] == {
+        "enabled": True,
+        "allowed_action_types": ["UPDATE_TITLE"],
+        "max_auto_publish_batch_size": 5,
+        "min_confidence_level": "AUTO_DRAFT",
+        "require_reaudit_after_publish": True,
+        "require_rollback_safe": True,
+    }
 
 
 def test_project_recommendation_config_is_project_scoped(client):
@@ -71,3 +95,28 @@ def test_project_recommendation_config_is_project_scoped(client):
 
     res = client.get(f"/projects/{project_b}/recommendation-config", headers=_auth_headers(auth_a["access_token"]))
     assert res.status_code == 403, res.text
+
+
+def test_project_recommendation_config_normalizes_autopilot_guardrails(client):
+    auth = _signup(client, name="Cfg Guard", email="cfg_guard@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="Cfg Guard Project", base_url="https://guard.example.com")
+
+    res = client.put(
+        f"/projects/{project_id}/recommendation-config",
+        headers=_auth_headers(auth["access_token"]),
+        json={
+            "autopilot": {
+                "enabled": True,
+                "allowed_action_types": ["UPDATE_TITLE", "", "  UPDATE_META_DESCRIPTION  "],
+                "max_auto_publish_batch_size": "not-a-number",
+                "min_confidence_level": "unsafe",
+            }
+        },
+    )
+
+    assert res.status_code == 200, res.text
+    autopilot = res.json()["autopilot"]
+    assert autopilot["enabled"] is True
+    assert autopilot["allowed_action_types"] == ["UPDATE_TITLE", "UPDATE_META_DESCRIPTION"]
+    assert autopilot["max_auto_publish_batch_size"] == 10
+    assert autopilot["min_confidence_level"] == "AUTO_PUBLISH_ELIGIBLE"

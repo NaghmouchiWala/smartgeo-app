@@ -2,9 +2,170 @@ from __future__ import annotations
 
 from app.services.actions import (
     _PRIORITY_SCORE_WINDOW_MAX,
+    _build_prioritized_query,
+    _business_outcome_group_expression,
+    _merge_business_outcome_filter,
+    _merge_template_group_filter,
+    _preserve_stored_business_baseline,
+    _template_group_expression,
+    _template_group_label,
+    build_prioritized_action_groups_payload,
     enrich_actions_with_write_policy,
     list_actions_with_priority,
+    suppress_source_job_content_actions_for_crawl_blocker,
 )
+
+
+def test_preserve_stored_business_baseline_keeps_creation_snapshot():
+    stored = {
+        "baseline": {
+            "captured_at": "2026-04-01T00:00:00+00:00",
+            "clicks_28d": None,
+        }
+    }
+    refreshed = {
+        "baseline": {
+            "captured_at": "2026-05-01T00:00:00+00:00",
+            "clicks_28d": 42,
+        },
+        "impact": {"score_0_100": 80},
+    }
+
+    merged = _preserve_stored_business_baseline(stored_context=stored, refreshed_context=refreshed)
+
+    assert merged is not None
+    assert merged["baseline"] == stored["baseline"]
+    assert merged["impact"]["score_0_100"] == 80
+
+
+def test_preserve_stored_business_baseline_refreshes_when_business_identity_changes():
+    stored = {
+        "category": "commerce_snippet_quality",
+        "outcome": "product_category_growth",
+        "grouping_scope": "template",
+        "business_fingerprint": "old-fingerprint",
+        "baseline": {
+            "captured_at": "2026-04-01T00:00:00+00:00",
+            "clicks_28d": None,
+        },
+    }
+    refreshed = {
+        "category": "ctr_opportunity",
+        "outcome": "seo_clicks",
+        "grouping_scope": "url",
+        "business_fingerprint": "new-fingerprint",
+        "baseline": {
+            "captured_at": "2026-05-01T00:00:00+00:00",
+            "clicks_28d": 42,
+        },
+        "impact": {"score_0_100": 80},
+    }
+
+    merged = _preserve_stored_business_baseline(stored_context=stored, refreshed_context=refreshed)
+
+    assert merged is not None
+    assert merged["baseline"] == refreshed["baseline"]
+
+
+def test_business_outcome_grouping_uses_business_context_as_source_of_truth():
+    expression = _business_outcome_group_expression()
+
+    assert expression["$cond"]["then"] == {"$ifNull": ["$business_context.outcome", ""]}
+    assert {"$ne": [{"$ifNull": ["$business_context.outcome", ""]}, ""]} in expression["$cond"]["if"]["$and"]
+    branches = expression["$cond"]["else"]["$switch"]["branches"]
+    assert any(branch["then"] == "product_category_growth" for branch in branches)
+    assert any(branch["then"] == "image_accessibility" for branch in branches)
+    assert any(branch["then"] == "internal_linking" for branch in branches)
+    assert expression["$cond"]["else"]["$switch"]["default"] == "template_impact"
+
+
+def test_business_outcome_filter_includes_derived_product_category_actions():
+    query = {"project_id": "project-1"}
+
+    _merge_business_outcome_filter(query, "product_category_growth")
+
+    assert query["$and"] == [
+        {
+            "$or": [
+                {"business_context.outcome": "product_category_growth"},
+                {"business_context.category": "commerce_snippet_quality"},
+                {
+                    "type": {"$in": ["UPDATE_TITLE", "UPDATE_META_DESCRIPTION"]},
+                    "$or": [
+                        {"page_type": {"$in": ["product", "category"]}},
+                        {
+                            "url": {
+                                "$regex": r"/(?:produit|product|products|categorie-produit|category|categories|collection|collections|shop)(?:/|$)",
+                                "$options": "i",
+                            }
+                        },
+                    ],
+                },
+            ]
+        }
+    ]
+
+
+def test_prioritized_query_preserves_group_filters_when_search_is_present():
+    query, _latest = _build_prioritized_query(
+        project_id="project-1",
+        status="ALL",
+        search="iphone",
+        action_type=None,
+        business_outcome="product_category_growth",
+        template_group_key=None,
+        scan_scope="all_current",
+        db={},
+    )
+
+    and_clauses = query["$and"]
+    assert any(
+        isinstance(clause, dict)
+        and {"business_context.outcome": "product_category_growth"} in clause.get("$or", [])
+        for clause in and_clauses
+    )
+    assert any(
+        isinstance(clause, dict)
+        and {"url": {"$regex": "iphone", "$options": "i"}} in clause.get("$or", [])
+        for clause in and_clauses
+    )
+
+
+def test_business_outcome_filter_includes_derived_image_alt_actions():
+    query = {"project_id": "project-1"}
+
+    _merge_business_outcome_filter(query, "image_accessibility")
+
+    assert query["$and"] == [
+        {
+            "$or": [
+                {"business_context.outcome": "image_accessibility"},
+                {"type": "ADD_ALT_TEXT"},
+            ]
+        }
+    ]
+
+
+def test_template_grouping_prefers_stable_template_group_key():
+    expression = _template_group_expression()
+    assert "$concat" in expression
+    assert expression["$concat"][-1] == {"$ifNull": ["$type", "UNKNOWN"]}
+
+    query = {"project_id": "project-1"}
+    _merge_template_group_filter(query, "product__/products/{slug}::seo_clicks::ctr_opportunity::UPDATE_TITLE")
+    clauses = query["$and"][0]["$or"]
+    assert {"template_group_key": "product__/products/{slug}::seo_clicks::ctr_opportunity::UPDATE_TITLE"} in clauses
+    assert {"business_context.template_group_key": "product__/products/{slug}::seo_clicks::ctr_opportunity::UPDATE_TITLE"} in clauses
+    assert any(
+        {"template_fingerprint": "product__/products/{slug}"} in clause.get("$or", [])
+        for clause in clauses
+        if isinstance(clause, dict)
+    )
+    assert _template_group_label("product__/products/{slug}::seo_clicks::ctr_opportunity::UPDATE_TITLE") == "Product pages \u2014 Title optimization"
+    assert (
+        _template_group_label("category__/{slug}/informatique/{slug}/{slug}::product_category_growth::commerce_snippet_quality::UPDATE_META_DESCRIPTION")
+        == "Category pages / Informatique"
+    )
 
 
 def test_enrich_actions_with_write_policy_skips_recompute_when_present(monkeypatch):
@@ -28,6 +189,37 @@ def test_enrich_actions_with_write_policy_skips_recompute_when_present(monkeypat
     )
 
     assert enriched is items
+
+
+def test_suppress_source_job_content_actions_for_crawl_blocker_hides_only_non_diagnostic_actions():
+    class _Result:
+        modified_count = 1
+
+    class _FakeCollection:
+        def __init__(self):
+            self.query = None
+            self.update = None
+
+        def update_many(self, query, update):
+            self.query = query
+            self.update = update
+            return _Result()
+
+    collection = _FakeCollection()
+
+    modified = suppress_source_job_content_actions_for_crawl_blocker(
+        project_id="project-1",
+        source_job_id="job-1",
+        db={"actions": collection},
+    )
+
+    assert modified == 1
+    assert collection.query["project_id"] == "project-1"
+    assert collection.query["source_job_id"] == "job-1"
+    assert collection.query["type"] == {"$ne": "CRAWL_ACCESS_BLOCKER"}
+    assert collection.update["$set"]["quality_gate.visible"] is False
+    assert collection.update["$set"]["quality_gate.suppression_reason"] == "sitewide_unreliable_crawl"
+    assert collection.update["$set"]["publish_eligible"] is False
 
 
 def test_list_actions_with_priority_bounds_scoring_work(monkeypatch):
@@ -79,6 +271,9 @@ def test_list_actions_with_priority_bounds_scoring_work(monkeypatch):
         def find(self, *args, **kwargs):
             return []
 
+        def find_one(self, *args, **kwargs):
+            return None
+
     docs = [
         {
             "_id": index,
@@ -99,9 +294,11 @@ def test_list_actions_with_priority_bounds_scoring_work(monkeypatch):
     monkeypatch.setattr(
         "app.services.actions._database",
         lambda db=None: {
+            "page_features": _EmptyCollection(),
             "cms_page_mappings": _EmptyCollection(),
             "geo_signals_latest": _EmptyCollection(),
             "nlp_signals_latest": _EmptyCollection(),
+            "confidence_signals": _EmptyCollection(),
         },
     )
     monkeypatch.setattr("app.services.actions.get_cms_connection", lambda *args, **kwargs: {})
@@ -127,3 +324,176 @@ def test_list_actions_with_priority_bounds_scoring_work(monkeypatch):
     assert len(items) == 20
     assert listing_context["scan_scope"] == "all_current"
     assert scored["count"] <= _PRIORITY_SCORE_WINDOW_MAX * 2
+
+
+def test_build_prioritized_action_groups_payload_uses_exact_counts_and_bounded_items(monkeypatch):
+    class _FakeCursor:
+        def __init__(self, docs):
+            self._docs = list(docs)
+
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        def limit(self, value):
+            self._docs = self._docs[:value]
+            return self
+
+        def __iter__(self):
+            return iter(self._docs)
+
+    docs = [
+        {"_id": "a1", "type": "UPDATE_TITLE", "status": "PROPOSED"},
+        {"_id": "a2", "type": "UPDATE_TITLE", "status": "APPROVED"},
+        {"_id": "a3", "type": "UPDATE_META_DESCRIPTION", "status": "PROPOSED"},
+    ]
+
+    class _FakeCollection:
+        def count_documents(self, _query):
+            return len(docs)
+
+        def aggregate(self, _pipeline):
+            return [
+                {"_id": "UPDATE_TITLE", "total": 2, "proposed_count": 1},
+                {"_id": "UPDATE_META_DESCRIPTION", "total": 1, "proposed_count": 1},
+            ]
+
+        def find(self, query, _projection=None):
+            filtered = [
+                doc
+                for doc in docs
+                if doc["type"] == query.get("type") and doc["status"] == query.get("status")
+            ]
+            return _FakeCursor(filtered)
+
+    action_type_calls: list[str | None] = []
+
+    def _fake_list_actions_with_priority(**kwargs):
+        action_type = kwargs["action_type"]
+        action_type_calls.append(action_type)
+        if action_type is None:
+            return (
+                [
+                    {
+                        "id": "UPDATE_TITLE-preview",
+                        "type": "UPDATE_TITLE",
+                        "status": "PROPOSED",
+                        "priority_score": 75,
+                        "updated_at": "2026-04-18T00:00:00Z",
+                    },
+                    {
+                        "id": "UPDATE_META_DESCRIPTION-preview",
+                        "type": "UPDATE_META_DESCRIPTION",
+                        "status": "PROPOSED",
+                        "priority_score": 65,
+                        "updated_at": "2026-04-18T00:00:00Z",
+                    },
+                ],
+                2,
+                {"scan_scope": "latest_completed"},
+            )
+        return (
+            [
+                {
+                    "id": f"{action_type}-preview",
+                    "type": action_type,
+                    "status": "PROPOSED",
+                    "priority_score": 75 if action_type == "UPDATE_TITLE" else 65,
+                    "updated_at": "2026-04-18T00:00:00Z",
+                }
+            ],
+            1,
+            {"scan_scope": "latest_completed"},
+        )
+
+    monkeypatch.setattr("app.services.actions._col", lambda db=None: _FakeCollection())
+    monkeypatch.setattr(
+        "app.services.actions._build_prioritized_query",
+        lambda **_kwargs: ({}, {"id": "job-1", "finished_at": "2026-04-18T00:00:00Z"}),
+    )
+    monkeypatch.setattr("app.services.actions.list_actions_with_priority", _fake_list_actions_with_priority)
+    monkeypatch.setattr(
+        "app.services.actions.count_actions_by_status",
+        lambda *args, **kwargs: {"ALL": 3, "PROPOSED": 2, "APPROVED": 1, "REJECTED": 0, "APPLIED": 0},
+    )
+
+    payload = build_prioritized_action_groups_payload(
+        project_id="project-1",
+        status="ALL",
+        scan_scope="latest_completed",
+        items_per_group=50,
+        include_status_counts=True,
+    )
+
+    assert payload["total"] == 3
+    assert payload["group_count"] == 2
+    assert payload["groups"][0]["type"] == "UPDATE_TITLE"
+    assert payload["groups"][0]["total"] == 2
+    assert payload["groups"][0]["proposed_action_ids"] == ["a1"]
+    assert payload["groups"][0]["items_truncated"] is True
+    assert payload["status_counts"]["PROPOSED"] == 2
+    assert action_type_calls == [None]
+
+
+def test_build_prioritized_action_groups_payload_groups_legacy_actions_under_template_impact(monkeypatch):
+    class _FakeCursor:
+        def __init__(self, docs):
+            self._docs = list(docs)
+
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        def limit(self, value):
+            self._docs = self._docs[:value]
+            return self
+
+        def __iter__(self):
+            return iter(self._docs)
+
+    class _FakeCollection:
+        def count_documents(self, _query):
+            return 1
+
+        def aggregate(self, _pipeline):
+            return [{"_id": "template_impact", "total": 1, "proposed_count": 1}]
+
+        def find(self, query, _projection=None):
+            assert query["$and"][0]["$or"][0] == {"business_context.outcome": "template_impact"}
+            return _FakeCursor([{"_id": "legacy-action"}])
+
+    seen: list[str | None] = []
+
+    def _fake_list_actions_with_priority(**kwargs):
+        seen.append(kwargs["business_outcome"])
+        return (
+            [
+                {
+                    "id": "legacy-action",
+                    "type": "UPDATE_TITLE",
+                    "status": "PROPOSED",
+                    "business_context": {"outcome": "template_impact"},
+                    "business_value_score": 40,
+                    "priority_score": 50,
+                }
+            ],
+            1,
+            {"scan_scope": "latest_completed"},
+        )
+
+    monkeypatch.setattr("app.services.actions._col", lambda db=None: _FakeCollection())
+    monkeypatch.setattr(
+        "app.services.actions._build_prioritized_query",
+        lambda **_kwargs: ({}, {"id": "job-1", "finished_at": "2026-04-18T00:00:00Z"}),
+    )
+    monkeypatch.setattr("app.services.actions.list_actions_with_priority", _fake_list_actions_with_priority)
+
+    payload = build_prioritized_action_groups_payload(
+        project_id="project-1",
+        status="ALL",
+        scan_scope="latest_completed",
+        group_by="business_outcome",
+    )
+
+    assert seen == [None]
+    assert payload["group_by"] == "business_outcome"
+    assert payload["groups"][0]["group_label"] == "Fix template-level issues"
+    assert payload["groups"][0]["proposed_action_ids"] == ["legacy-action"]

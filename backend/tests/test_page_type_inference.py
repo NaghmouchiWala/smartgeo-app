@@ -23,6 +23,29 @@ def test_infer_page_type_uses_jsonld_before_nlp_and_url():
     assert details == {"page_type": "support", "source": "jsonld", "confirmed": True}
 
 
+def test_infer_page_type_prefers_specific_product_jsonld_over_webpage():
+    details = infer_page_type_details(
+        features={
+            "url": "https://tdiscount.tn/produit/audio/apple-airpods-3-blanc/",
+            "jsonld_types": ["WebPage", "BreadcrumbList", "Product"],
+        },
+        nlp_signals={"intent": "other"},
+    )
+    assert details == {"page_type": "product", "source": "jsonld", "confirmed": True}
+
+
+def test_infer_page_type_detects_my_account_as_utility_before_webpage_jsonld():
+    details = infer_page_type_details(
+        features={
+            "url": "https://tdiscount.tn/my-account/",
+            "jsonld_types": ["WebPage"],
+            "word_count": 900,
+        },
+        nlp_signals={"intent": "guide"},
+    )
+    assert details == {"page_type": "utility", "source": "url", "confirmed": False}
+
+
 def test_infer_page_type_falls_back_to_url_markers():
     details = infer_page_type_details(
         features={"url": "https://example.com/support/refunds"},

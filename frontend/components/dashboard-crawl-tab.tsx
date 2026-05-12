@@ -5,6 +5,7 @@ import { StartScanForm } from "@/components/crawl-start-scan-form"
 import { CrawlJobTable } from "@/components/crawl-job-table"
 import { CrawlJobDrawer } from "@/components/crawl-job-drawer"
 import { createCrawlJob, listCrawlJobs } from "@/lib/crawl-api"
+import { fetchJSON } from "@/lib/api-client"
 import { useToast } from "@/hooks/use-toast"
 import type { CrawlJob, CreateCrawlJobPayload } from "@/lib/crawl-types"
 
@@ -15,31 +16,32 @@ interface DashboardCrawlTabProps {
 
 export function DashboardCrawlTab({ projectId, onDataChanged }: DashboardCrawlTabProps) {
   const [jobs, setJobs] = useState<CrawlJob[]>([])
+  const [actionQuality, setActionQuality] = useState<ActionQualitySummary | null>(null)
   const [loadingJobs, setLoadingJobs] = useState(true)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const formRef = useRef<HTMLDivElement>(null)
+  const jobsRef = useRef<CrawlJob[]>([])
   const { toast } = useToast()
 
   const fetchJobs = useCallback(async () => {
     const res = await listCrawlJobs(projectId)
     if (res.data) {
       const nextJobs = Array.isArray(res.data) ? res.data : []
-      setJobs((prevJobs) => {
-        const previousById = new Map(prevJobs.map((job) => [job.id, job.status]))
-        const hasTerminalTransition = nextJobs.some((job) => {
-          const previousStatus = previousById.get(job.id)
-          return (
-            (previousStatus === "RUNNING" || previousStatus === "QUEUED")
-            && !["RUNNING", "QUEUED"].includes(job.status)
-          )
-        })
-        if (hasTerminalTransition) {
-          onDataChanged?.()
-        }
-        return nextJobs
+      const previousById = new Map(jobsRef.current.map((job) => [job.id, job.status]))
+      const hasTerminalTransition = nextJobs.some((job) => {
+        const previousStatus = previousById.get(job.id)
+        return (
+          (previousStatus === "RUNNING" || previousStatus === "QUEUED")
+          && !["RUNNING", "QUEUED"].includes(job.status)
+        )
       })
+      jobsRef.current = nextJobs
+      setJobs(nextJobs)
+      if (hasTerminalTransition) {
+        onDataChanged?.()
+      }
     } else if (res.error) {
       toast({ title: "Failed to load crawl jobs", description: res.error, variant: "destructive" })
     }
@@ -93,8 +95,38 @@ export function DashboardCrawlTab({ projectId, onDataChanged }: DashboardCrawlTa
   }
 
   const activeJob = jobs.find((job) => job.status === "RUNNING" || job.status === "QUEUED")
+  const latestCompletedJob = jobs.find((job) => job.status === "DONE")
   const hasActiveJob = !!activeJob
   const hasCancellingJob = !!(activeJob && activeJob.cancel_requested_at)
+
+  useEffect(() => {
+    if (!latestCompletedJob) {
+      setActionQuality(null)
+      return
+    }
+    let cancelled = false
+    async function fetchActionQuality() {
+      const res = await fetchJSON<ActionQualityResponse>(
+        `/projects/${projectId}/actions/prioritized`,
+        {
+          limit: 1,
+          scan_scope: "latest_completed",
+        },
+        { autoLogoutOn401: false },
+      )
+      if (cancelled) return
+      if (res.data) {
+        setActionQuality({
+          visibleTotal: Number(res.data.total ?? 0),
+          suppressedByReason: res.data.quality_counts?.suppressed?.by_reason ?? {},
+        })
+      }
+    }
+    void fetchActionQuality()
+    return () => {
+      cancelled = true
+    }
+  }, [latestCompletedJob, projectId])
 
   return (
     <div className="p-6 space-y-6">
@@ -107,6 +139,8 @@ export function DashboardCrawlTab({ projectId, onDataChanged }: DashboardCrawlTa
         />
       </div>
 
+      <CrawlQualityPanel job={latestCompletedJob ?? activeJob ?? null} actionQuality={actionQuality} />
+
       <CrawlJobTable jobs={jobs} loading={loadingJobs} onViewJob={handleViewJob} onStartScanClick={scrollToForm} />
 
       <CrawlJobDrawer
@@ -118,6 +152,128 @@ export function DashboardCrawlTab({ projectId, onDataChanged }: DashboardCrawlTa
         onDataChanged={onDataChanged}
         onToast={handleToast}
       />
+    </div>
+  )
+}
+
+interface ActionQualityResponse {
+  total?: number
+  quality_counts?: {
+    suppressed?: {
+      total?: number
+      by_reason?: Record<string, number>
+    }
+  }
+}
+
+interface ActionQualitySummary {
+  visibleTotal: number
+  suppressedByReason: Record<string, number>
+}
+
+function statNumber(value: unknown): number {
+  const parsed = Number(value ?? 0)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function pct(part: number, total: number): string {
+  if (total <= 0) return "0%"
+  return `${Math.round((part / total) * 100)}%`
+}
+
+function CrawlQualityPanel({
+  job,
+  actionQuality,
+}: {
+  job: CrawlJob | null
+  actionQuality: ActionQualitySummary | null
+}) {
+  if (!job) {
+    return null
+  }
+
+  const stats = job.stats ?? {}
+  const sitemapAudited = statNumber(stats.sitemap_audited)
+  const crawlAudited = statNumber(stats.crawl_audited)
+  const bothAudited = statNumber(stats.both_sources_audited)
+  const auditedTotal = Math.max(statNumber(stats.audits_done), sitemapAudited + crawlAudited - bothAudited)
+  const unreliableSnapshots = statNumber(stats.unreliable_snapshots)
+  const errorSnapshots = statNumber(stats.error_snapshots)
+  const mediaRejected = statNumber(stats.sitemap_noise_rejected)
+  const hasJobActionStats = stats.action_surfaced_total !== undefined || stats.actions_created !== undefined
+  const jobVisibleActions = Math.max(statNumber(stats.action_surfaced_total), statNumber(stats.actions_created))
+  const visibleActions = hasJobActionStats ? jobVisibleActions : (actionQuality?.visibleTotal ?? 0)
+  const crawlSuppressedByReason = stats.action_suppressed_reasons ?? {}
+  const apiSuppressedByReason = actionQuality?.suppressedByReason ?? {}
+  const suppressedByReason = Object.keys(crawlSuppressedByReason).length > 0 ? crawlSuppressedByReason : apiSuppressedByReason
+  const suppressedTotal = Math.max(
+    statNumber(stats.action_suppressed_total) + statNumber(stats.action_suppressed_by_gate_total),
+    Object.values(suppressedByReason).reduce((sum, value) => sum + statNumber(value), 0),
+  )
+  const actionTotal = visibleActions + suppressedTotal
+  const topSuppressionReasons = Object.entries(suppressedByReason)
+    .sort((a, b) => statNumber(b[1]) - statNumber(a[1]))
+    .slice(0, 3)
+
+  return (
+    <div className="rounded-xl border border-blue-100 bg-gradient-to-r from-blue-50 via-white to-slate-50 p-5 shadow-sm">
+      <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-700">Crawl quality debug</p>
+          <h3 className="mt-2 text-lg font-semibold text-slate-950">
+            {job.status === "DONE" ? "Latest completed crawl quality" : "Active crawl quality"}
+          </h3>
+          <p className="mt-1 text-sm text-slate-600">
+            Validates source mix, rejected noise, unreliable snapshots, and recommendation visibility.
+          </p>
+        </div>
+        <span className="rounded-full border border-blue-200 bg-white px-3 py-1 text-xs font-semibold text-blue-700">
+          {String(job.config?.discovery_mode ?? "HYBRID").replaceAll("_", " ")}
+        </span>
+      </div>
+
+      <div className="mt-5 grid gap-3 md:grid-cols-4">
+        <QualityMetric
+          label="Audited source mix"
+          value={`${sitemapAudited} sitemap / ${crawlAudited} crawl`}
+          detail={`${pct(crawlAudited, auditedTotal)} real-crawl coverage`}
+        />
+        <QualityMetric
+          label="Sitemap noise rejected"
+          value={String(mediaRejected)}
+          detail="Media/assets filtered before queue budget"
+        />
+        <QualityMetric
+          label="Unreliable snapshots"
+          value={String(unreliableSnapshots)}
+          detail={`${errorSnapshots} detected as error/protected pages`}
+        />
+        <QualityMetric
+          label="Visible vs suppressed actions"
+          value={`${visibleActions} / ${suppressedTotal}`}
+          detail={`${pct(suppressedTotal, actionTotal)} suppressed by quality gates`}
+        />
+      </div>
+
+      {topSuppressionReasons.length > 0 ? (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {topSuppressionReasons.map(([reason, count]) => (
+            <span key={reason} className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-700">
+              {reason.replaceAll("_", " ")}: <strong>{count}</strong>
+            </span>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function QualityMetric({ label, value, detail }: { label: string; value: string; detail: string }) {
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white p-4">
+      <p className="text-xs font-medium uppercase tracking-[0.16em] text-slate-500">{label}</p>
+      <p className="mt-2 text-xl font-semibold text-slate-950">{value}</p>
+      <p className="mt-1 text-xs text-slate-500">{detail}</p>
     </div>
   )
 }

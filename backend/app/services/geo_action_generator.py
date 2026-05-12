@@ -8,12 +8,14 @@ from app.services.action_policy import should_suppress_action_recommendations
 from app.services.action_quality import build_action_quality_contract
 from app.services.audit_engine import ENGINE_VERSION
 from app.services.page_type_inference import infer_page_type_details
+from app.services.recommendation_gate import apply_recommendation_gate
+from app.services.snapshot_quality import is_snapshot_reliable, text_gibberish_score
 from app.services.utils import get_logger
 
 
 logger = get_logger(__name__)
 
-INFORMATIONAL_INTENTS = {"faq", "guide", "blog", "support", "other"}
+INFORMATIONAL_INTENTS = {"faq", "guide", "blog", "support"}
 FAQ_ACTION_INTENTS = {"faq", "guide", "support", "blog"}
 FAQ_MIN_WORDS_BY_INTENT = {
     "faq": 200,
@@ -61,6 +63,32 @@ def _as_int(value: Any, default: int = 0) -> int:
 def _has_faq_schema(features: dict[str, Any]) -> bool:
     jsonld_types = [str(item).lower() for item in (features.get("jsonld_types") or [])]
     return any("faq" in item for item in jsonld_types)
+
+
+def _normalized_jsonld_types(features: dict[str, Any]) -> set[str]:
+    result: set[str] = set()
+    for raw in features.get("jsonld_types") or []:
+        text = str(raw or "").strip().lower()
+        if "/" in text:
+            text = text.rsplit("/", 1)[-1]
+        if ":" in text:
+            text = text.rsplit(":", 1)[-1]
+        if text:
+            result.add(text)
+    return result
+
+
+def _has_relevant_structured_data(features: dict[str, Any], page_type: str) -> bool:
+    types = _normalized_jsonld_types(features)
+    if not types:
+        return False
+    if page_type == "product":
+        return bool(types & {"product", "offer"})
+    if page_type in {"article", "guide"}:
+        return bool(types & {"article", "blogposting", "newsarticle", "technicalarticle", "howto"})
+    if page_type == "support":
+        return bool(types & {"faqpage", "qapage", "contactpage", "aboutpage"})
+    return False
 
 
 def _has_tldr(clean_text: str) -> bool:
@@ -164,7 +192,14 @@ def _structured_data_name(*, features: dict[str, Any], page_url: str) -> str | N
 
 
 def _structured_data_description(*, clean_text: str, features: dict[str, Any]) -> str | None:
-    return _first_non_empty(features.get("meta_description"), _truncate_to_words(clean_text, 28))
+    meta_description = _first_non_empty(features.get("meta_description"))
+    if meta_description and text_gibberish_score(meta_description) < 0.25:
+        return meta_description
+
+    fallback = _truncate_to_words(clean_text, 28)
+    if len(fallback) < 50 or text_gibberish_score(fallback) >= 0.12:
+        return None
+    return fallback
 
 
 def _build_structured_data_jsonld(
@@ -230,6 +265,9 @@ def get_faq_action_candidate(
     page_type_details = infer_page_type_details(features=features, nlp_signals=nlp_signals)
     if page_type_details["page_type"] == "utility":
         logger.debug("FAQ schema skipped for utility page_type url=%s", normalized_page_url)
+        return None
+    if not is_snapshot_reliable(features):
+        logger.debug("FAQ schema skipped for unreliable snapshot url=%s", normalized_page_url)
         return None
     if normalized_page_url and should_suppress_action_recommendations(normalized_page_url):
         logger.debug("FAQ schema skipped for utility page url=%s", normalized_page_url)
@@ -317,6 +355,10 @@ def _build_structured_data_action(
     page_type = str(page_type_details.get("page_type") or "other")
     if page_type not in {"article", "guide", "support", "product", "category", "landing", "other"}:
         return None
+    if not is_snapshot_reliable(features):
+        return None
+    if _has_relevant_structured_data(features, page_type):
+        return None
     if structure >= structured_data_threshold or jsonld_items_count != 0:
         return None
 
@@ -327,7 +369,7 @@ def _build_structured_data_action(
         page_url=normalized_page_url,
     )
     schema_type = str(jsonld.get("@type") or "WebPage")
-    return _build_action(
+    action = _build_action(
         action_type="ADD_STRUCTURED_DATA",
         rule_id="geo_structured_data",
         rationale=(
@@ -351,6 +393,7 @@ def _build_structured_data_action(
             "jsonld_strategy": "deterministic_page_type_payload",
         },
     )
+    return apply_recommendation_gate(action=action, features=features, page_type_details=page_type_details)
 
 
 def _build_action(
@@ -430,6 +473,10 @@ def generate_geo_actions(
     existing_types: set[str] = set()
     page_type_details = infer_page_type_details(features=features, nlp_signals=nlp_signals)
     page_type = page_type_details["page_type"]
+    if page_type == "utility":
+        return []
+    if not is_snapshot_reliable(features):
+        return []
     strictness = _normalized_strictness(project_config)
     enabled_action_types = {str(value).strip() for value in (project_config or {}).get("enabled_action_types") or [] if str(value).strip()}
     disabled_action_types = {str(value).strip() for value in (project_config or {}).get("disabled_action_types") or [] if str(value).strip()}
@@ -493,7 +540,7 @@ def generate_geo_actions(
         )
         return [structured_data_action] if structured_data_action else []
 
-    if page_type in {"article", "guide", "support", "landing", "other"} and answer_first < answer_first_threshold and not has_tldr and word_count >= minimum_tldr_words:
+    if page_type in {"article", "guide", "support"} and answer_first < answer_first_threshold and not has_tldr and word_count >= minimum_tldr_words:
         push(
             _build_action(
                 action_type="ADD_TLDR_SUMMARY",
@@ -515,7 +562,7 @@ def generate_geo_actions(
             )
         )
 
-    if page_type in {"article", "guide", "support", "other"} and citation_readiness < citation_sources_threshold and intent in INFORMATIONAL_INTENTS and word_count >= minimum_informational_words and links_external < 2:
+    if page_type in {"article", "guide", "support"} and citation_readiness < citation_sources_threshold and intent in INFORMATIONAL_INTENTS and word_count >= minimum_informational_words and links_external < 2:
         push(
             _build_action(
                 action_type="ADD_CITATION_SOURCES",
@@ -559,7 +606,7 @@ def generate_geo_actions(
             )
         )
 
-    if page_type in {"article", "guide", "support", "landing", "other"} and entity_coverage < entity_coverage_low_threshold and len(entities) < 3:
+    if page_type in {"article", "guide", "support"} and entity_coverage < entity_coverage_low_threshold and intent in INFORMATIONAL_INTENTS and len(entities) < 3:
         push(
             _build_action(
                 action_type="IMPROVE_ENTITY_COVERAGE",
@@ -638,7 +685,7 @@ def generate_geo_actions(
             )
         )
 
-    if page_type in {"article", "guide", "support", "landing", "other"} and freshness < freshness_threshold:
+    if page_type in {"article", "guide", "support"} and intent in INFORMATIONAL_INTENTS and freshness < freshness_threshold:
         push(
             _build_action(
                 action_type="UPDATE_CONTENT_FRESHNESS",

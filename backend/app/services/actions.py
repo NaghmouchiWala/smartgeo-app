@@ -2,6 +2,7 @@ from __future__ import annotations
 from datetime import datetime
 from time import perf_counter
 from typing import Optional, Any
+import copy
 import hashlib
 import re
 from pymongo.collection import Collection
@@ -10,8 +11,15 @@ from pymongo import ASCENDING, DESCENDING
 from app.services.mongo import get_db
 from app.services.audit_engine import ENGINE_VERSION
 from app.services.action_quality import mark_action_needs_reaudit
+from app.services.business_context import ACTION_CRAWL_ACCESS_BLOCKER, enrich_action_with_business_context
 from app.services.cms_connections import get_cms_connection
 from app.services.cms_write_policy import resolve_action_write_policy
+from app.services.confidence_engine import (
+    compute_confidence_level,
+    record_approval,
+    record_rejection,
+)
+from app.services.template_detection import build_template_group_key, detect_template_fingerprint
 from app.services.utils import stable_json, updated_at_sort_key, utc_now, validate_object_id, with_id, get_logger
 
 
@@ -28,14 +36,134 @@ SCAN_SCOPE_ALL_CURRENT = "all_current"
 FINAL_STATUSES = {STATUS_APPROVED, STATUS_APPLIED}
 ALLOWED_SEVERITIES = {"LOW", "MEDIUM", "HIGH"}
 ALLOWED_EASES = {"EASY", "MEDIUM", "HARD"}
-PRIORITIZED_SORT_FIELDS = {"priority_score", "updated_at", "clicks"}
+PRIORITIZED_SORT_FIELDS = {"priority_score", "business_value_score", "updated_at", "clicks"}
 PRIORITIZED_SORT_DIRECTIONS = {"asc", "desc"}
 PRIORITIZED_SCAN_SCOPES = {SCAN_SCOPE_LATEST_COMPLETED, SCAN_SCOPE_ALL_CURRENT}
 _PRIORITY_SCORE_WINDOW_MULTIPLIER = 4
 _PRIORITY_SCORE_WINDOW_MIN = 200
 _PRIORITY_SCORE_WINDOW_MAX = 1000
+_COMMERCE_URL_RE = r"/(?:produit|product|products|categorie-produit|category|categories|collection|collections|shop)(?:/|$)"
+_TEMPLATE_GENERIC_SEGMENTS = {
+    "categorie",
+    "categorie-produit",
+    "categories",
+    "category",
+    "collection",
+    "collections",
+    "product",
+    "products",
+    "produit",
+    "produits",
+    "shop",
+    "store",
+    "boutique",
+    # Locale codes
+    "fr",
+    "en",
+    "ar",
+    "de",
+    "es",
+    "it",
+    "pt",
+    "nl",
+    # CMS boilerplate path segments
+    "accueil",
+    "home",
+    "index",
+    "page",
+    "pages",
+    "blog",
+    "post",
+    "posts",
+    "article",
+    "articles",
+    "catalogue",
+    "catalog",
+    "www",
+}
+_TEMPLATE_TYPE_LABELS = {
+    "article": "Article pages",
+    "category": "Category pages",
+    "guide": "Guide pages",
+    "landing": "Landing pages",
+    "other": "Similar pages",
+    "product": "Product pages",
+    "support": "Support pages",
+    "utility": "Utility pages",
+}
 _utc_now = utc_now
 _stable_json = stable_json
+
+
+def _visible_action_filter() -> dict[str, Any]:
+    return {
+        "$or": [
+            {"quality_gate.visible": {"$ne": False}},
+            {"quality_gate": {"$exists": False}},
+        ]
+    }
+
+
+def _merge_and_filter_visible(query: dict[str, Any]) -> dict[str, Any]:
+    visible_filter = _visible_action_filter()
+    if "$and" in query:
+        query["$and"].append(visible_filter)
+    else:
+        query["$and"] = [visible_filter]
+    return query
+
+
+def _manual_only_action_filter() -> dict[str, Any]:
+    return {
+        "$and": [
+            {"automation_level": {"$ne": "manual_only"}},
+            {"business_context.action_plan.automation_level": {"$ne": "manual_only"}},
+            {"payload.manual_only": {"$ne": True}},
+        ]
+    }
+
+
+def _is_manual_only_action(action: dict[str, Any]) -> bool:
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+    business = action.get("business_context") if isinstance(action.get("business_context"), dict) else {}
+    action_plan = business.get("action_plan") if isinstance(business.get("action_plan"), dict) else {}
+    return (
+        action.get("automation_level") == "manual_only"
+        or action_plan.get("automation_level") == "manual_only"
+        or payload.get("manual_only") is True
+    )
+
+
+def _merge_and_filter_reviewable(query: dict[str, Any]) -> dict[str, Any]:
+    manual_filter = _manual_only_action_filter()
+    if "$and" in query:
+        query["$and"].append(manual_filter)
+    else:
+        query["$and"] = [manual_filter]
+    return query
+
+
+def _preserve_stored_business_baseline(
+    *,
+    stored_context: Any,
+    refreshed_context: Any,
+) -> dict[str, Any] | None:
+    if not isinstance(refreshed_context, dict):
+        return None
+    merged = dict(refreshed_context)
+    if isinstance(stored_context, dict) and isinstance(stored_context.get("baseline"), dict):
+        identity_keys = ("category", "outcome", "grouping_scope", "business_fingerprint")
+        has_stored_identity = any(stored_context.get(key) is not None for key in identity_keys)
+        if has_stored_identity:
+            same_identity = all(
+                stored_context.get(key) == refreshed_context.get(key)
+                for key in identity_keys
+                if stored_context.get(key) is not None or refreshed_context.get(key) is not None
+            )
+            if not same_identity:
+                return merged
+        merged["baseline"] = stored_context["baseline"]
+    return merged
 
 
 def _col(db: Optional[Database] = None) -> Collection:
@@ -45,6 +173,44 @@ def _col(db: Optional[Database] = None) -> Collection:
 
 def _database(db: Optional[Database] = None) -> Database:
     return db if db is not None else get_db()
+
+
+def suppress_source_job_content_actions_for_crawl_blocker(
+    *,
+    project_id: str,
+    source_job_id: str,
+    db: Optional[Database] = None,
+) -> int:
+    """
+    When a crawl is unreliable at site level, only the crawl/access diagnostic
+    should remain visible. Page-level content actions from the same run would
+    overstate certainty and violate the conservative recommendation contract.
+    """
+    if not project_id or not source_job_id:
+        return 0
+    now = utc_now()
+    result = _col(db).update_many(
+        {
+            "project_id": project_id,
+            "source_job_id": source_job_id,
+            "type": {"$ne": ACTION_CRAWL_ACCESS_BLOCKER},
+            "$or": [
+                {"quality_gate.visible": {"$ne": False}},
+                {"quality_gate": {"$exists": False}},
+            ],
+        },
+        {
+            "$set": {
+                "quality_gate.visible": False,
+                "quality_gate.suppression_reason": "sitewide_unreliable_crawl",
+                "quality_gate.publish_eligible": False,
+                "publish_eligible": False,
+                "suppression_reason": "sitewide_unreliable_crawl",
+                "updated_at": now,
+            }
+        },
+    )
+    return int(getattr(result, "modified_count", 0) or 0)
 
 
 def _compute_fingerprint(action_type: str, target: dict[str, Any], payload: dict[str, Any]) -> str:
@@ -109,6 +275,16 @@ def upsert_action_proposals(
         payload = a.get("payload") or {}
         fingerprint = _compute_fingerprint(a_type, target, payload)
         incoming_engine_version = str(a.get("engine_version") or ENGINE_VERSION)
+        quality_gate = a.get("quality_gate") if isinstance(a.get("quality_gate"), dict) else None
+        business_context = a.get("business_context") if isinstance(a.get("business_context"), dict) else None
+        context_evidence = (business_context or {}).get("evidence")
+        context_quality = context_evidence.get("quality") if isinstance(context_evidence, dict) else {}
+        page_type = str(a.get("page_type") or (context_quality or {}).get("page_type") or "other")
+        template_fingerprint = a.get("template_fingerprint") or detect_template_fingerprint(url=url, page_type=page_type)
+        template_group_key = a.get("template_group_key") or build_template_group_key(
+            action={**a, "url": url, "page_type": page_type, "template_fingerprint": template_fingerprint},
+            business_context=business_context,
+        )
 
         # Current behavior: 1 action per (project_id, page_id, type) for multi-tenant isolation
         existing = col.find_one({"project_id": project_id, "page_id": page_id, "type": a_type})
@@ -149,6 +325,20 @@ def upsert_action_proposals(
                             **provenance_updates,
                             "updated_at": now,
                             "needs_reaudit": False,
+                            "quality_gate": quality_gate,
+                            "business_context": business_context,
+                            "business_value_score": a.get("business_value_score"),
+                            "business_fingerprint": a.get("business_fingerprint"),
+                            "template_fingerprint": template_fingerprint,
+                            "template_group_key": template_group_key,
+                            "automation_level": a.get("automation_level"),
+                            "risk_level": a.get("risk_level"),
+                            "snapshot_reliable": a.get("snapshot_reliable"),
+                            "page_type_reliable": a.get("page_type_reliable"),
+                            "payload_safe": a.get("payload_safe"),
+                            "publish_eligible": a.get("publish_eligible"),
+                            "suppression_reason": a.get("suppression_reason"),
+                            "llm_validated": a.get("llm_validated"),
                         },
                         "$unset": {
                             "superseded_by_job_id": "",
@@ -185,6 +375,20 @@ def upsert_action_proposals(
             "title_strategy": a.get("title_strategy"),
             "title_value_score": a.get("title_value_score"),
             "entity_coverage_gain": a.get("entity_coverage_gain"),
+            "quality_gate": quality_gate,
+            "business_context": business_context,
+            "business_value_score": a.get("business_value_score"),
+            "business_fingerprint": a.get("business_fingerprint"),
+            "template_fingerprint": template_fingerprint,
+            "template_group_key": template_group_key,
+            "automation_level": a.get("automation_level"),
+            "risk_level": a.get("risk_level"),
+            "snapshot_reliable": a.get("snapshot_reliable"),
+            "page_type_reliable": a.get("page_type_reliable"),
+            "payload_safe": a.get("payload_safe"),
+            "publish_eligible": a.get("publish_eligible"),
+            "suppression_reason": a.get("suppression_reason"),
+            "llm_validated": a.get("llm_validated"),
             "engine_version": incoming_engine_version,
             "needs_reaudit": False,
             "status": STATUS_PROPOSED,
@@ -234,6 +438,7 @@ def count_actions(
     q: dict[str, Any] = {"project_id": project_id}
     if status:
         q["status"] = status
+    _merge_and_filter_visible(q)
     return _col(db).count_documents(q)
 
 
@@ -247,6 +452,7 @@ def count_actions_by_status(
     scope_filter, _ = _build_scan_scope_filter(project_id=project_id, scan_scope=scan_scope, db=db)
     match_query: dict[str, Any] = {"project_id": project_id}
     match_query.update(scope_filter)
+    _merge_and_filter_visible(match_query)
     pipeline = [
         {"$match": match_query},
         {"$group": {"_id": "$status", "count": {"$sum": 1}}},
@@ -268,12 +474,45 @@ def count_actions_by_type(
     q: dict[str, Any] = {"project_id": project_id}
     if status:
         q["status"] = status
+    _merge_and_filter_visible(q)
     pipeline = [
         {"$match": q},
         {"$group": {"_id": "$type", "count": {"$sum": 1}}},
         {"$sort": {"count": -1}},
     ]
     return [{"type": doc["_id"], "count": doc["count"]} for doc in _col(db).aggregate(pipeline)]
+
+
+def count_suppressed_actions_by_reason(
+    project_id: str,
+    *,
+    scan_scope: str = SCAN_SCOPE_ALL_CURRENT,
+    db: Optional[Database] = None,
+) -> dict[str, Any]:
+    scope_filter, _ = _build_scan_scope_filter(project_id=project_id, scan_scope=scan_scope, db=db)
+    match_query: dict[str, Any] = {
+        "project_id": project_id,
+        "quality_gate.visible": False,
+    }
+    match_query.update(scope_filter)
+    pipeline = [
+        {"$match": match_query},
+        {
+            "$group": {
+                "_id": {"$ifNull": ["$quality_gate.suppression_reason", "$suppression_reason"]},
+                "count": {"$sum": 1},
+            }
+        },
+        {"$sort": {"count": -1}},
+    ]
+    by_reason: dict[str, int] = {}
+    total = 0
+    for row in _col(db).aggregate(pipeline):
+        reason = str(row.get("_id") or "unknown")
+        count = int(row.get("count") or 0)
+        by_reason[reason] = count
+        total += count
+    return {"total": total, "by_reason": by_reason}
 
 
 def list_actions(
@@ -292,6 +531,7 @@ def list_actions(
     q: dict[str, Any] = {"project_id": project_id}
     if status:
         q["status"] = status
+    _merge_and_filter_visible(q)
 
     cursor = (
         _col(db)
@@ -319,6 +559,11 @@ def approve_action(action_id: str, db: Optional[Database] = None) -> dict | None
     # APPLIED actions must not be re-approved (would allow re-execution).
     if doc.get("status") not in {STATUS_PROPOSED, STATUS_REJECTED}:
         return with_id(doc)
+    quality_gate = doc.get("quality_gate") if isinstance(doc.get("quality_gate"), dict) else {}
+    if quality_gate.get("visible") is False or quality_gate.get("payload_safe") is False:
+        return with_id(doc)
+    if _is_manual_only_action(doc):
+        return with_id(doc)
 
     now = _utc_now()
     _col(db).update_one(
@@ -328,6 +573,17 @@ def approve_action(action_id: str, db: Optional[Database] = None) -> dict | None
             "$unset": {"rejected_at": "", "rejection_reason": ""},
         },
     )
+    try:
+        connection = get_cms_connection(str(doc.get("project_id") or ""), db=db) or {}
+        record_approval(
+            project_id=str(doc.get("project_id") or ""),
+            action_type=str(doc.get("type") or ""),
+            template_fingerprint=str(doc.get("template_fingerprint") or ""),
+            cms_type=str(connection.get("cms_type") or ""),
+            db=_database(db),
+        )
+    except Exception:
+        logger.warning("confidence approval signal failed action_id=%s", action_id, exc_info=True)
     return get_action(action_id, db=db)
 
 
@@ -354,6 +610,17 @@ def reject_action(action_id: str, reason: Optional[str] = None, db: Optional[Dat
         unset_fields["rejection_reason"] = ""
 
     _col(db).update_one({"_id": oid}, {"$set": set_fields, "$unset": unset_fields})
+    try:
+        connection = get_cms_connection(str(doc.get("project_id") or ""), db=db) or {}
+        record_rejection(
+            project_id=str(doc.get("project_id") or ""),
+            action_type=str(doc.get("type") or ""),
+            template_fingerprint=str(doc.get("template_fingerprint") or ""),
+            cms_type=str(connection.get("cms_type") or ""),
+            db=_database(db),
+        )
+    except Exception:
+        logger.warning("confidence rejection signal failed action_id=%s", action_id, exc_info=True)
     return get_action(action_id, db=db)
 
 
@@ -382,15 +649,37 @@ def batch_approve_actions(
         return {"updated": 0, "skipped": total_requested, "total": total_requested}
 
     # Only update actions that belong to the project and are in PROPOSED status
-    result = _col(db).update_many(
-        {
+    approval_query: dict[str, Any] = {
             "_id": {"$in": oids},
             "project_id": project_id,
             "status": STATUS_PROPOSED,
-        },
+    }
+    _merge_and_filter_visible(approval_query)
+    _merge_and_filter_reviewable(approval_query)
+    approved_signal_docs = list(
+        _col(db).find(
+            approval_query,
+            {"type": 1, "template_fingerprint": 1},
+        )
+    )
+    result = _col(db).update_many(
+        approval_query,
         {"$set": {"status": STATUS_APPROVED, "approved_at": now, "updated_at": now}},
     )
     updated = result.modified_count
+    if updated:
+        try:
+            connection = get_cms_connection(project_id, db=db) or {}
+            for doc in approved_signal_docs:
+                record_approval(
+                    project_id=project_id,
+                    action_type=str(doc.get("type") or ""),
+                    template_fingerprint=str(doc.get("template_fingerprint") or ""),
+                    cms_type=str(connection.get("cms_type") or ""),
+                    db=_database(db),
+                )
+        except Exception:
+            logger.warning("batch confidence approval signals failed project_id=%s", project_id, exc_info=True)
     return {"updated": updated, "skipped": total_requested - updated, "total": total_requested}
 
 
@@ -442,6 +731,8 @@ def list_actions_with_priority(
     offset: int = 0,
     search: str | None = None,
     action_type: str | None = None,
+    business_outcome: str | None = None,
+    template_group_key: str | None = None,
     sort_by: str = "priority_score",
     sort_dir: str = "desc",
     scan_scope: str = SCAN_SCOPE_ALL_CURRENT,
@@ -471,6 +762,8 @@ def list_actions_with_priority(
         status=status,
         search=search,
         action_type=action_type,
+        business_outcome=business_outcome,
+        template_group_key=template_group_key,
         scan_scope=normalized_scan_scope,
         db=db,
     )
@@ -555,6 +848,13 @@ def list_actions_with_priority(
     if missing_page_ids:
         gsc_metrics_map.update(get_gsc_metrics_bulk(missing_page_ids, project_id=project_id, db=db))
 
+    features_map: dict[str, dict[str, Any]] = {}
+    if page_ids:
+        for row in database["page_features"].find({"project_id": project_id, "page_id": {"$in": page_ids}}):
+            page_id = str(row.get("page_id") or "")
+            if page_id:
+                features_map[page_id] = row
+
     cms_resource_type_map: dict[str, str] = {}
     if page_ids:
         for row in database["cms_page_mappings"].find(
@@ -614,6 +914,7 @@ def list_actions_with_priority(
         gsc_metrics = gsc_metrics_map.get(page_id) if page_id else None
         geo_signals = geo_signals_map.get(page_id) if page_id else None
         nlp_signals = nlp_signals_map.get(page_id) if page_id else None
+        features = features_map.get(page_id) if page_id else None
         doc["cms_resource_type"] = cms_resource_type_map.get(page_id, "")
         doc["write_policy"] = resolve_action_write_policy(
             action=doc,
@@ -631,6 +932,45 @@ def list_actions_with_priority(
         doc["priority_score"] = score_result["score"]
         doc["priority_raw"] = score_result["raw_score"]
         doc["priority_components"] = score_result.get("components")
+        enriched_doc = enrich_action_with_business_context(
+            action=doc,
+            project_id=project_id,
+            features=features,
+            gsc_metrics=gsc_metrics,
+            geo_signals=geo_signals,
+            nlp_signals=nlp_signals,
+            write_policy=doc.get("write_policy"),
+        )
+        refreshed_business_context = _preserve_stored_business_baseline(
+            stored_context=doc.get("business_context"),
+            refreshed_context=enriched_doc.get("business_context"),
+        )
+        doc.update(
+            {
+                "business_context": refreshed_business_context,
+                "business_value_score": enriched_doc.get("business_value_score"),
+                "business_fingerprint": (
+                    refreshed_business_context.get("business_fingerprint")
+                    if isinstance(refreshed_business_context, dict)
+                    else enriched_doc.get("business_fingerprint")
+                ),
+                "template_fingerprint": enriched_doc.get("template_fingerprint"),
+                "template_group_key": enriched_doc.get("template_group_key"),
+                "automation_level": enriched_doc.get("automation_level"),
+                "risk_level": enriched_doc.get("risk_level"),
+            }
+        )
+        confidence = compute_confidence_level(
+            project_id=project_id,
+            action_type=str(doc.get("type") or ""),
+            template_fingerprint=str(doc.get("template_fingerprint") or ""),
+            cms_type=cms_type,
+            has_cms=bool(connection),
+            publishable=bool((doc.get("write_policy") or {}).get("safe")) and not _is_manual_only_action(doc),
+            db=database,
+        )
+        doc["confidence_level"] = confidence.get("level")
+        doc["confidence_reason"] = confidence.get("reason")
         doc["gsc_metrics"] = {
             "clicks": gsc_metrics.get("clicks") if gsc_metrics else None,
             "impressions": gsc_metrics.get("impressions") if gsc_metrics else None,
@@ -639,10 +979,11 @@ def list_actions_with_priority(
     scoring_ms = round((perf_counter() - score_started) * 1000, 2)
 
     serialize_started = perf_counter()
-    if normalized_sort_by == "priority_score":
+    if normalized_sort_by in {"priority_score", "business_value_score"}:
+        score_field = "business_value_score" if normalized_sort_by == "business_value_score" else "priority_score"
         actions.sort(
             key=lambda item: (
-                float(item.get("priority_score") or 0),
+                float(item.get(score_field) or 0),
                 updated_at_sort_key(item.get("updated_at")),
             ),
             reverse=normalized_sort_dir == "desc",
@@ -777,6 +1118,7 @@ def build_prioritized_actions_payload(
     offset: int = 0,
     search: str | None = None,
     action_type: str | None = None,
+    business_outcome: str | None = None,
     sort_by: str = "priority_score",
     sort_dir: str = "desc",
     scan_scope: str = SCAN_SCOPE_ALL_CURRENT,
@@ -790,6 +1132,8 @@ def build_prioritized_actions_payload(
         offset=offset,
         search=search,
         action_type=action_type,
+        business_outcome=business_outcome,
+        template_group_key=None,
         sort_by=sort_by,
         sort_dir=sort_dir,
         scan_scope=scan_scope,
@@ -807,11 +1151,242 @@ def build_prioritized_actions_payload(
         "sort_dir": sort_dir,
         "search": search,
         "action_type": action_type,
+        "business_outcome": business_outcome,
         "scan_scope": listing_context["scan_scope"],
         "listing_context": listing_context,
     }
     if include_status_counts:
-        payload["status_counts"] = count_actions_by_status(project_id, scan_scope=scan_scope, db=db)
+        payload["status_counts"] = count_actions_by_status(
+            project_id,
+            scan_scope=listing_context["scan_scope"],
+            db=db,
+        )
+        payload["quality_counts"] = {
+            "suppressed": count_suppressed_actions_by_reason(
+                project_id,
+                scan_scope=listing_context["scan_scope"],
+                db=db,
+            )
+        }
+    return payload
+
+
+def build_prioritized_action_groups_payload(
+    *,
+    project_id: str,
+    status: str | None = None,
+    search: str | None = None,
+    sort_by: str = "priority_score",
+    sort_dir: str = "desc",
+    scan_scope: str = SCAN_SCOPE_ALL_CURRENT,
+    items_per_group: int = 50,
+    group_by: str = "type",
+    include_status_counts: bool = False,
+    db: Optional[Database] = None,
+) -> dict[str, Any]:
+    """Return exact grouped recommendation counts with a bounded preview per type."""
+    normalized_status = None if status == "ALL" else status
+    normalized_sort_by = sort_by if sort_by in PRIORITIZED_SORT_FIELDS else "priority_score"
+    normalized_sort_dir = sort_dir if sort_dir in PRIORITIZED_SORT_DIRECTIONS else "desc"
+    normalized_scan_scope = scan_scope if scan_scope in PRIORITIZED_SCAN_SCOPES else SCAN_SCOPE_ALL_CURRENT
+    preview_limit = max(1, min(items_per_group, 100))
+
+    q, latest_completed_job = _build_prioritized_query(
+        project_id=project_id,
+        status=normalized_status,
+        search=search,
+        action_type=None,
+        business_outcome=None,
+        template_group_key=None,
+        scan_scope=normalized_scan_scope,
+        db=db,
+    )
+    total = _col(db).count_documents(q)
+    normalized_group_by = group_by if group_by in {"business_outcome", "template"} else "type"
+    if normalized_group_by == "business_outcome":
+        group_field: Any = _business_outcome_group_expression()
+    elif normalized_group_by == "template":
+        group_field = _template_group_expression()
+    else:
+        group_field = "$type"
+
+    reviewable_condition: dict[str, Any] = {
+        "$and": [
+            {"$eq": ["$status", STATUS_PROPOSED]},
+            {"$ne": ["$automation_level", "manual_only"]},
+            {"$ne": ["$business_context.action_plan.automation_level", "manual_only"]},
+            {"$ne": ["$payload.manual_only", True]},
+        ]
+    }
+    type_rows = list(
+        _col(db).aggregate(
+            [
+                {"$match": q},
+                {
+                    "$group": {
+                        "_id": group_field,
+                        "total": {"$sum": 1},
+                        "proposed_count": {
+                            "$sum": {"$cond": [{"$eq": ["$status", STATUS_PROPOSED]}, 1, 0]}
+                        },
+                        "reviewable_count": {
+                            "$sum": {
+                                "$cond": [
+                                    reviewable_condition,
+                                    1,
+                                    0,
+                                ]
+                            }
+                        },
+                        "action_types": {"$push": "$type"},
+                        "reviewable_action_types": {
+                            "$push": {"$cond": [reviewable_condition, "$type", None]}
+                        },
+                    }
+                },
+            ]
+        )
+    )
+
+    preview_candidate_limit = min(
+        _PRIORITY_SCORE_WINDOW_MAX,
+        max(preview_limit, preview_limit * max(len(type_rows), 1)),
+    )
+    preview_candidates, _preview_total, _preview_context = list_actions_with_priority(
+        project_id=project_id,
+        status=normalized_status,
+        limit=preview_candidate_limit,
+        offset=0,
+        search=search,
+        action_type=None,
+        business_outcome=None,
+        template_group_key=None,
+        sort_by=normalized_sort_by,
+        sort_dir=normalized_sort_dir,
+        scan_scope=normalized_scan_scope,
+        db=db,
+    )
+    preview_by_group: dict[str, list[dict[str, Any]]] = {}
+    for candidate in preview_candidates:
+        candidate_group_key = _action_group_key(candidate, normalized_group_by)
+        if not candidate_group_key:
+            continue
+        bucket = preview_by_group.setdefault(candidate_group_key, [])
+        if len(bucket) < preview_limit:
+            bucket.append(candidate)
+
+    groups: list[dict[str, Any]] = []
+    for row in type_rows:
+        group_key = str(row.get("_id") or "")
+        if not group_key:
+            continue
+
+        items = preview_by_group.get(group_key, [])
+        if not items and int(row.get("total") or 0) > 0:
+            # Rare fallback: a low-priority group may not appear in the global
+            # preview window. Keep one bounded per-group query only for that
+            # missing group instead of doing N scoring passes by default.
+            items, _group_total, _context = list_actions_with_priority(
+                project_id=project_id,
+                status=normalized_status,
+                limit=preview_limit,
+                offset=0,
+                search=search,
+                action_type=group_key if normalized_group_by == "type" else None,
+                business_outcome=group_key if normalized_group_by == "business_outcome" else None,
+                template_group_key=group_key if normalized_group_by == "template" else None,
+                sort_by=normalized_sort_by,
+                sort_dir=normalized_sort_dir,
+                scan_scope=normalized_scan_scope,
+                db=db,
+            )
+
+        proposed_ids: list[str] = []
+        proposed_ids_truncated = False
+        proposed_count = int(row.get("proposed_count") or 0)
+        if proposed_count > 0:
+            proposed_q = copy.deepcopy(q)
+            if normalized_group_by == "business_outcome":
+                _merge_business_outcome_filter(proposed_q, group_key)
+            elif normalized_group_by == "template":
+                _merge_template_group_filter(proposed_q, group_key)
+            else:
+                proposed_q["type"] = group_key
+            proposed_q["status"] = STATUS_PROPOSED
+            _merge_and_filter_reviewable(proposed_q)
+            cursor = _col(db).find(proposed_q, {"_id": 1}).sort("updated_at", DESCENDING).limit(501)
+            proposed_ids = [str(doc["_id"]) for doc in cursor if doc.get("_id") is not None]
+            if len(proposed_ids) > 500:
+                proposed_ids = proposed_ids[:500]
+                proposed_ids_truncated = True
+        reviewable_count = int(row.get("reviewable_count") or len(proposed_ids))
+        action_type_counts = _count_group_values(row.get("action_types"))
+        reviewable_action_type_counts = _count_group_values(row.get("reviewable_action_types"))
+
+        groups.append(
+            {
+                "type": group_key,
+                "group_by": normalized_group_by,
+                "group_label": (
+                    _business_outcome_label(group_key)
+                    if normalized_group_by == "business_outcome"
+                    else _template_group_label(group_key)
+                    if normalized_group_by == "template"
+                    else None
+                ),
+                "total": int(row.get("total") or len(items)),
+                "proposed_count": proposed_count,
+                "reviewable_count": reviewable_count,
+                "items": items,
+                "items_truncated": int(row.get("total") or 0) > len(items),
+                "proposed_action_ids": proposed_ids,
+                "reviewable_action_ids": proposed_ids,
+                "proposed_action_ids_truncated": proposed_ids_truncated,
+                "action_type_counts": action_type_counts,
+                "reviewable_action_type_counts": reviewable_action_type_counts,
+            }
+        )
+
+    def _group_sort_value(group: dict[str, Any]) -> tuple[float, float]:
+        first_item = (group.get("items") or [{}])[0] if group.get("items") else {}
+        if normalized_sort_by == "clicks":
+            metrics = first_item.get("gsc_metrics") if isinstance(first_item, dict) else None
+            value = float((metrics or {}).get("clicks") or 0)
+        elif normalized_sort_by == "updated_at":
+            value = updated_at_sort_key(
+                first_item.get("updated_at") if isinstance(first_item, dict) else None
+            ).timestamp()
+        elif normalized_sort_by == "business_value_score":
+            value = float(first_item.get("business_value_score") or 0) if isinstance(first_item, dict) else 0
+        else:
+            value = float(first_item.get("priority_score") or 0) if isinstance(first_item, dict) else 0
+        return value, float(group.get("total") or 0)
+
+    groups.sort(key=_group_sort_value, reverse=normalized_sort_dir == "desc")
+
+    payload: dict[str, Any] = {
+        "groups": groups,
+        "total": total,
+        "group_count": len(groups),
+        "items_per_group": preview_limit,
+        "group_by": normalized_group_by,
+        "status": status or STATUS_PROPOSED,
+        "project_id": project_id,
+        "sorted_by": normalized_sort_by,
+        "sort_dir": normalized_sort_dir,
+        "search": search,
+        "scan_scope": normalized_scan_scope,
+        "listing_context": {
+            "scan_scope": normalized_scan_scope,
+            "latest_completed_job_id": latest_completed_job.get("id") if latest_completed_job else None,
+            "latest_completed_job_finished_at": latest_completed_job.get("finished_at") if latest_completed_job else None,
+        },
+    }
+    if include_status_counts:
+        payload["status_counts"] = count_actions_by_status(project_id, scan_scope=normalized_scan_scope, db=db)
+        payload["quality_counts"] = {
+            "suppressed": count_suppressed_actions_by_reason(project_id, scan_scope=normalized_scan_scope, db=db)
+        }
     return payload
 
 
@@ -821,6 +1396,8 @@ def _build_prioritized_query(
     status: str | None,
     search: str | None,
     action_type: str | None,
+    business_outcome: str | None,
+    template_group_key: str | None,
     scan_scope: str,
     db: Optional[Database] = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -835,10 +1412,14 @@ def _build_prioritized_query(
         q["status"] = status
     if action_type:
         q["type"] = action_type
+    if business_outcome:
+        _merge_business_outcome_filter(q, business_outcome)
+    if template_group_key:
+        _merge_template_group_filter(q, template_group_key)
     tokens = [token for token in re.split(r"\s+", (search or "").strip()) if token]
     if tokens:
-        search_fields = ("url", "type", "rationale", "problem_summary", "value_summary")
-        q["$and"] = [
+        search_fields = ("url", "type", "rationale", "problem_summary", "value_summary", "business_context.title", "business_context.user_problem")
+        search_clauses = [
             {
                 "$or": [
                     {field: {"$regex": re.escape(token), "$options": "i"}}
@@ -847,7 +1428,428 @@ def _build_prioritized_query(
             }
             for token in tokens
         ]
+        existing_and = q.get("$and")
+        if existing_and is None:
+            q["$and"] = search_clauses
+        elif isinstance(existing_and, list):
+            existing_and.extend(search_clauses)
+        else:
+            q["$and"] = [existing_and, *search_clauses]
+    _merge_and_filter_visible(q)
     return q, latest_completed_job
+
+
+def _business_outcome_group_expression() -> dict[str, Any]:
+    stored_outcome = {"$ifNull": ["$business_context.outcome", ""]}
+    commerce_snippet_case = {
+        "$and": [
+            {"$in": ["$type", ["UPDATE_TITLE", "UPDATE_META_DESCRIPTION"]]},
+            {
+                "$or": [
+                    {"$in": ["$page_type", ["product", "category"]]},
+                    {"$eq": ["$business_context.category", "commerce_snippet_quality"]},
+                    {
+                        "$regexMatch": {
+                            "input": {"$ifNull": ["$url", ""]},
+                            "regex": _COMMERCE_URL_RE,
+                            "options": "i",
+                        }
+                    },
+                ]
+            },
+        ]
+    }
+    derived_outcome = {
+        "$switch": {
+            "branches": [
+                {
+                    "case": commerce_snippet_case,
+                    "then": "product_category_growth",
+                },
+                {
+                    "case": {"$eq": ["$type", "ADD_ALT_TEXT"]},
+                    "then": "image_accessibility",
+                },
+                {
+                    "case": {"$eq": ["$type", "INTERNAL_LINKING_OPPORTUNITY"]},
+                    "then": "internal_linking",
+                },
+                {
+                    "case": {"$in": ["$type", ["PRODUCT_SCHEMA_QUALITY", "ADD_STRUCTURED_DATA", "ADD_FAQ_SCHEMA"]]},
+                    "then": "structured_data_quality",
+                },
+                {
+                    "case": {"$in": ["$type", ["ADD_TLDR_SUMMARY", "ADD_CITATION_SOURCES", "ADD_STATISTICS", "ADD_AUTHOR_EXPERTISE", "UPDATE_CONTENT_FRESHNESS"]]},
+                    "then": "ai_citation_readiness",
+                },
+                {
+                    "case": {"$in": ["$type", ["CRAWL_ACCESS_BLOCKER", "AI_BOT_ACCESS_POLICY"]]},
+                    "then": "crawl_indexing",
+                },
+            ],
+            "default": "template_impact",
+        }
+    }
+    return {
+        "$cond": {
+            "if": {
+                "$and": [
+                    {"$ne": [stored_outcome, None]},
+                    {"$ne": [stored_outcome, ""]},
+                    {"$ne": [stored_outcome, "template_impact"]},
+                ]
+            },
+            "then": stored_outcome,
+            "else": derived_outcome,
+        }
+    }
+
+
+def _business_category_group_expression() -> dict[str, Any]:
+    stored_category = {"$ifNull": ["$business_context.category", ""]}
+    derived_category = {
+        "$switch": {
+            "branches": [
+                {
+                    "case": {"$eq": [_business_outcome_group_expression(), "product_category_growth"]},
+                    "then": "commerce_snippet_quality",
+                },
+                {"case": {"$eq": ["$type", "ADD_ALT_TEXT"]}, "then": "image_alt_quality"},
+                {"case": {"$eq": ["$type", "INTERNAL_LINKING_OPPORTUNITY"]}, "then": "internal_linking"},
+                {
+                    "case": {"$in": ["$type", ["PRODUCT_SCHEMA_QUALITY", "ADD_STRUCTURED_DATA", "ADD_FAQ_SCHEMA"]]},
+                    "then": "structured_data_quality",
+                },
+            ],
+            "default": "technical_improvement",
+        }
+    }
+    return {
+        "$cond": {
+            "if": {
+                "$and": [
+                    {"$ne": [stored_category, None]},
+                    {"$ne": [stored_category, ""]},
+                    {"$ne": [stored_category, "technical_improvement"]},
+                ]
+            },
+            "then": stored_category,
+            "else": derived_category,
+        }
+    }
+
+
+def _template_group_expression() -> dict[str, Any]:
+    stored_group = {"$ifNull": ["$template_group_key", {"$ifNull": ["$business_context.template_group_key", ""]}]}
+    template_from_stored = {"$arrayElemAt": [{"$split": [stored_group, "::"]}, 0]}
+    template = {
+        "$cond": {
+            "if": {"$ne": [stored_group, ""]},
+            "then": template_from_stored,
+            "else": {"$ifNull": ["$template_fingerprint", {"$concat": [{"$ifNull": ["$type", "UNKNOWN"]}, "__legacy"]}]},
+        }
+    }
+    return {
+        "$concat": [
+            template,
+            "::",
+            _business_outcome_group_expression(),
+            "::",
+            _business_category_group_expression(),
+            "::",
+            {"$ifNull": ["$type", "UNKNOWN"]},
+        ]
+    }
+
+
+def _merge_template_group_filter(query: dict[str, Any], group_key: str) -> None:
+    clauses = [
+        {"template_group_key": group_key},
+        {"business_context.template_group_key": group_key},
+    ]
+    parts = group_key.split("::")
+    if len(parts) >= 4:
+        template, outcome, _category, action_type = parts[0], parts[1], parts[2], parts[3]
+        dynamic_clause: dict[str, Any] = {
+            "type": action_type,
+            "$or": [
+                {"template_fingerprint": template},
+                {"template_group_key": {"$regex": f"^{re.escape(template)}::"}},
+                {"business_context.template_group_key": {"$regex": f"^{re.escape(template)}::"}},
+            ],
+        }
+        if outcome:
+            _merge_business_outcome_filter(dynamic_clause, outcome)
+        clauses.append(dynamic_clause)
+    existing_and = query.get("$and")
+    if existing_and is None:
+        query["$and"] = [{"$or": clauses}]
+    elif isinstance(existing_and, list):
+        existing_and.append({"$or": clauses})
+    else:
+        query["$and"] = [existing_and, {"$or": clauses}]
+
+
+def _append_or_filter(query: dict[str, Any], clauses: list[dict[str, Any]]) -> None:
+    existing_and = query.get("$and")
+    if existing_and is None:
+        query["$and"] = [{"$or": clauses}]
+    elif isinstance(existing_and, list):
+        existing_and.append({"$or": clauses})
+    else:
+        query["$and"] = [existing_and, {"$or": clauses}]
+
+
+# Restore accents and prettify common French e-commerce path segments
+_SEGMENT_DISPLAY_MAP: dict[str, str] = {
+    "electromenager": "Électroménager",
+    "telephonie": "Téléphonie",
+    "telephonie-tablette": "Téléphonie & Tablettes",
+    "tv-image-son": "TV, Image & Son",
+    "informatique": "Informatique",
+    "accessoires": "Accessoires",
+    "accessoire": "Accessoires",
+    "accessoire-telephonie": "Accessoires téléphone",
+    "accessoires-informatique": "Accessoires informatique",
+    "beaute": "Beauté",
+    "bebe": "Bébé",
+    "refrigerateurs": "Réfrigérateurs",
+    "refrigerateur": "Réfrigérateurs",
+    "climatiseur": "Climatiseurs",
+    "climatiseurs": "Climatiseurs",
+    "hygiene": "Hygiène",
+    "sante": "Santé",
+    "securite": "Sécurité",
+    "epicerie": "Épicerie",
+    "menage": "Ménage",
+    "literie": "Literie",
+    "cuisine": "Cuisine",
+    "jardin": "Jardin",
+    "vetements": "Vêtements",
+    "chaussures": "Chaussures",
+    "maison": "Maison",
+    "sport": "Sport",
+    "jeux": "Jeux",
+    "jouets": "Jouets",
+    "bricolage": "Bricolage",
+    "auto": "Auto",
+    "moto": "Moto",
+    "animalerie": "Animalerie",
+    "fourniture": "Fournitures",
+    "fournitures": "Fournitures",
+    "papeterie": "Papeterie",
+    "bureau": "Bureau",
+    "ecouteurs": "Écouteurs",
+    "ecouteur": "Écouteurs",
+    "ecouteur-filaire": "Écouteurs filaires",
+    "haut-parleur": "Haut-parleurs",
+    "casque": "Casques",
+    "casque-micro": "Casques & Micro",
+    "kit-bluetooth": "Kit Bluetooth",
+    "audio": "Audio",
+    "aspirateur": "Aspirateurs",
+    "aspirateurs": "Aspirateurs",
+    "micro-ondes": "Micro-ondes",
+    "micro-ondes-encastrable": "Micro-ondes encastrable",
+    "plaque-de-cuisson": "Plaques de cuisson",
+    "lave-linge": "Lave-linge",
+    "lave-vaisselle": "Lave-vaisselle",
+    "imprimante": "Imprimantes",
+    "imprimantes": "Imprimantes",
+    "pc-portable": "PC Portables",
+    "ordinateur": "Ordinateurs",
+    "tablette": "Tablettes",
+    "smartphone": "Smartphones",
+    "anti-age-anti-fatigue": "Anti-âge & Anti-fatigue",
+    "couches-adulte": "Couches adulte",
+    "parapharmacie": "Parapharmacie",
+    "solaire": "Solaire",
+    "cheveux": "Cheveux",
+    "visage": "Visage",
+    "corps": "Corps",
+}
+
+
+def _template_group_label(group_key: str) -> str:
+    """Build a human-readable label from a template group key.
+
+    The key looks like ``page_type__/path/pattern::outcome::category::ACTION``.
+    This function extracts the page type, meaningful path segments and action
+    type, then assembles a label like ``Product pages / Électroménager``.
+    """
+    parts = group_key.split("::")
+    template = parts[0]
+    action_type = parts[-1] if len(parts) >= 4 else ""
+    if "__" in template:
+        page_type, path = template.split("__", 1)
+    else:
+        page_type, path = "other", template
+    base_label = _TEMPLATE_TYPE_LABELS.get(page_type, f"{page_type.replace('_', ' ').title()} pages")
+    segments = [
+        segment.strip()
+        for segment in path.strip("/").split("/")
+        if segment.strip() and segment.strip() not in {"{slug}", "*"}
+    ]
+    named_segments = [
+        _humanize_template_segment(segment)
+        for segment in segments
+        if not segment.isdigit() and segment.lower() not in _TEMPLATE_GENERIC_SEGMENTS
+    ]
+    named_segments = [segment for segment in named_segments if segment]
+    if named_segments:
+        return f"{base_label} / {' / '.join(named_segments[:3])}"
+    # When the path is all-dynamic (e.g. /produit/{slug}/{slug}/{slug}),
+    # append the action type for context so groups aren't identical bare labels.
+    if action_type:
+        type_label = _format_action_type_label(action_type)
+        if type_label:
+            return f"{base_label} — {type_label}"
+    return base_label
+
+
+def _format_action_type_label(action_type: str) -> str:
+    """Turn an action type constant into a short human label."""
+    _ACTION_TYPE_LABELS = {
+        "UPDATE_TITLE": "Title optimization",
+        "UPDATE_META_DESCRIPTION": "Meta description",
+        "ADD_ALT_TEXT": "Image alt text",
+        "ADD_H1": "H1 heading",
+        "SET_CANONICAL": "Canonical URL",
+        "SET_HTML_LANG": "Language tag",
+        "SET_VIEWPORT": "Viewport meta",
+        "ADD_STRUCTURED_DATA": "Structured data",
+        "ADD_FAQ_SCHEMA": "FAQ schema",
+        "PRODUCT_SCHEMA_QUALITY": "Product schema",
+        "INTERNAL_LINKING_OPPORTUNITY": "Internal linking",
+        "CATEGORY_BUSINESS_CONTENT_GAP": "Category content",
+        "CRAWL_ACCESS_BLOCKER": "Crawl blocker",
+        "AI_BOT_ACCESS_POLICY": "AI bot policy",
+    }
+    return _ACTION_TYPE_LABELS.get(action_type, action_type.replace("_", " ").capitalize())
+
+
+def _humanize_template_segment(segment: str) -> str:
+    """Turn a URL path segment into a human-readable capitalized string."""
+    lower = segment.lower().strip()
+    # Use the accent-restored display map when available
+    if lower in _SEGMENT_DISPLAY_MAP:
+        return _SEGMENT_DISPLAY_MAP[lower]
+    cleaned = re.sub(r"[-_]+", " ", segment).strip()
+    if not cleaned:
+        return ""
+    return " ".join(word.upper() if len(word) <= 3 and word.isalpha() else word.capitalize() for word in cleaned.split())
+
+
+def _count_group_values(values: Any) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    if not isinstance(values, list):
+        return counts
+    for value in values:
+        key = str(value or "").strip()
+        if not key:
+            continue
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def _action_group_key(action: dict[str, Any], group_by: str) -> str:
+    if group_by == "type":
+        return str(action.get("type") or "")
+    if group_by == "template":
+        return str(
+            action.get("template_group_key")
+            or (action.get("business_context") or {}).get("template_group_key")
+            or ""
+        )
+    business = action.get("business_context") if isinstance(action.get("business_context"), dict) else {}
+    return str(business.get("outcome") or "template_impact")
+
+
+def _merge_business_outcome_filter(query: dict[str, Any], outcome: str) -> None:
+    if outcome == "template_impact":
+        clauses = [
+            {"business_context.outcome": "template_impact"},
+            {"business_context.outcome": {"$exists": False}},
+        ]
+        _append_or_filter(query, clauses)
+        return
+
+    if outcome == "product_category_growth":
+        _append_or_filter(
+            query,
+            [
+                {"business_context.outcome": "product_category_growth"},
+                {"business_context.category": "commerce_snippet_quality"},
+                {
+                    "type": {"$in": ["UPDATE_TITLE", "UPDATE_META_DESCRIPTION"]},
+                    "$or": [
+                        {"page_type": {"$in": ["product", "category"]}},
+                        {"url": {"$regex": _COMMERCE_URL_RE, "$options": "i"}},
+                    ],
+                },
+            ],
+        )
+        return
+
+    if outcome == "image_accessibility":
+        _append_or_filter(
+            query,
+            [
+                {"business_context.outcome": "image_accessibility"},
+                {"type": "ADD_ALT_TEXT"},
+            ],
+        )
+        return
+
+    if outcome == "internal_linking":
+        _append_or_filter(query, [{"business_context.outcome": "internal_linking"}, {"type": "INTERNAL_LINKING_OPPORTUNITY"}])
+        return
+
+    if outcome == "structured_data_quality":
+        _append_or_filter(
+            query,
+            [
+                {"business_context.outcome": "structured_data_quality"},
+                {"type": {"$in": ["PRODUCT_SCHEMA_QUALITY", "ADD_STRUCTURED_DATA", "ADD_FAQ_SCHEMA"]}},
+            ],
+        )
+        return
+
+    if outcome == "ai_citation_readiness":
+        _append_or_filter(
+            query,
+            [
+                {"business_context.outcome": "ai_citation_readiness"},
+                {"type": {"$in": ["ADD_TLDR_SUMMARY", "ADD_CITATION_SOURCES", "ADD_STATISTICS", "ADD_AUTHOR_EXPERTISE", "UPDATE_CONTENT_FRESHNESS"]}},
+            ],
+        )
+        return
+
+    if outcome == "crawl_indexing":
+        _append_or_filter(
+            query,
+            [
+                {"business_context.outcome": "crawl_indexing"},
+                {"type": {"$in": ["CRAWL_ACCESS_BLOCKER", "AI_BOT_ACCESS_POLICY"]}},
+            ],
+        )
+        return
+
+    query["business_context.outcome"] = outcome
+
+
+def _business_outcome_label(outcome: str) -> str:
+    labels = {
+        "crawl_indexing": "Unblock crawl and indexing",
+        "seo_clicks": "Win more SEO clicks",
+        "product_category_growth": "Improve product and category pages",
+        "image_accessibility": "Fix image alt text",
+        "internal_linking": "Strengthen internal linking",
+        "ai_citation_readiness": "Improve AI citation readiness",
+        "structured_data_quality": "Fix structured data quality",
+        "template_impact": "Fix template-level issues",
+    }
+    return labels.get(outcome, outcome.replace("_", " ").title())
 
 
 def _build_scan_scope_filter(

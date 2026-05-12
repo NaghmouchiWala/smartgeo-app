@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { ChevronLeft, ChevronRight, Search } from "lucide-react"
 import { listJobUrls } from "@/lib/crawl-api"
-import type { CrawlUrlItem, UrlState, UrlSource } from "@/lib/crawl-types"
+import type { CrawlUrlItem, UrlSourceFilter, UrlState } from "@/lib/crawl-types"
 import { StatusBadge } from "@/components/ui/status-badge"
 import { AppEmptyState } from "@/components/empty-state"
 
@@ -27,7 +27,13 @@ const URL_STATES: UrlState[] = [
   "FAILED",
   "SKIPPED",
 ]
-const URL_SOURCES: UrlSource[] = ["SITEMAP", "CRAWL"]
+const URL_SOURCE_OPTIONS: Array<{ value: UrlSourceFilter; label: string }> = [
+  { value: "SITEMAP", label: "Contains sitemap" },
+  { value: "CRAWL", label: "Contains crawl" },
+  { value: "SITEMAP_ONLY", label: "Sitemap only" },
+  { value: "CRAWL_ONLY", label: "Crawl only" },
+  { value: "BOTH", label: "Both sources" },
+]
 const LIMIT_OPTIONS = [20, 50, 100]
 
 export function CrawlUrlsTab({ projectId, jobId, refreshKey }: CrawlUrlsTabProps) {
@@ -93,9 +99,9 @@ export function CrawlUrlsTab({ projectId, jobId, refreshKey }: CrawlUrlsTabProps
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Sources</SelectItem>
-            {URL_SOURCES.map((s) => (
-              <SelectItem key={s} value={s}>
-                {s}
+            {URL_SOURCE_OPTIONS.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
               </SelectItem>
             ))}
           </SelectContent>

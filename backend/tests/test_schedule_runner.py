@@ -6,6 +6,7 @@ import pytest
 from bson import ObjectId
 
 import app.services.schedule_runner as schedule_runner
+from app.services.audit_engine import ENGINE_VERSION
 from app.services.mongo import close_client, get_db
 
 
@@ -95,7 +96,7 @@ def _insert_action(
     action_type: str = "UPDATE_TITLE",
     payload: dict | None = None,
     needs_reaudit: bool = False,
-    engine_version: str = "2.4",
+    engine_version: str = ENGINE_VERSION,
 ) -> str:
     now = datetime.now(timezone.utc)
     oid = ObjectId()

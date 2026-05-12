@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import hashlib
-from typing import Optional
+from typing import Any, Optional
+from urllib.parse import urldefrag, urlparse, urlunparse
 
 from pymongo.errors import ConfigurationError, OperationFailure, PyMongoError
 from pymongo.collection import Collection
@@ -12,6 +13,7 @@ from pymongo import DESCENDING
 from app.models.page_features import PageFeatures, utc_now
 from app.services.mongo import get_client, get_db
 from app.services.env import is_prod_env
+from app.services.snapshot_quality import evaluate_snapshot_quality
 from app.services.utils import get_logger, stable_json, validate_object_id, with_id
 
 
@@ -51,6 +53,25 @@ def _fill_defaults(doc: dict) -> dict:
     doc.setdefault("jsonld_contexts", [])
     doc.setdefault("jsonld_items_count", 0)
     doc.setdefault("link_image_alt_gaps", [])
+    doc.setdefault("internal_inlinks", int(doc.get("inlinks_count") or 0))
+    doc.setdefault("internal_outlinks", int(doc.get("outlinks_count") or 0))
+    doc.setdefault("inlinks_count", int(doc.get("internal_inlinks") or 0))
+    doc.setdefault("outlinks_count", int(doc.get("internal_outlinks") or 0))
+    doc.setdefault("internal_link_source_candidates", [])
+    doc.setdefault("internal_link_target_candidates", [])
+    doc.setdefault("snapshot_quality", evaluate_snapshot_quality(doc))
+    snapshot_quality = doc.get("snapshot_quality") if isinstance(doc.get("snapshot_quality"), dict) else {}
+    doc.setdefault("fetch_backend", snapshot_quality.get("fetch_backend"))
+    doc.setdefault("render_required", bool(snapshot_quality.get("render_required")))
+    doc.setdefault("thin_html", bool(snapshot_quality.get("thin_html")))
+    doc.setdefault("gibberish_score", float(snapshot_quality.get("gibberish_score") or 0.0))
+    doc.setdefault("core_signal_count", int(snapshot_quality.get("core_signal_count") or 0))
+    doc.setdefault("html_sha256", snapshot_quality.get("html_sha256"))
+    doc.setdefault("error_snapshot", bool(snapshot_quality.get("error_snapshot")))
+    doc.setdefault("page_type", None)
+    doc.setdefault("page_type_source", None)
+    doc.setdefault("page_type_confirmed", False)
+    doc.setdefault("page_type_confidence", 0.0)
     doc.setdefault("errors", [])
     doc.setdefault("parser_version", "1.4")
 
@@ -67,6 +88,101 @@ def _iso(dt) -> str:
         return dt.isoformat()
     except Exception:
         return str(dt)
+
+
+def _normalize_link_graph_url(url: str | None) -> str:
+    try:
+        cleaned, _fragment = urldefrag(str(url or "").strip())
+        parsed = urlparse(cleaned)
+    except Exception:
+        return str(url or "").strip()
+    path = parsed.path or "/"
+    if path != "/":
+        path = path.rstrip("/")
+    return urlunparse(
+        (
+            parsed.scheme.lower(),
+            parsed.netloc.lower(),
+            path,
+            "",
+            parsed.query,
+            "",
+        )
+    )
+
+
+def update_internal_link_graph(
+    *,
+    project_id: str,
+    pages: list[dict[str, Any]],
+    db: Optional[Database] = None,
+) -> dict[str, int]:
+    """
+    Persist crawl-level internal-link graph features after a job finishes.
+
+    The crawler records links it already extracted for discovery; this pass only
+    aggregates those observations for pages that were actually fetched in the
+    same project, so it avoids guessing about uncrawled URLs.
+    """
+    validate_object_id(project_id, "project_id")
+    if not pages:
+        return {"pages": 0, "edges": 0}
+
+    by_url: dict[str, dict[str, Any]] = {}
+    for page in pages:
+        page_id = str(page.get("page_id") or "").strip()
+        url = _normalize_link_graph_url(str(page.get("url") or ""))
+        if not page_id or not url:
+            continue
+        by_url[url] = {
+            "page_id": page_id,
+            "url": str(page.get("url") or ""),
+            "outgoing_urls": {
+                _normalize_link_graph_url(str(item or ""))
+                for item in list(page.get("outgoing_urls") or [])
+                if str(item or "").strip()
+            },
+        }
+
+    if not by_url:
+        return {"pages": 0, "edges": 0}
+
+    known_urls = set(by_url)
+    inlinks: dict[str, list[dict[str, str]]] = {url: [] for url in known_urls}
+    outlinks: dict[str, list[dict[str, str]]] = {url: [] for url in known_urls}
+    edge_count = 0
+    for source_url, page in by_url.items():
+        for target_url in sorted(page["outgoing_urls"] & known_urls):
+            if target_url == source_url:
+                continue
+            source = {"page_id": page["page_id"], "url": page["url"]}
+            target_page = by_url[target_url]
+            target = {"page_id": target_page["page_id"], "url": target_page["url"]}
+            inlinks[target_url].append(source)
+            outlinks[source_url].append(target)
+            edge_count += 1
+
+    col = _latest_collection(db)
+    updated_at = utc_now()
+    for url, page in by_url.items():
+        source_candidates = sorted(inlinks[url], key=lambda item: item["url"])[:20]
+        target_candidates = sorted(outlinks[url], key=lambda item: item["url"])[:20]
+        col.update_one(
+            {"project_id": project_id, "page_id": page["page_id"]},
+            {
+                "$set": {
+                    "internal_inlinks": len(inlinks[url]),
+                    "internal_outlinks": len(outlinks[url]),
+                    "inlinks_count": len(inlinks[url]),
+                    "outlinks_count": len(outlinks[url]),
+                    "internal_link_source_candidates": source_candidates,
+                    "internal_link_target_candidates": target_candidates,
+                    "internal_link_graph_updated_at": updated_at,
+                    "updated_at": updated_at,
+                }
+            },
+        )
+    return {"pages": len(by_url), "edges": edge_count}
 
 
 

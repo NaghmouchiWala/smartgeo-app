@@ -26,6 +26,7 @@ def _base_geo_signals() -> dict:
 
 def _base_features() -> dict:
     return {
+        "url": "https://example.com/guides/seo-basics",
         "jsonld_types": [],
         "jsonld_items_count": 0,
         "links_external": 0,
@@ -170,6 +171,7 @@ def test_low_structure_generates_structured_data_action():
     geo["structure_score"] = 0.25
     features = _base_features()
     features["jsonld_items_count"] = 0
+    features["url"] = "https://example.com/guides/seo-basics"
 
     actions = generate_geo_actions(
         geo_signals=geo,
@@ -181,7 +183,7 @@ def test_low_structure_generates_structured_data_action():
     assert "ADD_STRUCTURED_DATA" in action_types
     structured_action = next(item for item in actions if item["type"] == "ADD_STRUCTURED_DATA")
     assert structured_action["payload"]["jsonld"]["@context"] == "https://schema.org"
-    assert structured_action["payload"]["jsonld"]["url"] == ""
+    assert structured_action["payload"]["jsonld"]["url"] == "https://example.com/guides/seo-basics"
     assert structured_action["payload"]["jsonld"].get("description")
     assert structured_action["payload"]["jsonld_type"] in {"Article", "WebPage"}
 
@@ -227,6 +229,70 @@ def test_product_page_geo_actions_are_gated_to_structured_data_only():
     assert "ADD_DEFINITION_LIST" not in action_types
     assert "UPDATE_CONTENT_FRESHNESS" not in action_types
     assert "ADD_AUTHOR_EXPERTISE" not in action_types
+
+
+def test_product_page_with_existing_product_jsonld_skips_structured_data_action():
+    geo = _base_geo_signals()
+    geo["structure_score"] = 0.1
+    features = _base_features()
+    features.update(
+        {
+            "url": "https://example.com/product/widget-pro",
+            "title": "Widget Pro",
+            "h1": "Widget Pro",
+            "canonical": "https://example.com/product/widget-pro",
+            "html_lang": "en",
+            "viewport": "width=device-width, initial-scale=1",
+            "jsonld_types": ["WebPage", "Product"],
+            "jsonld_items_count": 0,
+        }
+    )
+    nlp = _base_nlp()
+    nlp["intent"] = "product"
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=nlp,
+        clean_text=LONG_TEXT,
+    )
+
+    assert all(action["type"] != "ADD_STRUCTURED_DATA" for action in actions)
+
+
+def test_structured_data_action_rejects_unreliable_snapshot_gibberish_description():
+    geo = _base_geo_signals()
+    geo["structure_score"] = 0.1
+    features = _base_features()
+    features.update(
+        {
+            "url": "https://example.com/guides/storage",
+            "title": None,
+            "h1": None,
+            "canonical": None,
+            "html_lang": None,
+            "viewport": None,
+            "word_count": 500,
+            "snapshot_quality": {
+                "reliable": False,
+                "score": 5,
+                "reasons": ["gibberish_or_binary_like_text"],
+                "render_required": False,
+                "thin_html": True,
+                "gibberish_score": 0.8,
+                "core_signal_count": 0,
+            },
+        }
+    )
+
+    actions = generate_geo_actions(
+        geo_signals=geo,
+        features=features,
+        nlp_signals=_base_nlp(),
+        clean_text="\x00\x01\x02" * 300,
+    )
+
+    assert actions == []
 
 
 def test_guide_page_generates_article_schema_payload():

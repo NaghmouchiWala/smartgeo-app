@@ -155,6 +155,45 @@ def ensure_indexes() -> None:
             [("project_id", ASCENDING), ("source_job_id", ASCENDING)],
             name="ix_actions_project_source_job_id",
         )
+        actions.create_index(
+            [("project_id", ASCENDING), ("template_group_key", ASCENDING), ("status", ASCENDING)],
+            name="ix_actions_project_template_group_status",
+        )
+
+        confidence_signals = db["confidence_signals"]
+        confidence_signals.create_index(
+            [
+                ("project_id", ASCENDING),
+                ("cms_type", ASCENDING),
+                ("action_type", ASCENDING),
+                ("template_fingerprint", ASCENDING),
+            ],
+            unique=True,
+            name="ux_confidence_project_cms_action_template",
+        )
+        confidence_signals.create_index(
+            [("project_id", ASCENDING), ("updated_at", DESCENDING)],
+            name="ix_confidence_project_updated_at_desc",
+        )
+
+        measurement_jobs = db["measurement_jobs"]
+        measurement_jobs.create_index(
+            [("project_id", ASCENDING), ("execution_id", ASCENDING)],
+            unique=True,
+            name="ux_measurement_project_execution",
+        )
+        measurement_jobs.create_index(
+            [("project_id", ASCENDING), ("status", ASCENDING), ("updated_at", DESCENDING)],
+            name="ix_measurement_project_status_updated_at_desc",
+        )
+        measurement_jobs.create_index(
+            [("status", ASCENDING), ("checkpoints.reaudit_due_at", ASCENDING)],
+            name="ix_measurement_status_reaudit_due",
+        )
+        measurement_jobs.create_index(
+            [("status", ASCENDING), ("checkpoints.gsc_due_at", ASCENDING)],
+            name="ix_measurement_status_gsc_due",
+        )
 
         # --- GSC METRICS (Sprint 4) ---
         gsc_latest = db["gsc_metrics_latest"]

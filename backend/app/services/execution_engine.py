@@ -21,6 +21,7 @@ from app.services.cms_companion import (
 from app.services.cms_connections import get_cms_mapping_by_page
 from app.services.cms_write_policy import MANUAL_REVIEW, resolve_action_write_policy
 from app.services.crawl_jobs import schedule_post_apply_recrawl
+from app.services.measurement_worker import create_measurement_job
 from app.services.mongo import get_db
 from app.services.utils import get_logger, parse_datetime_optional, stable_json, utc_now, validate_object_id, with_id
 
@@ -364,6 +365,21 @@ class ExecutionEngine:
             return True
         return mark_action_needs_reaudit(action, current_engine_version=ENGINE_VERSION)
 
+    def _quality_gate_error(self, action: dict[str, Any]) -> str | None:
+        quality_gate = action.get("quality_gate")
+        if not isinstance(quality_gate, dict):
+            return None
+        if quality_gate.get("visible") is False:
+            reason = str(quality_gate.get("suppression_reason") or action.get("suppression_reason") or "quality gate")
+            return f"Action is hidden by recommendation quality gate: {reason}."
+        if quality_gate.get("snapshot_reliable") is False:
+            return "Action cannot be published because the source snapshot is unreliable."
+        if quality_gate.get("payload_safe") is False:
+            return "Action cannot be published because the generated payload is unsafe."
+        if quality_gate.get("publish_eligible") is False:
+            return "Action is review-only and is not eligible for one-click publish."
+        return None
+
     def _find_active_execution_for_action(self, action_id: str) -> dict[str, Any] | None:
         doc = self._col_executions().find_one(
             {
@@ -550,6 +566,22 @@ class ExecutionEngine:
         except Exception as exc:  # noqa: BLE001
             logger.warning("Post-apply recrawl scheduling failed for %s: %s", normalized_page_url, exc)
 
+    def _create_measurement_job(self, *, action: dict[str, Any], execution_id: str) -> None:
+        try:
+            execution = self._col_executions().find_one(
+                {"_id": validate_object_id(execution_id, "execution_id"), "project_id": self.project_id}
+            )
+            if not execution:
+                return
+            create_measurement_job(
+                project_id=self.project_id,
+                action=action,
+                execution=execution,
+                db=self.db,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Measurement job creation failed for execution %s: %s", execution_id, exc)
+
     async def _resolve_alt_text_targets(
         self,
         *,
@@ -686,6 +718,17 @@ class ExecutionEngine:
                         "action_id": str(action["id"]),
                         "status": STATUS_SKIPPED_UNSUPPORTED,
                         "error": "Action requires re-audit before execution preview.",
+                    }
+                )
+                continue
+
+            quality_gate_error = self._quality_gate_error(action)
+            if quality_gate_error:
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": quality_gate_error,
                     }
                 )
                 continue
@@ -1061,6 +1104,17 @@ class ExecutionEngine:
                 )
                 continue
 
+            quality_gate_error = self._quality_gate_error(action)
+            if quality_gate_error:
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": quality_gate_error,
+                    }
+                )
+                continue
+
             active_execution = self._find_active_execution_for_action(str(action["id"]))
             if active_execution is not None:
                 results.append(
@@ -1287,6 +1341,7 @@ class ExecutionEngine:
                         page_url=str(action.get("url") or mapping.get("url") or ""),
                         applied_at=applied_now,
                     )
+                    self._create_measurement_job(action=action, execution_id=inserted_execution_id)
 
                     results.append(
                         {
@@ -1738,6 +1793,7 @@ class ExecutionEngine:
                     page_url=str(action.get("url") or mapping.get("url") or ""),
                     applied_at=applied_now,
                 )
+                self._create_measurement_job(action=action, execution_id=inserted_execution_id)
 
                 results.append(
                     {
@@ -2164,6 +2220,17 @@ class ExecutionEngine:
                         "action_id": str(action["id"]),
                         "status": STATUS_SKIPPED_UNSUPPORTED,
                         "error": "Action requires re-audit before scheduling.",
+                    }
+                )
+                continue
+
+            quality_gate_error = self._quality_gate_error(action)
+            if quality_gate_error:
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": quality_gate_error,
                     }
                 )
                 continue

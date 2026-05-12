@@ -17,9 +17,10 @@ interface ExecutionTimelineProps {
   projectId: string
   pageId?: string
   refreshTrigger?: number
+  onExecutionChanged?: () => void | Promise<void>
 }
 
-export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0 }: ExecutionTimelineProps) {
+export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExecutionChanged }: ExecutionTimelineProps) {
   const [events, setEvents] = useState<ExecutionTimelineEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -56,6 +57,7 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0 }: Exe
 
   const handleRollbackSuccess = () => {
     setLocalRefresh(prev => prev + 1)
+    void onExecutionChanged?.()
   }
 
   const handleCancelClick = async (executionId: string) => {
@@ -64,9 +66,10 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0 }: Exe
       await cancelScheduledExecution(projectId, executionId)
       toast({
         title: "Scheduled publish cancelled",
-        description: "This change is back in Ready status.",
+        description: "The schedule was removed. Publish eligibility will refresh from the latest action state.",
       })
       setLocalRefresh(prev => prev + 1)
+      await onExecutionChanged?.()
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to cancel scheduled publish"
       toast({

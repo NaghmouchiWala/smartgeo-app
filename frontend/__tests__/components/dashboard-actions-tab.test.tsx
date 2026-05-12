@@ -9,7 +9,7 @@ vi.mock("@/lib/api-client", () => ({
   fetchJSON: (...args: unknown[]) => fetchJSONMock(...args),
 }))
 
-function makeAction(id: string) {
+function makeAction(id: string, overrides: Record<string, unknown> = {}) {
   return {
     id,
     page_id: `page-${id}`,
@@ -20,6 +20,7 @@ function makeAction(id: string) {
     updated_at: "2026-04-18T00:00:00Z",
     created_at: "2026-04-18T00:00:00Z",
     problem_summary: "Title needs improvement",
+    ...overrides,
   }
 }
 
@@ -27,7 +28,53 @@ describe("DashboardActionsTab", () => {
   beforeEach(() => {
     vi.useRealTimers()
     fetchJSONMock.mockReset()
-    fetchJSONMock.mockImplementation(async (_path: string, params?: { status?: string }) => {
+    fetchJSONMock.mockImplementation(async (path: string, params?: { status?: string }) => {
+      if (path.endsWith("/actions/prioritized/groups")) {
+        if (params?.status === "APPROVED") {
+          return {
+            data: {
+              groups: [
+                {
+                  type: "UPDATE_TITLE",
+                  total: 1,
+                  proposed_count: 0,
+                  items: [{ ...makeAction("approved-1"), status: "APPROVED" }],
+                  items_truncated: false,
+                  proposed_action_ids: [],
+                  proposed_action_ids_truncated: false,
+                },
+              ],
+              total: 1,
+              group_count: 1,
+              status_counts: { ALL: 121, PROPOSED: 120, APPROVED: 1, REJECTED: 0, APPLIED: 0 },
+            },
+            error: null,
+            status: 200,
+          }
+        }
+
+        return {
+          data: {
+            groups: [
+              {
+                type: "UPDATE_TITLE",
+                total: 120,
+                proposed_count: 120,
+                items: Array.from({ length: 50 }, (_, index) => makeAction(`action-${index + 1}`)),
+                items_truncated: true,
+                proposed_action_ids: Array.from({ length: 50 }, (_, index) => `action-${index + 1}`),
+                proposed_action_ids_truncated: false,
+              },
+            ],
+            total: 120,
+            group_count: 1,
+            status_counts: { ALL: 121, PROPOSED: 120, APPROVED: 1, REJECTED: 0, APPLIED: 0 },
+          },
+          error: null,
+          status: 200,
+        }
+      }
+
       if (params?.status === "APPROVED") {
         return {
           data: {
@@ -103,21 +150,21 @@ describe("DashboardActionsTab", () => {
     })
   })
 
-  it("groups across filtered results without page-local pagination", async () => {
+  it("uses backend grouped counts instead of client-side overfetch", async () => {
     render(<DashboardActionsTab projectId="project-1" refreshTrigger={0} />)
 
     await waitFor(() => {
       expect(fetchJSONMock).toHaveBeenCalledWith(
-        "/projects/project-1/actions/prioritized",
-        expect.objectContaining({
-          limit: 100,
-          offset: 0,
-        }),
+        "/projects/project-1/actions/prioritized/groups",
+          expect.objectContaining({
+            items_per_group: 50,
+            group_by: "business_outcome",
+          }),
       )
     })
 
     expect(screen.queryByRole("button", { name: "2" })).not.toBeInTheDocument()
-    expect(screen.getByText(/grouped across filtered results/i)).toBeInTheDocument()
+    expect(await screen.findByText(/grouped by business outcome/i)).toBeInTheDocument()
   })
 
   it("labels approved actions truthfully instead of ready-to-publish", async () => {
@@ -135,7 +182,7 @@ describe("DashboardActionsTab", () => {
 
     await waitFor(() => {
       expect(fetchJSONMock).toHaveBeenLastCalledWith(
-        "/projects/project-1/actions/prioritized",
+        "/projects/project-1/actions/prioritized/groups",
         expect.objectContaining({
           status: "APPROVED",
         }),
@@ -145,5 +192,62 @@ describe("DashboardActionsTab", () => {
         "Approved actions can still include items that are already scheduled or running. Use Publish for one-click-ready execution state.",
       )
     })
+  })
+
+  it("keeps concrete action labels visible in grouped rows", async () => {
+    fetchJSONMock.mockImplementation(async (path: string) => {
+      if (path.endsWith("/actions/prioritized/groups")) {
+        return {
+          data: {
+            groups: [
+              {
+                type: "category__/{slug}::product_category_growth::commerce_snippet_quality::UPDATE_META_DESCRIPTION",
+                group_by: "template",
+                group_label: "Category pages / Informatique",
+                total: 1,
+                proposed_count: 1,
+                reviewable_count: 1,
+                items: [
+                  makeAction("meta-1", {
+                    type: "UPDATE_META_DESCRIPTION",
+                    value_summary: "Write a unique buyer-facing meta description",
+                    business_context: {
+                      title: "Improve commercial search snippets without inventing ROI",
+                      business_reason: "Generic business context should not replace the concrete action.",
+                    },
+                  }),
+                ],
+                items_truncated: false,
+                proposed_action_ids: ["meta-1"],
+                reviewable_action_ids: ["meta-1"],
+                proposed_action_ids_truncated: false,
+                reviewable_action_type_counts: { UPDATE_META_DESCRIPTION: 1 },
+              },
+            ],
+            total: 1,
+            group_count: 1,
+            status_counts: { ALL: 1, PROPOSED: 1, APPROVED: 0, REJECTED: 0, APPLIED: 0 },
+          },
+          error: null,
+          status: 200,
+        }
+      }
+      return {
+        data: {
+          items: [],
+          total: 0,
+          status_counts: { ALL: 1, PROPOSED: 1, APPROVED: 0, REJECTED: 0, APPLIED: 0 },
+        },
+        error: null,
+        status: 200,
+      }
+    })
+
+    render(<DashboardActionsTab projectId="project-1" refreshTrigger={0} />)
+
+    expect(await screen.findByText("Improve meta description · Category pages / Informatique")).toBeInTheDocument()
+    expect(screen.getAllByText("Improve meta description").length).toBeGreaterThan(0)
+    expect(screen.getByText("Write a unique buyer-facing meta description")).toBeInTheDocument()
+    expect(screen.queryByText("Improve commercial search snippets without inventing ROI")).not.toBeInTheDocument()
   })
 })

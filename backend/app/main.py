@@ -36,7 +36,9 @@ from app.services.crawl_jobs import cleanup_zombie_crawl_jobs
 from app.services.crawl_worker import start_crawl_worker, stop_crawl_worker
 from app.services.env import is_prod_env
 from app.services.execution_engine import ExecutionEngine
+from app.services.gsc_sync_worker import start_gsc_sync_worker, stop_gsc_sync_worker
 from app.services.schedule_runner import start_schedule_runner, stop_schedule_runner
+from app.services.measurement_worker import start_measurement_worker, stop_measurement_worker
 from app.services.indexes import ensure_indexes
 from app.services.mongo import close_client, get_primary_status, ping
 from app.services.utils import get_logger
@@ -138,8 +140,20 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001
         logger.warning("Schedule runner startup failed: %s", exc)
 
+    try:
+        await start_gsc_sync_worker()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("GSC sync worker startup failed: %s", exc)
+
+    try:
+        await start_measurement_worker()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Measurement worker startup failed: %s", exc)
+
     yield
 
+    await stop_measurement_worker()
+    await stop_gsc_sync_worker()
     await stop_schedule_runner()
     await _stop_crawl_worker_isolated()
     await close_redis()

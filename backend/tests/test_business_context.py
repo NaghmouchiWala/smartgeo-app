@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+from app.services.business_context import (
+    ACTION_AI_BOT_ACCESS_POLICY,
+    ACTION_CATEGORY_BUSINESS_CONTENT_GAP,
+    ACTION_CRAWL_ACCESS_BLOCKER,
+    ACTION_PRODUCT_SCHEMA_QUALITY,
+    build_crawl_access_blocker_action,
+    enrich_action_with_business_context,
+    generate_business_opportunity_actions,
+)
+
+
+def _features(**overrides):
+    base = {
+        "page_id": "507f1f77bcf86cd799439011",
+        "project_id": "507f1f77bcf86cd799439012",
+        "url": "https://example.com/products/test-product",
+        "title": "Test Product",
+        "h1": "Test Product",
+        "word_count": 320,
+        "robots_meta": "",
+        "page_type": "product",
+        "page_type_source": "jsonld",
+        "page_type_confirmed": True,
+        "page_type_confidence": 0.95,
+        "snapshot_quality": {"reliable": True, "score": 0.95, "reasons": []},
+        "primary_image_url": "https://example.com/p.jpg",
+        "jsonld_types": [],
+        "jsonld_objects": [],
+    }
+    base.update(overrides)
+    return base
+
+
+def test_ctr_business_context_requires_gsc_for_numeric_uplift():
+    action = {
+        "type": "UPDATE_TITLE",
+        "url": "https://example.com/products/test-product",
+        "payload": {"current": "Products", "proposed": "Test Product - Example"},
+        "page_type": "product",
+        "quality_gate": {
+            "visible": True,
+            "snapshot_reliable": True,
+            "page_type_reliable": True,
+            "payload_safe": True,
+            "publish_eligible": True,
+        },
+    }
+
+    no_gsc = enrich_action_with_business_context(action=action, project_id="project", features=_features())
+    assert no_gsc["business_context"]["no_gsc_mode"] is True
+    assert "estimated_click_uplift_month" not in no_gsc["business_context"]["impact"]
+
+    with_gsc = enrich_action_with_business_context(
+        action=action,
+        project_id="project",
+        features=_features(),
+        gsc_metrics={"clicks": 10, "impressions": 2000, "position": 8, "ctr": 0.005},
+    )
+    assert with_gsc["business_context"]["category"] == "ctr_opportunity"
+    assert with_gsc["business_context"]["impact"]["estimated_click_uplift_month"] > 0
+
+
+def test_ctr_business_context_rejects_good_title_with_minor_proposal():
+    action = {
+        "type": "UPDATE_TITLE",
+        "url": "https://example.com/products/galaxy-s25-ultra",
+        "payload": {
+            "current": "Samsung Galaxy S25 Ultra 256GB Titanium Black",
+            "proposed": "Samsung Galaxy S25 Ultra 256GB Titanium Black - Example",
+        },
+        "page_type": "product",
+        "quality_gate": {
+            "visible": True,
+            "snapshot_reliable": True,
+            "page_type_reliable": True,
+            "payload_safe": True,
+            "publish_eligible": True,
+        },
+    }
+
+    enriched = enrich_action_with_business_context(
+        action=action,
+        project_id="project",
+        features=_features(
+            title="Samsung Galaxy S25 Ultra 256GB Titanium Black",
+            h1="Samsung Galaxy S25 Ultra 256GB Titanium Black",
+        ),
+        gsc_metrics={"clicks": 10, "impressions": 2000, "position": 8, "ctr": 0.005},
+    )
+
+    context = enriched["business_context"]
+    assert context["category"] != "ctr_opportunity"
+    assert "estimated_click_uplift_month" not in context["impact"]
+
+
+def test_no_gsc_category_meta_becomes_qualitative_commerce_opportunity():
+    action = {
+        "type": "UPDATE_META_DESCRIPTION",
+        "url": "https://example.com/category/business",
+        "payload": {"current": "", "proposed": "Browse useful business books with current prices."},
+        "page_type": "category",
+        "quality_gate": {
+            "visible": True,
+            "snapshot_reliable": True,
+            "page_type_reliable": True,
+            "payload_safe": True,
+            "publish_eligible": True,
+        },
+    }
+
+    first = enrich_action_with_business_context(
+        action=action,
+        project_id="project",
+        features=_features(
+            url="https://example.com/category/business",
+            page_type="category",
+            title="Business",
+            h1="Business",
+            word_count=230,
+        ),
+    )
+    second = enrich_action_with_business_context(
+        action={**action, "url": "https://example.com/category/travel"},
+        project_id="project",
+        features=_features(
+            url="https://example.com/category/travel",
+            page_type="category",
+            title="Travel",
+            h1="Travel",
+            word_count=230,
+        ),
+    )
+
+    context = first["business_context"]
+    assert context["category"] == "commerce_snippet_quality"
+    assert context["outcome"] == "product_category_growth"
+    assert context["grouping_scope"] == "template"
+    assert context["no_gsc_mode"] is True
+    assert "estimated_click_uplift_month" not in context["impact"]
+    assert first["business_fingerprint"] == second["business_fingerprint"]
+
+
+def test_alt_text_actions_get_image_accessibility_context():
+    action = {
+        "type": "ADD_ALT_TEXT",
+        "url": "https://example.com/category/business",
+        "value_summary": "Add alt text so linked images are easier to understand and index.",
+        "page_type": "category",
+        "quality_gate": {
+            "visible": True,
+            "snapshot_reliable": True,
+            "page_type_reliable": True,
+            "payload_safe": True,
+            "publish_eligible": True,
+        },
+    }
+
+    enriched = enrich_action_with_business_context(
+        action=action,
+        project_id="project",
+        features=_features(
+            url="https://example.com/category/business",
+            page_type="category",
+            title="Business",
+            h1="Business",
+        ),
+    )
+
+    context = enriched["business_context"]
+    assert context["category"] == "image_alt_quality"
+    assert context["outcome"] == "image_accessibility"
+    assert context["grouping_scope"] == "template"
+    assert context["title"] == "Add descriptive alt text to important images"
+    assert context["impact"]["kpi"] == "Images with descriptive alt text"
+
+
+def test_product_schema_quality_never_invents_hidden_product_data():
+    actions = generate_business_opportunity_actions(
+        project_id="project",
+        features=_features(jsonld_objects=[], jsonld_types=[], price=None, availability=None, brand=None, sku=None),
+    )
+    schema_action = next(item for item in actions if item["type"] == ACTION_PRODUCT_SCHEMA_QUALITY)
+
+    payload = schema_action["payload"]
+    assert payload["manual_only"] is True
+    assert "AggregateRating" not in str(payload)
+    assert "rating" not in str(payload).lower()
+    assert schema_action["business_context"]["category"] == "product_schema_quality"
+
+
+def test_category_content_gap_rejects_utility_pages():
+    actions = generate_business_opportunity_actions(
+        project_id="project",
+        features=_features(
+            url="https://example.com/account",
+            page_type="utility",
+            page_type_source="url",
+            word_count=40,
+            product_count=50,
+        ),
+    )
+    assert all(item["type"] != ACTION_CATEGORY_BUSINESS_CONTENT_GAP for item in actions)
+
+
+def test_ai_bot_access_policy_is_manual_only():
+    actions = generate_business_opportunity_actions(
+        project_id="project",
+        features=_features(
+            page_type="guide",
+            url="https://example.com/guide",
+            ai_bot_access={"oai_searchbot": "blocked", "gptbot": "allowed"},
+        ),
+    )
+    action = next(item for item in actions if item["type"] == ACTION_AI_BOT_ACCESS_POLICY)
+    assert action["business_context"]["action_plan"]["automation_level"] == "manual_only"
+    assert action["publish_eligible"] is False
+
+
+def test_crawl_access_blocker_converts_mass_unreliable_snapshots_to_site_recommendation():
+    action = build_crawl_access_blocker_action(
+        project_id="project",
+        job={
+            "seed_url": "https://example.com/",
+            "stats": {
+                "audits_done": 30,
+                "queued_total": 40,
+                "unreliable_snapshots": 18,
+                "error_snapshots": 2,
+                "sitemap_noise_rejected": 0,
+            },
+        },
+        page={"id": "507f1f77bcf86cd799439011", "url": "https://example.com/"},
+    )
+    assert action is not None
+    assert action["type"] == ACTION_CRAWL_ACCESS_BLOCKER
+    assert action["business_context"]["category"] == "crawl_access_blocker"
+    assert action["business_context"]["action_plan"]["automation_level"] == "manual_only"
+
+
+def test_crawl_access_blocker_ignores_sitemap_media_noise_when_pages_are_reliable():
+    action = build_crawl_access_blocker_action(
+        project_id="project",
+        job={
+            "seed_url": "https://example.com/",
+            "stats": {
+                "audits_done": 885,
+                "queued_total": 927,
+                "unreliable_snapshots": 17,
+                "error_snapshots": 0,
+                "sitemap_noise_rejected": 1056,
+            },
+        },
+        page={"id": "507f1f77bcf86cd799439011", "url": "https://example.com/"},
+    )
+
+    assert action is None
+
+
+def test_internal_linking_ignores_cross_category_source_candidates():
+    actions = generate_business_opportunity_actions(
+        project_id="project",
+        features=_features(
+            url="https://example.com/produit/electromenager/lave-vaisselle/product-a",
+            page_type="product",
+            internal_inlinks=1,
+            internal_link_source_candidates=[
+                {
+                    "page_id": "507f1f77bcf86cd799439011",
+                    "url": "https://example.com/produit/informatique/macbook/product-b",
+                }
+            ],
+        ),
+    )
+
+    assert all(item["type"] != "INTERNAL_LINKING_OPPORTUNITY" for item in actions)
+
+
+def test_internal_linking_keeps_same_category_source_candidates():
+    actions = generate_business_opportunity_actions(
+        project_id="project",
+        features=_features(
+            url="https://example.com/produit/electromenager/lave-vaisselle/product-a",
+            page_type="product",
+            internal_inlinks=1,
+            internal_link_source_candidates=[
+                {
+                    "page_id": "507f1f77bcf86cd799439011",
+                    "url": "https://example.com/produit/electromenager/lave-vaisselle/product-b",
+                }
+            ],
+        ),
+    )
+
+    action = next(item for item in actions if item["type"] == "INTERNAL_LINKING_OPPORTUNITY")
+    assert action["payload"]["source_candidates"][0]["url"].endswith("/product-b")

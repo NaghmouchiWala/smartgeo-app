@@ -68,7 +68,9 @@ async def fetch(
             url,
             headers=headers or {},
             timeout=timeout,
-            allow_redirects=True,
+            # Redirects are handled by crawl_fetcher so every hop can pass
+            # domain scope and SSRF validation before the next request.
+            allow_redirects=False,
         )
         # curl_cffi Response exposes .text, .status_code, .headers
         return (

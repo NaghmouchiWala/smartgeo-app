@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 
 CrawlStrategy = Literal["HYBRID", "SITEMAP_ONLY"]
+DiscoveryMode = Literal["HYBRID", "REAL_CRAWL_FIRST"]
 JobStatus = Literal["QUEUED", "RUNNING", "DONE", "FAILED", "CANCELLED"]
 
 
@@ -18,6 +19,7 @@ class ParamsPolicy(BaseModel):
 
 class CreateCrawlJobRequest(BaseModel):
     strategy: CrawlStrategy = "HYBRID"
+    discovery_mode: DiscoveryMode = "HYBRID"
     max_urls_total: int | None = Field(default=None, ge=10, le=100000)
     max_depth: int = Field(default=3, ge=0, le=10)
     concurrency: int | None = Field(default=None, ge=1, le=20)

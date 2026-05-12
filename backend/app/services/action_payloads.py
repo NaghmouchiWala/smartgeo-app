@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
 from urllib.parse import urlparse
 
 from app.services.page_type_inference import infer_page_type
+from app.services.recommendation_gate import lost_protected_title_tokens
 
 
 _PUNCTUATION_RE = re.compile(r"[.!?,;:]")
@@ -85,13 +87,13 @@ _TITLE_THRESHOLD_KEYS_BY_PAGE_TYPE = {
     "utility": "title_max_len_other",
 }
 _META_TEMPLATE_KEYS_BY_PAGE_TYPE = {
-    "product": "selection",
-    "category": "selection",
-    "landing": "article",
+    "product": "product",
+    "category": "category",
+    "landing": "landing",
     "article": "article",
-    "guide": "article",
+    "guide": "guide",
     "support": "support",
-    "other": "selection",
+    "other": "category",
     "utility": "support",
 }
 _DEFAULT_META_MAX_LENGTH = 160
@@ -400,6 +402,8 @@ def assess_title_payload(
         should_surface = False
     elif score < 30.0:
         should_surface = False
+    elif page_type in {"product", "category"} and lost_protected_title_tokens(current_value, proposed_value):
+        should_surface = False
 
     return {
         "title_change_class": change_class,
@@ -676,6 +680,11 @@ _VERB_HINT_RE = re.compile(
     r"compare|comparez|comparer|ajouter|supprimer|modifier|valider|confirmer|réinitialiser)\b",
     re.IGNORECASE,
 )
+_WORDPRESS_ARCHIVE_PREFIX_RE = re.compile(
+    r"^\s*archives?\s+(?:des?|du|de\s+la|de\s+l'|of)\s+",
+    re.IGNORECASE,
+)
+_MARKETPLACE_SUFFIX_RE = re.compile(r"\s*(?:[-|:]\s*)?marketplace\s+[\w.-]+\s*$", re.IGNORECASE)
 
 
 def _primary_lang(html_lang: str | None) -> str | None:
@@ -685,20 +694,122 @@ def _primary_lang(html_lang: str | None) -> str | None:
     return value.split("-", 1)[0] or None
 
 
-_LOCALE_META_TEMPLATES: dict[str, dict[str, str]] = {
+def _clean_meta_base(value: str | None) -> str | None:
+    base = re.sub(r"\s+", " ", (value or "")).strip(" -|:;,.")
+    if not base:
+        return None
+    previous = None
+    while previous != base:
+        previous = base
+        base = _WORDPRESS_ARCHIVE_PREFIX_RE.sub("", base).strip(" -|:;,.")
+    base = _MARKETPLACE_SUFFIX_RE.sub("", base).strip(" -|:;,.")
+    return base or None
+
+
+_LOCALE_META_TEMPLATES: dict[str, dict[str, str | list[str]]] = {
     "fr": {
         "brand_at": "chez {brand}",
-        "selection": "Découvrez notre sélection de {base}{brand_phrase}. Comparez les options et trouvez le bon choix.",
-        "article": "Découvrez {base}{brand_phrase}. Accédez rapidement aux points clés et aux informations utiles.",
-        "support": "Consultez {base}{brand_phrase}. Trouvez rapidement l'aide et les réponses importantes.",
+        "product": [
+            "Consultez {base}{brand_phrase} : caractéristiques, disponibilité et informations utiles pour choisir en confiance.",
+            "Retrouvez {base}{brand_phrase} avec les détails essentiels pour comparer et acheter plus sereinement.",
+            "Comparez {base}{brand_phrase} et vérifiez les informations importantes avant de faire votre choix.",
+            "{base}{brand_phrase} : fiche détaillée, avis et disponibilité pour un achat en toute sérénité.",
+            "Tout savoir sur {base}{brand_phrase} : spécifications, compatibilité et conseils d'achat.",
+            "Découvrez les détails de {base}{brand_phrase} et faites un choix éclairé.",
+            "{base}{brand_phrase} — consultez les caractéristiques complètes et les options disponibles.",
+            "Besoin d'informations sur {base}{brand_phrase} ? Retrouvez les détails clés ici.",
+        ],
+        "category": [
+            "Parcourez {base}{brand_phrase} : comparez les produits disponibles et trouvez l'option adaptée à vos besoins.",
+            "Trouvez facilement {base}{brand_phrase} avec une sélection claire de produits, marques et options.",
+            "Comparez les offres de {base}{brand_phrase} et identifiez rapidement les produits qui correspondent à votre recherche.",
+            "{base}{brand_phrase} : explorez les produits disponibles, comparez les prix et trouvez la meilleure option.",
+            "Sélection de {base}{brand_phrase} — parcourez, comparez et trouvez le produit idéal.",
+            "Découvrez notre gamme {base}{brand_phrase} avec toutes les options pour un choix adapté.",
+            "Recherchez parmi {base}{brand_phrase} : filtrez par marque, prix et disponibilité.",
+            "{base}{brand_phrase} — les meilleurs produits réunis pour faciliter votre choix.",
+        ],
+        "article": [
+            "Découvrez {base}{brand_phrase}. Accédez rapidement aux points clés et aux informations utiles.",
+            "{base}{brand_phrase} : les informations essentielles résumées pour aller à l'essentiel.",
+            "Lisez notre article sur {base}{brand_phrase} et retrouvez les conseils pratiques.",
+            "Tout ce qu'il faut savoir sur {base}{brand_phrase}, expliqué simplement.",
+        ],
+        "guide": [
+            "Guide complet sur {base}{brand_phrase} : conseils, astuces et informations pratiques.",
+            "{base}{brand_phrase} — notre guide pour comprendre l'essentiel et faire les bons choix.",
+            "Consultez notre guide {base}{brand_phrase} pour des conseils détaillés et des recommandations utiles.",
+            "Notre guide sur {base}{brand_phrase} : tout ce qu'il faut savoir pour bien choisir.",
+        ],
+        "support": [
+            "Consultez {base}{brand_phrase}. Trouvez rapidement l'aide et les réponses importantes.",
+            "{base}{brand_phrase} : trouvez les réponses à vos questions et l'aide dont vous avez besoin.",
+            "Besoin d'aide sur {base}{brand_phrase} ? Consultez nos solutions et réponses fréquentes.",
+            "Assistance {base}{brand_phrase} — retrouvez les solutions et les contacts utiles.",
+        ],
+        "landing": [
+            "{base}{brand_phrase} : découvrez nos offres et trouvez ce qui vous correspond.",
+            "Explorez {base}{brand_phrase} — les meilleures options réunies en un seul endroit.",
+            "{base}{brand_phrase} : offres, sélections et informations utiles pour bien choisir.",
+        ],
     },
     "en": {
         "brand_at": "at {brand}",
-        "selection": "Explore our selection of {base}{brand_phrase}. Compare options and find the right choice.",
-        "article": "Explore {base}{brand_phrase}. Get the key takeaways and useful details quickly.",
-        "support": "Review {base}{brand_phrase}. Find the help and answers you need quickly.",
+        "product": [
+            "Review {base}{brand_phrase}: key details, availability, and useful information before choosing.",
+            "Compare {base}{brand_phrase} with the essential details you need to choose confidently.",
+            "Find {base}{brand_phrase} with clear product information to support a faster buying decision.",
+            "{base}{brand_phrase}: full specs, availability, and the details that matter for your purchase.",
+            "Everything you need to know about {base}{brand_phrase} — specifications, options, and more.",
+            "Get the details on {base}{brand_phrase} and make a confident, informed choice.",
+            "{base}{brand_phrase} — view complete specifications and available options.",
+            "Looking for {base}{brand_phrase}? Find the key details and make your decision here.",
+        ],
+        "category": [
+            "Browse {base}{brand_phrase}: compare available products and find the option that fits your needs.",
+            "Explore {base}{brand_phrase} with a clear selection of products, brands, and useful options.",
+            "Compare {base}{brand_phrase} and identify the products that best match your search.",
+            "{base}{brand_phrase}: explore available products, compare prices, and find the best option.",
+            "Shop {base}{brand_phrase} — browse, compare, and find the right product for you.",
+            "Discover our {base}{brand_phrase} range with all the options to make the right choice.",
+            "Search {base}{brand_phrase}: filter by brand, price, and availability.",
+            "{base}{brand_phrase} — top products gathered to make your choice easier.",
+        ],
+        "article": [
+            "Explore {base}{brand_phrase}. Get the key takeaways and useful details quickly.",
+            "{base}{brand_phrase}: the essential information summarized for a quick read.",
+            "Read our article on {base}{brand_phrase} and find practical advice.",
+            "Everything you need to know about {base}{brand_phrase}, explained simply.",
+        ],
+        "guide": [
+            "Complete guide to {base}{brand_phrase}: tips, advice, and practical information.",
+            "{base}{brand_phrase} — our guide to understanding the essentials and making smart choices.",
+            "Check out our {base}{brand_phrase} guide for detailed advice and useful recommendations.",
+            "Our guide to {base}{brand_phrase}: everything you need to know to choose well.",
+        ],
+        "support": [
+            "Review {base}{brand_phrase}. Find the help and answers you need quickly.",
+            "{base}{brand_phrase}: find answers to your questions and the help you need.",
+            "Need help with {base}{brand_phrase}? Check our solutions and frequently asked questions.",
+            "{base}{brand_phrase} support — find solutions and useful contacts.",
+        ],
+        "landing": [
+            "{base}{brand_phrase}: discover our offers and find what suits you.",
+            "Explore {base}{brand_phrase} — the best options gathered in one place.",
+            "{base}{brand_phrase}: deals, selections, and useful info to help you choose.",
+        ],
     },
 }
+
+
+def _choose_meta_template(template: str | list[str] | None, *, base: str, page_type: str) -> str | None:
+    if isinstance(template, str):
+        return template
+    if not isinstance(template, list) or not template:
+        return None
+    key = f"{page_type}:{base}".strip().lower().encode("utf-8", errors="ignore")
+    index = int(hashlib.sha1(key).hexdigest()[:8], 16) % len(template)
+    return template[index]
 
 
 def _descriptive_meta_sentence(base: str, brand: str, lang: str | None, *, page_type: str = "other") -> str | None:
@@ -711,11 +822,11 @@ def _descriptive_meta_sentence(base: str, brand: str, lang: str | None, *, page_
     brand_phrase = ""
     if brand and brand_lower not in base_lower:
         brand_at_template = templates.get("brand_at")
-        brand_phrase = f" {brand_at_template.format(brand=brand)}" if brand_at_template else ""
+        brand_phrase = f" {brand_at_template.format(brand=brand)}" if isinstance(brand_at_template, str) else ""
 
-    template_key = _META_TEMPLATE_KEYS_BY_PAGE_TYPE.get(page_type, "selection")
+    template_key = _META_TEMPLATE_KEYS_BY_PAGE_TYPE.get(page_type, "category")
 
-    template = templates.get(template_key)
+    template = _choose_meta_template(templates.get(template_key), base=base, page_type=page_type)
     return template.format(base=base, brand_phrase=brand_phrase) if template else None
 
 
@@ -733,7 +844,7 @@ def _describe_page(
     Uses a descriptive template for short noun-phrase-like headings on supported
     languages and a simple brand suffix for everything else.
     """
-    base = (h1 or title or "").strip()
+    base = _clean_meta_base(h1) or _clean_meta_base(title)
     if not base:
         return None
 
@@ -786,7 +897,10 @@ def propose_meta_description(
         d = re.sub(r"\s+", " ", current).strip()
         if len(d) > max_len:
             raw = _truncate_words(d, max_len)
-            return _clean_truncated_sentence(raw)
+            candidate = _clean_truncated_sentence(raw)
+            if lost_protected_title_tokens(d, candidate):
+                return None
+            return candidate
         if len(d) < min_len:
             suffix = title or h1 or brand
             d_norm = _normalized_text(d)
@@ -834,12 +948,16 @@ def _build_add_alt_text_payload(features: dict[str, Any]) -> dict[str, Any]:
     normalized_items: list[dict[str, Any]] = []
     suggested_count = 0
     auto_targets: list[dict[str, Any]] = []
+    trusted_sources = {"image_title", "nearby_text", "context_text", "linked_page_title", "media_title"}
 
     for item in gaps:
         if not isinstance(item, dict):
             continue
         raw_alt = str(item.get("suggested_alt") or "").strip()
-        suggested_alt = raw_alt if _normalized_text(raw_alt) else None
+        suggested_source = str(item.get("suggested_alt_source") or "").strip()
+        if not suggested_source and item.get("context_text"):
+            suggested_source = "context_text"
+        suggested_alt = raw_alt if _normalized_text(raw_alt) and suggested_source in trusted_sources else None
         if suggested_alt:
             suggested_count += 1
 
@@ -850,6 +968,7 @@ def _build_add_alt_text_payload(features: dict[str, Any]) -> dict[str, Any]:
             "context_text": item.get("context_text"),
             "img_alt": item.get("img_alt"),
             "suggested_alt": suggested_alt,
+            "suggested_alt_source": suggested_source or None,
             "image_index": int(item.get("image_index") or 0),
         }
         normalized_items.append(normalized_item)
@@ -863,13 +982,14 @@ def _build_add_alt_text_payload(features: dict[str, Any]) -> dict[str, Any]:
                     "img_src": img_src,
                     "current_alt": item.get("img_alt"),
                     "proposed_alt": suggested_alt,
+                    "suggested_alt_source": suggested_source,
                     "resolved_by": "wp-image-class" if wp_media_id else "source_url",
                     "image_index": int(item.get("image_index") or 0),
                 }
             )
 
     display_items = normalized_items[:_MAX_ALT_ACTION_ITEMS]
-    if not display_items:
+    if suggested_count <= 0 or not display_items:
         return {}
 
     inspected_count = len(normalized_items)
@@ -956,6 +1076,8 @@ def build_action_payload(
         }
 
     if action_type == "UPDATE_META_DESCRIPTION":
+        if page_type in {"article", "landing", "support", "utility"}:
+            return {}
         current = features.get("meta_description")
         # When title and h1 are both missing, use URL-derived title as fallback
         # so _describe_page has something to work with.

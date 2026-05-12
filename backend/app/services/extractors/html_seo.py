@@ -339,11 +339,12 @@ def extract_features(html: str, url: str) -> dict:
                     if len(link_image_alt_gaps) < _MAX_LINK_IMAGE_ALT_GAPS:
                         img_src = _norm_text(img.get("src"))
                         context_text = _candidate_alt_text(img.get("title"))
-                        suggested_alt = (
-                            context_text
-                            or _candidate_alt_text(h1)
-                            or _candidate_alt_text(title)
-                        )
+                        if context_text:
+                            suggested_alt = context_text
+                            suggested_alt_source = "image_title"
+                        else:
+                            suggested_alt = None
+                            suggested_alt_source = None
                         link_image_alt_gaps.append(
                             {
                                 "img_src": img_src,
@@ -352,6 +353,7 @@ def extract_features(html: str, url: str) -> dict:
                                 "context_text": context_text,
                                 "img_alt": _norm_text(str(alt)) if alt is not None else None,
                                 "suggested_alt": suggested_alt,
+                                "suggested_alt_source": suggested_alt_source,
                                 "image_index": current_index,
                                 "wp_media_id": _extract_wp_media_id(img),
                             }

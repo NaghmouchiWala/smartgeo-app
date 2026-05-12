@@ -21,7 +21,10 @@ from __future__ import annotations
 
 import asyncio
 import os
+from urllib.parse import urlparse
 
+from app.services.ssrf import assert_safe_public_http_url
+from app.services.url_policy import is_host_in_scope
 from app.services.utils import get_logger
 
 logger = get_logger(__name__)
@@ -57,6 +60,8 @@ async def fetch(
     url: str,
     *,
     timeout_ms: int | None = None,
+    allowed_hosts: set[str] | None = None,
+    allow_subdomains: bool = False,
 ) -> tuple[int, str]:
     """Render *url* in headless Chromium and return ``(status_code, html)``.
 
@@ -84,9 +89,24 @@ async def fetch(
 
     effective_timeout = timeout_ms if timeout_ms is not None else PW_TIMEOUT_MS
 
+    def _is_request_allowed(request_url: str) -> tuple[bool, str]:
+        parsed = urlparse(request_url)
+        scheme = (parsed.scheme or "").lower()
+        if scheme not in {"http", "https"}:
+            return False, f"scheme={scheme or 'empty'}"
+        try:
+            assert_safe_public_http_url(request_url)
+        except ValueError as exc:
+            return False, str(exc)
+        host = (parsed.hostname or "").lower()
+        if allowed_hosts and not is_host_in_scope(host, allowed_hosts, allow_subdomains):
+            return False, f"out_of_scope host={host}"
+        return True, ""
+
     async with _semaphore:
         pw = None
         browser = None
+        context = None
         try:
             pw = await async_playwright().start()
             browser = await pw.chromium.launch(headless=True)
@@ -99,13 +119,36 @@ async def fetch(
                 ),
                 java_script_enabled=True,
             )
+
+            async def _guard_request(route):
+                request_url = route.request.url
+                allowed, reason = _is_request_allowed(request_url)
+                if not allowed:
+                    logger.warning(
+                        "Playwright blocked unsafe request url=%s reason=%s",
+                        request_url,
+                        reason,
+                    )
+                    await route.abort()
+                    return
+                await route.continue_()
+
+            await context.route("**/*", _guard_request)
             page = await context.new_page()
 
             response = await page.goto(url, wait_until="domcontentloaded", timeout=effective_timeout)
+            final_url = page.url
+            allowed, reason = _is_request_allowed(final_url)
+            if not allowed:
+                logger.warning(
+                    "Playwright blocked unsafe final URL url=%s reason=%s",
+                    final_url,
+                    reason,
+                )
+                return 0, ""
             status_code = response.status if response else 0
             html = await page.content()
 
-            await context.close()
             return status_code, html
 
         except Exception as exc:  # noqa: BLE001
@@ -137,6 +180,11 @@ async def fetch(
                 )
             return 0, ""
         finally:
+            if context:
+                try:
+                    await context.close()
+                except Exception:  # noqa: BLE001
+                    pass
             if browser:
                 try:
                     await browser.close()

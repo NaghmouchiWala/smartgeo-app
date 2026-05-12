@@ -217,6 +217,39 @@ def set_google_sync_started(
     return _with_id(doc)
 
 
+def claim_google_sync_start(
+    *,
+    project_id: str,
+    db: Optional[Database] = None,
+) -> dict | None:
+    validate_object_id(project_id, "project_id")
+    now = _utc_now()
+    stale_cutoff = now - timedelta(minutes=GOOGLE_SYNC_TIMEOUT_MINUTES)
+    doc = _col(db).find_one_and_update(
+        {
+            "project_id": project_id,
+            "status": GoogleConnectionStatus.CONNECTED.value,
+            "gsc_property_url": {"$nin": [None, ""]},
+            "$or": [
+                {"sync_in_progress": {"$ne": True}},
+                {"sync_started_at": None},
+                {"sync_started_at": {"$lte": stale_cutoff}},
+            ],
+        },
+        {
+            "$set": {
+                "status": GoogleConnectionStatus.CONNECTED.value,
+                "sync_in_progress": True,
+                "sync_started_at": now,
+                "sync_error": None,
+                "updated_at": now,
+            }
+        },
+        return_document=ReturnDocument.AFTER,
+    )
+    return _with_id(doc)
+
+
 def revoke_google_connection(project_id: str, db: Optional[Database] = None) -> dict | None:
     validate_object_id(project_id, "project_id")
     now = _utc_now()

@@ -717,7 +717,7 @@ export function DashboardDeployTab({
 
       {/* â”€â”€ Execution Timeline â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       <div className="mt-8">
-        <ExecutionTimeline projectId={projectId} refreshTrigger={timelineRefresh} />
+      <ExecutionTimeline projectId={projectId} refreshTrigger={timelineRefresh} onExecutionChanged={loadApproved} />
       </div>
 
       <ExecuteActionsDialog 

@@ -254,6 +254,22 @@ def _write_policy_component(action: dict[str, Any] | None) -> float:
     return 0.6
 
 
+def _quality_gate_component(action: dict[str, Any] | None) -> float:
+    quality_gate = (action or {}).get("quality_gate")
+    if not isinstance(quality_gate, dict):
+        return 1.0
+    if quality_gate.get("visible") is False:
+        return 0.0
+    score = 1.0
+    if quality_gate.get("snapshot_reliable") is False:
+        score *= 0.35
+    if quality_gate.get("payload_safe") is False:
+        score *= 0.2
+    if quality_gate.get("publish_eligible") is False:
+        score *= 0.7
+    return _clamp01(score)
+
+
 def _title_value_component(action: dict[str, Any] | None) -> float:
     if str((action or {}).get("type") or "") != "UPDATE_TITLE":
         return 0.5
@@ -297,17 +313,19 @@ def calculate_priority_score_v2(
     page_type_fit_component = _page_type_fit_component(action)
     write_policy_component = _write_policy_component(action)
     title_value_component = _title_value_component(action)
+    quality_gate_component = _quality_gate_component(action)
 
     raw = (
-        (severity_component * 0.20)
-        + (gsc_component * 0.19)
-        + (geo_component * 0.18)
+        (severity_component * 0.17)
+        + (gsc_component * 0.18)
+        + (geo_component * 0.16)
         + (freshness_component * 0.08)
         + (intent_component * 0.08)
         + (confidence_component * 0.12)
         + (page_type_fit_component * 0.05)
         + (write_policy_component * 0.05)
         + (title_value_component * 0.05)
+        + (quality_gate_component * 0.06)
     )
     raw = _clamp01(raw)
     score = round(raw * 100.0, 2)
@@ -324,6 +342,7 @@ def calculate_priority_score_v2(
             "page_type_fit_component": round(page_type_fit_component, 4),
             "write_policy_component": round(write_policy_component, 4),
             "title_value_component": round(title_value_component, 4),
+            "quality_gate_component": round(quality_gate_component, 4),
         },
     }
 

@@ -17,6 +17,7 @@ from app.services.execution_engine import (
     STATUS_ROLLBACK_CONFLICT,
     STATUS_SKIPPED_UNSUPPORTED,
 )
+from app.services.audit_engine import ENGINE_VERSION
 from app.services.mongo import close_client, get_db
 
 
@@ -186,7 +187,7 @@ def _insert_action(
             "status": status,
             "payload": {"current": "Old", "proposed": proposed},
             "needs_reaudit": needs_reaudit,
-            "engine_version": engine_version or "2.4",
+            "engine_version": engine_version or ENGINE_VERSION,
             "created_at": now,
             "updated_at": now,
         }

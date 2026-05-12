@@ -15,10 +15,16 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
-from app.services.actions import upsert_action_proposals
+from app.services.actions import suppress_source_job_content_actions_for_crawl_blocker, upsert_action_proposals
 from app.services.audit_engine import run_audit
 from app.services.audits import upsert_audit
-from app.services.crawl_fetcher import CrawlFetcher, parse_sitemap_xml
+from app.services.business_context import (
+    ACTION_INTERNAL_LINKING_OPPORTUNITY,
+    build_crawl_access_blocker_action,
+    generate_business_opportunity_actions,
+    get_anchor_page_for_site_recommendation,
+)
+from app.services.crawl_fetcher import JS_RENDER_REQUIRED, CrawlFetcher, parse_sitemap_xml
 from app.services.crawl_jobs import (
     JOB_HEARTBEAT_SECONDS,
     STATUS_CANCELLED,
@@ -27,6 +33,7 @@ from app.services.crawl_jobs import (
     append_error_sample,
     claim_next_job,
     finalize_job,
+    get_crawl_job,
     heartbeat_job,
     increment_job_stats,
     is_cancel_requested,
@@ -57,7 +64,7 @@ from app.services.crawl_queue import (
 )
 from app.services.embedding_service import compute_embedding, embedding_model_name, fallback_embedding
 from app.services.extractors.html_seo import extract_features
-from app.services.features import upsert_features
+from app.services.features import update_internal_link_graph, upsert_features
 from app.services.geo_analyzer import compute_geo_signals
 from app.services.geo_action_generator import generate_geo_actions, get_faq_action_candidate
 from app.services.geo_llm_actions import generate_faq_schema_recommendation
@@ -71,7 +78,11 @@ from app.services.nlp_analyzer import extract_nlp_signals
 from app.services.pages import upsert_page_latest
 from app.services.prompt_tester import MAX_PROMPT_TEST_PAGES, run_prompt_tests
 from app.services.projects import get_project
-from app.services.url_policy import build_allowed_hosts, is_host_in_scope, normalize_candidate_url, normalize_seed_url
+from app.services.recommendation_gate import apply_recommendation_gate
+from app.services.snapshot_quality import evaluate_snapshot_quality
+from app.services.page_type_inference import infer_page_type_details, page_type_confidence
+from app.services.url_policy import build_allowed_hosts, is_host_in_scope, is_probably_non_html_asset, normalize_candidate_url, normalize_seed_url
+from app.services.mongo import get_db
 from app.services.utils import get_logger
 
 
@@ -93,6 +104,8 @@ RETRYABLE_ERROR_CODES = {
     "HTTP_502",
     "HTTP_503",
     "HTTP_504",
+    JS_RENDER_REQUIRED,
+    "RENDER_REQUIRED",
 }
 
 _worker_task: asyncio.Task | None = None
@@ -164,12 +177,61 @@ def _consecutive_fail_limit(concurrency: int) -> int:
     return max(15, concurrency * 5)
 
 
+def _should_hard_fail_on_consecutive_fail(
+    *,
+    consecutive_fail: int,
+    fail_total: int,
+    fetched_total: int,
+    concurrency: int,
+) -> bool:
+    if consecutive_fail < _consecutive_fail_limit(concurrency):
+        return False
+    handled_total = max(1, fail_total + fetched_total)
+    fail_ratio = fail_total / handled_total
+    if fetched_total >= FAIL_RATIO_MIN_FETCHES and fail_ratio < FAIL_RATIO_FAIL_THRESHOLD:
+        return False
+    return True
+
+
+def _record_final_url_failure(
+    *,
+    runtime: JobRuntime,
+    concurrency: int,
+) -> None:
+    runtime.fail_total += 1
+    runtime.consecutive_fail += 1
+    if _should_hard_fail_on_consecutive_fail(
+        consecutive_fail=runtime.consecutive_fail,
+        fail_total=runtime.fail_total,
+        fetched_total=runtime.fetched_total,
+        concurrency=concurrency,
+    ):
+        runtime.forced_status = STATUS_FAILED
+        runtime.forced_reason = f"Too many consecutive URL failures ({runtime.consecutive_fail})"
+        return
+    if (
+        runtime.consecutive_fail >= _consecutive_fail_limit(concurrency)
+        and not runtime.warned_on_consecutive_fail
+    ):
+        runtime.warned_on_consecutive_fail = True
+        handled_total = max(1, runtime.fail_total + runtime.fetched_total)
+        logger.warning(
+            "Consecutive URL failures tolerated after successful crawl progress "
+            "consecutive=%s fetched=%s failed=%s fail_ratio=%.2f",
+            runtime.consecutive_fail,
+            runtime.fetched_total,
+            runtime.fail_total,
+            runtime.fail_total / handled_total,
+        )
+
+
 @dataclass
 class JobRuntime:
     fetched_total: int = 0
     fail_total: int = 0
     consecutive_fail: int = 0
     warned_on_fail_ratio: bool = False
+    warned_on_consecutive_fail: bool = False
     forced_status: str | None = None
     forced_reason: str | None = None
     prompt_tested: int = 0  # reserved prompt-test slots for current crawl job
@@ -362,6 +424,7 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
     allow_subdomains = bool(config.get("allow_subdomains", False))
     respect_robots = bool(config.get("respect_robots", True))
     sitemap_only = bool(config.get("sitemap_only", False))
+    discovery_mode = str(config.get("discovery_mode") or "HYBRID").upper()
     discovery_ratio = float(config.get("crawl_discovery_budget_ratio", 0.2))
     params_policy = config.get("params_policy") or {
         "mode": "allowlist",
@@ -375,6 +438,8 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
 
     runtime = JobRuntime()
     runtime_lock = asyncio.Lock()
+    link_graph_pages: list[dict[str, Any]] = []
+    link_graph_lock = asyncio.Lock()
 
     fetcher = CrawlFetcher(mobile=mobile)
     heartbeat_task = asyncio.create_task(_heartbeat_job_loop(job_id=job_id, worker_id=worker_id, stop_event=stop_event))
@@ -390,29 +455,48 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
             max_urls_total=max_urls_total,
         )
 
-        discovered_sitemap = await _discover_from_sitemaps(
-            fetcher=fetcher,
-            job_id=job_id,
-            project_id=project_id,
-            base_url=seed_url,
-            params_policy=params_policy,
-            allowed_hosts=allowed_hosts,
-            allow_subdomains=allow_subdomains,
-            max_urls_total=max_urls_total,
-        )
-        if discovered_sitemap > 0:
-            increment_job_stats(job_id=job_id, increments={"sitemap_discovered": discovered_sitemap})
-        elif not sitemap_only:
-            crawl_discovery_budget = max_urls_total
-
-        if is_cancel_requested(job_id=job_id):
-            finalize_job(job_id=job_id, status=STATUS_CANCELLED)
-            return
-
-        workers = [
-            asyncio.create_task(
-                _url_worker_loop(
-                    worker_id=f"{worker_id}-c{i}",
+        if discovery_mode == "REAL_CRAWL_FIRST" and not sitemap_only:
+            await _run_url_workers(
+                worker_id=worker_id,
+                job_id=job_id,
+                project_id=project_id,
+                project_config=project.get("recommendation_config"),
+                fetcher=fetcher,
+                allowed_hosts=allowed_hosts,
+                allow_subdomains=allow_subdomains,
+                respect_robots=respect_robots,
+                params_policy=params_policy,
+                max_depth=max_depth,
+                max_urls_total=max_urls_total,
+                sitemap_only=False,
+                crawl_discovery_budget=max_urls_total,
+                concurrency=concurrency,
+                runtime=runtime,
+                runtime_lock=runtime_lock,
+                stop_event=stop_event,
+                base_host=base_host,
+                quick_scan=quick_scan,
+                source_scan_kind=source_scan_kind,
+                link_graph_pages=link_graph_pages,
+                link_graph_lock=link_graph_lock,
+            )
+            if is_cancel_requested(job_id=job_id):
+                finalize_job(job_id=job_id, status=STATUS_CANCELLED)
+                return
+            discovered_sitemap = await _discover_from_sitemaps(
+                fetcher=fetcher,
+                job_id=job_id,
+                project_id=project_id,
+                base_url=seed_url,
+                params_policy=params_policy,
+                allowed_hosts=allowed_hosts,
+                allow_subdomains=allow_subdomains,
+                max_queue_total=max_urls_total,
+            )
+            _record_sitemap_discovery_stats(job_id=job_id, stats=discovered_sitemap)
+            if discovered_sitemap["queued"] > 0:
+                await _run_url_workers(
+                    worker_id=f"{worker_id}-sitemap",
                     job_id=job_id,
                     project_id=project_id,
                     project_config=project.get("recommendation_config"),
@@ -423,8 +507,8 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
                     params_policy=params_policy,
                     max_depth=max_depth,
                     max_urls_total=max_urls_total,
-                    sitemap_only=sitemap_only,
-                    crawl_discovery_budget=crawl_discovery_budget,
+                    sitemap_only=True,
+                    crawl_discovery_budget=0,
                     concurrency=concurrency,
                     runtime=runtime,
                     runtime_lock=runtime_lock,
@@ -432,11 +516,53 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
                     base_host=base_host,
                     quick_scan=quick_scan,
                     source_scan_kind=source_scan_kind,
+                    link_graph_pages=link_graph_pages,
+                    link_graph_lock=link_graph_lock,
                 )
+        else:
+            sitemap_queue_limit = max_urls_total if sitemap_only else max(0, max_urls_total - crawl_discovery_budget)
+            discovered_sitemap = await _discover_from_sitemaps(
+                fetcher=fetcher,
+                job_id=job_id,
+                project_id=project_id,
+                base_url=seed_url,
+                params_policy=params_policy,
+                allowed_hosts=allowed_hosts,
+                allow_subdomains=allow_subdomains,
+                max_queue_total=sitemap_queue_limit,
             )
-            for i in range(concurrency)
-        ]
-        await asyncio.gather(*workers)
+            _record_sitemap_discovery_stats(job_id=job_id, stats=discovered_sitemap)
+            if discovered_sitemap["queued"] == 0 and not sitemap_only:
+                crawl_discovery_budget = max_urls_total
+
+            if is_cancel_requested(job_id=job_id):
+                finalize_job(job_id=job_id, status=STATUS_CANCELLED)
+                return
+
+            await _run_url_workers(
+                worker_id=worker_id,
+                job_id=job_id,
+                project_id=project_id,
+                project_config=project.get("recommendation_config"),
+                fetcher=fetcher,
+                allowed_hosts=allowed_hosts,
+                allow_subdomains=allow_subdomains,
+                respect_robots=respect_robots,
+                params_policy=params_policy,
+                max_depth=max_depth,
+                max_urls_total=max_urls_total,
+                sitemap_only=sitemap_only,
+                crawl_discovery_budget=crawl_discovery_budget,
+                concurrency=concurrency,
+                runtime=runtime,
+                runtime_lock=runtime_lock,
+                stop_event=stop_event,
+                base_host=base_host,
+                quick_scan=quick_scan,
+                source_scan_kind=source_scan_kind,
+                link_graph_pages=link_graph_pages,
+                link_graph_lock=link_graph_lock,
+            )
 
         if runtime.forced_status:
             failure_reason = runtime.forced_reason if runtime.forced_status == STATUS_FAILED else None
@@ -447,11 +573,32 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
             finalize_job(job_id=job_id, status=STATUS_CANCELLED)
             return
 
+        link_graph_stats = update_internal_link_graph(project_id=project_id, pages=link_graph_pages)
+        if link_graph_stats["pages"]:
+            set_job_stats(
+                job_id=job_id,
+                values={
+                    "internal_link_graph_pages": link_graph_stats["pages"],
+                    "internal_link_graph_edges": link_graph_stats["edges"],
+                },
+            )
+            _upsert_internal_linking_opportunities(
+                job_id=job_id,
+                project_id=project_id,
+                source_scan_kind=source_scan_kind,
+            )
+
         coverage = compute_coverage_stats(job_id=job_id)
         set_job_stats(
             job_id=job_id,
             values={
                 "queued_total": count_job_urls(job_id=job_id),
+                "crawl_discovered": coverage["crawl_discovered_count"],
+                "sitemap_queued": coverage["sitemap_queued"],
+                "crawl_queued": coverage["crawl_queued"],
+                "sitemap_audited": coverage["sitemap_audited"],
+                "crawl_audited": coverage["crawl_audited"],
+                "both_sources_audited": coverage["both_sources_audited"],
                 "missing_from_sitemap_count": coverage["missing_from_sitemap_count"],
                 "not_crawlable_from_sitemap_count": coverage["not_crawlable_from_sitemap_count"],
                 "noise_ratio": coverage["noise_ratio"],
@@ -474,6 +621,8 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
                 },
             )
 
+        _upsert_crawl_access_blocker_if_needed(job_id=job_id, project_id=project_id, source_scan_kind=source_scan_kind)
+
         finalize_job(job_id=job_id, status=STATUS_DONE)
         _backfill_action_job_completion(
             job_id=job_id,
@@ -487,12 +636,149 @@ async def _process_job(*, worker_id: str, job: dict[str, Any], stop_event: async
         await fetcher.close()
 
 
+def _upsert_crawl_access_blocker_if_needed(*, job_id: str, project_id: str, source_scan_kind: str | None) -> None:
+    database = get_db()
+    job = get_crawl_job(project_id=project_id, job_id=job_id, db=database)
+    if not job:
+        return
+    anchor_page = get_anchor_page_for_site_recommendation(project_id=project_id, db=database)
+    if not anchor_page:
+        return
+    action = build_crawl_access_blocker_action(project_id=project_id, job=job, page=anchor_page)
+    if not action:
+        return
+    action_ids = upsert_action_proposals(
+        page_id=str(anchor_page["id"]),
+        url=str(anchor_page.get("url") or job.get("seed_url") or ""),
+        actions=[action],
+        project_id=project_id,
+        source_job_id=job_id,
+        source_scan_kind=source_scan_kind,
+        db=database,
+    )
+    if action_ids:
+        suppress_source_job_content_actions_for_crawl_blocker(
+            project_id=project_id,
+            source_job_id=job_id,
+            db=database,
+        )
+        increment_job_stats(job_id=job_id, increments={"actions_created": len(action_ids)}, db=database)
+
+
+def _upsert_internal_linking_opportunities(*, job_id: str, project_id: str, source_scan_kind: str | None) -> None:
+    database = get_db()
+    cursor = database["page_features"].find(
+        {
+            "project_id": project_id,
+            "$or": [
+                {"internal_inlinks": {"$lte": 1}},
+                {"inlinks_count": {"$lte": 1}},
+            ],
+            "internal_link_source_candidates.0": {"$exists": True},
+        }
+    ).limit(500)
+    created = 0
+    for features in cursor:
+        page_id = str(features.get("page_id") or "")
+        url = str(features.get("url") or "")
+        if not page_id or not url:
+            continue
+        actions = [
+            action
+            for action in generate_business_opportunity_actions(features=features, project_id=project_id)
+            if action.get("type") == ACTION_INTERNAL_LINKING_OPPORTUNITY
+        ]
+        if not actions:
+            continue
+        created += len(
+            upsert_action_proposals(
+                page_id=page_id,
+                url=url,
+                actions=actions,
+                project_id=project_id,
+                source_job_id=job_id,
+                source_scan_kind=source_scan_kind,
+                db=database,
+            )
+        )
+    if created:
+        increment_job_stats(job_id=job_id, increments={"actions_created": created}, db=database)
+
+
 async def _heartbeat_job_loop(*, job_id: str, worker_id: str, stop_event: asyncio.Event) -> None:
     while not stop_event.is_set():
         await asyncio.sleep(JOB_HEARTBEAT_SECONDS)
         ok = heartbeat_job(job_id=job_id, worker_id=worker_id)
         if not ok:
             return
+
+
+async def _run_url_workers(
+    *,
+    worker_id: str,
+    job_id: str,
+    project_id: str,
+    project_config: dict[str, Any] | None,
+    fetcher: CrawlFetcher,
+    allowed_hosts: set[str],
+    allow_subdomains: bool,
+    respect_robots: bool,
+    params_policy: dict[str, Any],
+    max_depth: int,
+    max_urls_total: int,
+    sitemap_only: bool,
+    crawl_discovery_budget: int,
+    concurrency: int,
+    runtime: JobRuntime,
+    runtime_lock: asyncio.Lock,
+    stop_event: asyncio.Event,
+    base_host: str,
+    quick_scan: bool,
+    source_scan_kind: str,
+    link_graph_pages: list[dict[str, Any]],
+    link_graph_lock: asyncio.Lock,
+) -> None:
+    workers = [
+        asyncio.create_task(
+            _url_worker_loop(
+                worker_id=f"{worker_id}-c{i}",
+                job_id=job_id,
+                project_id=project_id,
+                project_config=project_config,
+                fetcher=fetcher,
+                allowed_hosts=allowed_hosts,
+                allow_subdomains=allow_subdomains,
+                respect_robots=respect_robots,
+                params_policy=params_policy,
+                max_depth=max_depth,
+                max_urls_total=max_urls_total,
+                sitemap_only=sitemap_only,
+                crawl_discovery_budget=crawl_discovery_budget,
+                concurrency=concurrency,
+                runtime=runtime,
+                runtime_lock=runtime_lock,
+                stop_event=stop_event,
+                base_host=base_host,
+                quick_scan=quick_scan,
+                source_scan_kind=source_scan_kind,
+                link_graph_pages=link_graph_pages,
+                link_graph_lock=link_graph_lock,
+            )
+        )
+        for i in range(concurrency)
+    ]
+    await asyncio.gather(*workers)
+
+
+def _record_sitemap_discovery_stats(*, job_id: str, stats: dict[str, int]) -> None:
+    increments: dict[str, int] = {}
+    if stats.get("queued"):
+        increments["sitemap_discovered"] = int(stats["queued"])
+    if stats.get("rejected"):
+        increments["sitemap_noise_rejected"] = int(stats["rejected"])
+        increments["noise_rejected_count"] = int(stats["rejected"])
+    if increments:
+        increment_job_stats(job_id=job_id, increments=increments)
 
 
 async def _discover_from_sitemaps(
@@ -504,8 +790,10 @@ async def _discover_from_sitemaps(
     params_policy: dict[str, Any],
     allowed_hosts: set[str],
     allow_subdomains: bool,
-    max_urls_total: int,
-) -> int:
+    max_queue_total: int,
+) -> dict[str, int]:
+    if count_job_urls(job_id=job_id) >= max_queue_total:
+        return {"queued": 0, "rejected": 0}
     parsed = urlparse(base_url)
     base_prefix = f"{parsed.scheme}://{parsed.netloc}"
     sitemap_candidates = [
@@ -515,7 +803,8 @@ async def _discover_from_sitemaps(
     ]
     seen_sitemaps: set[str] = set()
     queue = list(sitemap_candidates)
-    discovered = 0
+    queued_count = 0
+    rejected_count = 0
 
     while queue and len(seen_sitemaps) <= SITEMAP_REFERENCE_LIMIT:
         sitemap_url = queue.pop(0)
@@ -536,19 +825,23 @@ async def _discover_from_sitemaps(
             host = urlparse(normalized).hostname or ""
             if not normalized or not is_host_in_scope(host, allowed_hosts, allow_subdomains):
                 continue
-            enqueue_url(
+            if is_probably_non_html_asset(normalized):
+                rejected_count += 1
+                continue
+            queued = enqueue_url(
                 job_id=job_id,
                 project_id=project_id,
                 raw_url=normalized,
                 source="SITEMAP",
                 depth=1,
                 params_policy=params_policy,
-                max_urls_total=max_urls_total,
+                max_urls_total=max_queue_total,
             )
-            if count_job_urls(job_id=job_id) >= max_urls_total:
-                return discovered
-            discovered += 1
-    return discovered
+            if queued and queued.get("_meta_inserted"):
+                queued_count += 1
+            if count_job_urls(job_id=job_id) >= max_queue_total:
+                return {"queued": queued_count, "rejected": rejected_count}
+    return {"queued": queued_count, "rejected": rejected_count}
 
 
 def _extract_links(html: str, base_url: str) -> Iterable[str]:
@@ -599,6 +892,8 @@ async def _url_worker_loop(
     base_host: str,
     quick_scan: bool = False,
     source_scan_kind: str = "deep",
+    link_graph_pages: list[dict[str, Any]] | None = None,
+    link_graph_lock: asyncio.Lock | None = None,
 ) -> None:
     crawl_discovered_local = 0
     recommendation_config = project_config or {}
@@ -649,7 +944,7 @@ async def _url_worker_loop(
             return
 
         if result.state == "SKIPPED":
-            mark_skipped(
+            if not mark_skipped(
                 job_id=job_id,
                 url_key=url_key,
                 error_code=result.error_code or "SKIPPED",
@@ -660,7 +955,10 @@ async def _url_worker_loop(
                     "content_length": result.content_length,
                     "url_fetched": result.url_fetched,
                 },
-            )
+                worker_id=worker_id,
+            ):
+                logger.warning("Crawl worker lost URL claim job_id=%s url_key=%s state=%s", job_id, url_key, URL_STATE_SKIPPED)
+                return
             increment_job_stats(job_id=job_id, increments={"skipped": 1, "fetched_ok": 1})
             async with runtime_lock:
                 runtime.fetched_total += 1
@@ -688,6 +986,7 @@ async def _url_worker_loop(
                 error_code=result.error_code or "FETCH_ERROR",
                 error_detail=result.error_detail or "",
                 retryable=_is_retryable(result.error_code),
+                worker_id=worker_id,
             )
             if final_state == URL_STATE_FAILED:
                 increment_job_stats(job_id=job_id, increments={"failed": 1})
@@ -705,14 +1004,35 @@ async def _url_worker_loop(
                 )
 
                 async with runtime_lock:
-                    runtime.fail_total += 1
-                    runtime.consecutive_fail += 1
-                    if runtime.consecutive_fail >= _consecutive_fail_limit(concurrency):
-                        runtime.forced_status = STATUS_FAILED
-                        runtime.forced_reason = (
-                            f"Too many consecutive URL failures ({runtime.consecutive_fail})"
-                        )
+                    _record_final_url_failure(runtime=runtime, concurrency=concurrency)
+                    if runtime.forced_status:
                         return
+            continue
+
+        if result.error_code == JS_RENDER_REQUIRED:
+            final_state = mark_retry_or_fail(
+                job_id=job_id,
+                url_key=url_key,
+                attempts=int(doc.get("attempts", 1)),
+                error_code="RENDER_REQUIRED",
+                error_detail=result.error_detail or "Rendered HTML is required before SEO audit can run",
+                retryable=True,
+                worker_id=worker_id,
+            )
+            if final_state == URL_STATE_FAILED:
+                increment_job_stats(job_id=job_id, increments={"failed": 1})
+                append_error_sample(
+                    job_id=job_id,
+                    error_item={
+                        "url": doc["url"],
+                        "url_normalized": doc["url_normalized"],
+                        "url_key": doc["url_key"],
+                        "state": URL_STATE_FAILED,
+                        "error_code": "RENDER_REQUIRED",
+                        "error_detail": result.error_detail or "Rendered HTML is required before SEO audit can run",
+                        "updated_at": _utc_now(),
+                    },
+                )
             continue
 
         html_sha = hashlib.sha256(result.html.encode("utf-8", errors="ignore")).hexdigest()
@@ -731,7 +1051,7 @@ async def _url_worker_loop(
             html_truncated=is_truncated,
             html_sha256=html_sha,
         )
-        transition_url_state(
+        if not transition_url_state(
             job_id=job_id,
             url_key=url_key,
             state=URL_STATE_FETCHED,
@@ -744,7 +1064,9 @@ async def _url_worker_loop(
                 "url_fetched": result.url_fetched,
             },
             keep_lock=True,
-        )
+        ):
+            logger.warning("Crawl worker lost URL claim job_id=%s url_key=%s state=%s", job_id, url_key, URL_STATE_FETCHED)
+            return
         increment_job_stats(job_id=job_id, increments={"fetched_ok": 1, "pages_loaded": 1})
         renew_url_lock(job_id=job_id, url_key=url_key, worker_id=worker_id)
 
@@ -752,14 +1074,71 @@ async def _url_worker_loop(
             return
 
         extracted = await asyncio.to_thread(extract_features, result.html, doc["url_normalized"])
+        snapshot_quality = evaluate_snapshot_quality(
+            extracted,
+            html=result.html,
+            fetch_backend=result.fetch_backend,
+            error_code=result.error_code,
+            html_sha256=html_sha,
+        )
+        extracted.update(
+            {
+                "snapshot_quality": snapshot_quality,
+                "fetch_backend": result.fetch_backend,
+                "render_required": bool(snapshot_quality.get("render_required")),
+                "thin_html": bool(snapshot_quality.get("thin_html")),
+                "gibberish_score": float(snapshot_quality.get("gibberish_score") or 0.0),
+                "core_signal_count": int(snapshot_quality.get("core_signal_count") or 0),
+                "html_sha256": html_sha,
+                "error_snapshot": bool(snapshot_quality.get("error_snapshot")),
+            }
+        )
+        page_type_details = infer_page_type_details(features={**extracted, "url": doc["url_normalized"]})
+        extracted.update(
+            {
+                "page_type": page_type_details["page_type"],
+                "page_type_source": page_type_details["source"],
+                "page_type_confirmed": page_type_details["confirmed"],
+                "page_type_confidence": page_type_confidence(page_type_details),
+            }
+        )
+        extracted_links = list(_extract_links(result.html, result.url_fetched))
+        discovered_internal_links: list[str] = []
+        for discovered in extracted_links:
+            host = urlparse(discovered).hostname or ""
+            if not is_host_in_scope(host, allowed_hosts, allow_subdomains):
+                continue
+            if is_probably_non_html_asset(discovered):
+                continue
+            discovered_internal_links.append(discovered)
         upsert_features(page_id=page_id, url=doc["url_normalized"], project_id=project_id, extracted=extracted)
-        transition_url_state(
+        if link_graph_pages is not None:
+            graph_entry = {
+                "page_id": page_id,
+                "url": doc["url_normalized"],
+                "outgoing_urls": sorted(set(discovered_internal_links)),
+            }
+            if link_graph_lock is not None:
+                async with link_graph_lock:
+                    link_graph_pages.append(graph_entry)
+            else:
+                link_graph_pages.append(graph_entry)
+        quality_increments: dict[str, int] = {}
+        if not snapshot_quality.get("reliable"):
+            quality_increments["unreliable_snapshots"] = 1
+        if snapshot_quality.get("error_snapshot"):
+            quality_increments["error_snapshots"] = 1
+        if quality_increments:
+            increment_job_stats(job_id=job_id, increments=quality_increments)
+        if not transition_url_state(
             job_id=job_id,
             url_key=url_key,
             state=URL_STATE_EXTRACTED,
             worker_id=worker_id,
             keep_lock=True,
-        )
+        ):
+            logger.warning("Crawl worker lost URL claim job_id=%s url_key=%s state=%s", job_id, url_key, URL_STATE_EXTRACTED)
+            return
         increment_job_stats(job_id=job_id, increments={"extracted_done": 1})
         renew_url_lock(job_id=job_id, url_key=url_key, worker_id=worker_id)
 
@@ -845,6 +1224,7 @@ async def _url_worker_loop(
                     error_code="NLP_TIMEOUT",
                     error_detail=f"NLP stage timed out after {NLP_STAGE_TIMEOUT_SECONDS:.1f}s",
                     retryable=False,
+                    worker_id=worker_id,
                 )
                 if final_state == URL_STATE_FAILED:
                     increment_job_stats(job_id=job_id, increments={"failed": 1})
@@ -861,13 +1241,8 @@ async def _url_worker_loop(
                         },
                     )
                     async with runtime_lock:
-                        runtime.fail_total += 1
-                        runtime.consecutive_fail += 1
-                        if runtime.consecutive_fail >= _consecutive_fail_limit(concurrency):
-                            runtime.forced_status = STATUS_FAILED
-                            runtime.forced_reason = (
-                                f"Too many consecutive URL failures ({runtime.consecutive_fail})"
-                            )
+                        _record_final_url_failure(runtime=runtime, concurrency=concurrency)
+                        if runtime.forced_status:
                             return
                 continue
             except Exception as exc:  # noqa: BLE001
@@ -878,6 +1253,7 @@ async def _url_worker_loop(
                     error_code="NLP_ERROR",
                     error_detail=str(exc),
                     retryable=True,
+                    worker_id=worker_id,
                 )
                 if final_state == URL_STATE_FAILED:
                     increment_job_stats(job_id=job_id, increments={"failed": 1})
@@ -894,23 +1270,25 @@ async def _url_worker_loop(
                         },
                     )
                     async with runtime_lock:
-                        runtime.fail_total += 1
-                        runtime.consecutive_fail += 1
-                        if runtime.consecutive_fail >= _consecutive_fail_limit(concurrency):
-                            runtime.forced_status = STATUS_FAILED
-                            runtime.forced_reason = (
-                                f"Too many consecutive URL failures ({runtime.consecutive_fail})"
-                            )
+                        _record_final_url_failure(runtime=runtime, concurrency=concurrency)
+                        if runtime.forced_status:
                             return
                 continue
 
-        transition_url_state(
+        if not transition_url_state(
             job_id=job_id,
             url_key=url_key,
             state=URL_STATE_NLP_ANALYZED,
             worker_id=worker_id,
             keep_lock=True,
-        )
+        ):
+            logger.warning(
+                "Crawl worker lost URL claim job_id=%s url_key=%s state=%s",
+                job_id,
+                url_key,
+                URL_STATE_NLP_ANALYZED,
+            )
+            return
         renew_url_lock(job_id=job_id, url_key=url_key, worker_id=worker_id)
 
         if is_cancel_requested(job_id=job_id):
@@ -1036,6 +1414,7 @@ async def _url_worker_loop(
                     error_code="GEO_ERROR",
                     error_detail=str(exc),
                     retryable=True,
+                    worker_id=worker_id,
                 )
                 if final_state == URL_STATE_FAILED:
                     increment_job_stats(job_id=job_id, increments={"failed": 1})
@@ -1052,26 +1431,23 @@ async def _url_worker_loop(
                         },
                     )
                     async with runtime_lock:
-                        runtime.fail_total += 1
-                        runtime.consecutive_fail += 1
-                        if runtime.consecutive_fail >= _consecutive_fail_limit(concurrency):
-                            runtime.forced_status = STATUS_FAILED
-                            runtime.forced_reason = (
-                                f"Too many consecutive URL failures ({runtime.consecutive_fail})"
-                            )
+                        _record_final_url_failure(runtime=runtime, concurrency=concurrency)
+                        if runtime.forced_status:
                             return
                 continue
 
         if is_cancel_requested(job_id=job_id):
             return
 
-        transition_url_state(
+        if not transition_url_state(
             job_id=job_id,
             url_key=url_key,
             state=URL_STATE_GEO_SCORED,
             worker_id=worker_id,
             keep_lock=True,
-        )
+        ):
+            logger.warning("Crawl worker lost URL claim job_id=%s url_key=%s state=%s", job_id, url_key, URL_STATE_GEO_SCORED)
+            return
         renew_url_lock(job_id=job_id, url_key=url_key, worker_id=worker_id)
 
         if is_cancel_requested(job_id=job_id):
@@ -1125,16 +1501,26 @@ async def _url_worker_loop(
                             timeout=FAQ_GENERATION_TIMEOUT_SECONDS,
                         )
                         if faq_recommendation:
+                            faq_action = {
+                                **faq_candidate,
+                                "payload": faq_recommendation["payload"],
+                                "llm_validated": True,
+                                "debug_context": {
+                                    **(faq_candidate.get("debug_context") or {}),
+                                    **(faq_recommendation.get("debug_context") or {}),
+                                    "answer_first_score": float(geo_signals.get("answer_first_score") or 0.0),
+                                },
+                            }
                             geo_actions.append(
-                                {
-                                    **faq_candidate,
-                                    "payload": faq_recommendation["payload"],
-                                    "debug_context": {
-                                        **(faq_candidate.get("debug_context") or {}),
-                                        **(faq_recommendation.get("debug_context") or {}),
-                                        "answer_first_score": float(geo_signals.get("answer_first_score") or 0.0),
+                                apply_recommendation_gate(
+                                    action=faq_action,
+                                    features=extracted,
+                                    page_type_details={
+                                        "page_type": faq_action.get("page_type") or "other",
+                                        "source": faq_action.get("page_type_source") or "fallback",
+                                        "confirmed": bool(faq_action.get("page_type_confirmed")),
                                     },
-                                }
+                                )
                             )
                     except asyncio.TimeoutError:
                         logger.warning(
@@ -1169,13 +1555,20 @@ async def _url_worker_loop(
                 )
                 geo_action_ids = []
 
-        transition_url_state(
+        if not transition_url_state(
             job_id=job_id,
             url_key=url_key,
             state=URL_STATE_GEO_ACTIONED,
             worker_id=worker_id,
             keep_lock=True,
-        )
+        ):
+            logger.warning(
+                "Crawl worker lost URL claim job_id=%s url_key=%s state=%s",
+                job_id,
+                url_key,
+                URL_STATE_GEO_ACTIONED,
+            )
+            return
         renew_url_lock(job_id=job_id, url_key=url_key, worker_id=worker_id)
 
         if is_cancel_requested(job_id=job_id):
@@ -1184,20 +1577,44 @@ async def _url_worker_loop(
         audit_started_at = time.perf_counter()
         audit = await asyncio.to_thread(
             run_audit,
-            {"page_id": page_id, "url": doc["url_normalized"], **extracted},
+            {"page_id": page_id, "project_id": project_id, "url": doc["url_normalized"], **extracted},
             nlp_signals=nlp_signals,
             project_config=recommendation_config,
         )
         _log_stage_duration(stage="audit", job_id=job_id, url_key=url_key, started_at=audit_started_at)
         audit_history_id = upsert_audit(audit=audit, project_id=project_id)
-        transition_url_state(
+        if not transition_url_state(
             job_id=job_id,
             url_key=url_key,
             state=URL_STATE_AUDITED,
             worker_id=worker_id,
             keep_lock=True,
-        )
-        increment_job_stats(job_id=job_id, increments={"audits_done": 1})
+        ):
+            logger.warning("Crawl worker lost URL claim job_id=%s url_key=%s state=%s", job_id, url_key, URL_STATE_AUDITED)
+            return
+        audit_stat_increments = {
+            "audits_done": 1,
+            "action_candidates_total": int(audit.get("action_candidates_total") or 0),
+            "action_surfaced_total": int(audit.get("action_surfaced_total") or 0),
+            "action_suppressed_total": int(audit.get("action_suppressed_total") or 0),
+            "action_suppressed_by_gate_total": int(audit.get("action_suppressed_by_gate_total") or 0),
+            "action_filtered_by_config_total": int(audit.get("action_filtered_by_config_total") or 0),
+            "action_filtered_by_payload_total": int(audit.get("action_filtered_by_payload_total") or 0),
+        }
+        for suppressed_action in audit.get("suppressed_actions") or []:
+            if not isinstance(suppressed_action, dict):
+                continue
+            quality_gate = suppressed_action.get("quality_gate") if isinstance(suppressed_action.get("quality_gate"), dict) else {}
+            reason = str((quality_gate or {}).get("suppression_reason") or suppressed_action.get("suppression_reason") or "unknown")
+            audit_stat_increments[f"action_suppressed_reasons.{reason}"] = (
+                audit_stat_increments.get(f"action_suppressed_reasons.{reason}", 0) + 1
+            )
+        if audit_stat_increments["action_suppressed_total"]:
+            audit_stat_increments["action_suppressed_reasons.url_or_utility_suppressed"] = (
+                audit_stat_increments.get("action_suppressed_reasons.url_or_utility_suppressed", 0)
+                + audit_stat_increments["action_suppressed_total"]
+            )
+        increment_job_stats(job_id=job_id, increments=audit_stat_increments)
 
         audit_action_ids = upsert_action_proposals(
             page_id=page_id,
@@ -1209,14 +1626,16 @@ async def _url_worker_loop(
             source_scan_kind=source_scan_kind,
         )
         action_ids = list({*geo_action_ids, *audit_action_ids})
-        transition_url_state(
+        if not transition_url_state(
             job_id=job_id,
             url_key=url_key,
             state=URL_STATE_ACTIONED,
             worker_id=worker_id,
             extra={"locked_by": None, "locked_until": None},
             keep_lock=False,
-        )
+        ):
+            logger.warning("Crawl worker lost URL claim job_id=%s url_key=%s state=%s", job_id, url_key, URL_STATE_ACTIONED)
+            return
         increment_job_stats(job_id=job_id, increments={"actions_created": len(action_ids)})
 
         async with runtime_lock:
@@ -1241,13 +1660,16 @@ async def _url_worker_loop(
         if crawl_discovered_local >= crawl_discovery_budget:
             continue
 
-        for discovered in _extract_links(result.html, result.url_fetched):
+        for discovered in extracted_links:
             if is_cancel_requested(job_id=job_id):
                 return
             if not discovered:
                 continue
             host = urlparse(discovered).hostname or ""
             if not is_host_in_scope(host, allowed_hosts, allow_subdomains):
+                continue
+            if is_probably_non_html_asset(discovered):
+                increment_job_stats(job_id=job_id, increments={"noise_rejected_count": 1})
                 continue
             queued = enqueue_url(
                 job_id=job_id,
@@ -1260,6 +1682,8 @@ async def _url_worker_loop(
             )
             if queued is None:
                 break
+            if queued.get("_meta_source_added"):
+                increment_job_stats(job_id=job_id, increments={"crawl_discovered": 1})
             crawl_discovered_local += 1
             if crawl_discovered_local >= crawl_discovery_budget:
                 break

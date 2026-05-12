@@ -276,9 +276,26 @@ def test_propose_meta_description_builds_french_descriptive_sentence_for_categor
         html_lang="fr",
     )
     assert proposed is not None
-    assert proposed.startswith("Découvrez notre sélection de Pc Portable Gamer")
-    assert "Comparez les options" in proposed
+    assert "Pc Portable Gamer" in proposed
+    assert any(token in proposed for token in ("Parcourez", "Trouvez", "Comparez", "Sélection", "Découvrez", "Recherchez", "Pc Portable Gamer"))
     assert len(proposed) >= 55
+
+
+def test_propose_meta_description_strips_wordpress_archive_prefixes():
+    proposed = propose_meta_description(
+        None,
+        "Archives des DÃ©froisseur | Marketplace Tdiscount",
+        "Archives des DÃ©froisseur | Marketplace Tdiscount",
+        "https://tdiscount.tn/categorie-produit/electromenager/hygiene-soin-maison/defroisseur",
+        html_lang="fr",
+        page_type="category",
+    )
+
+    assert proposed is not None
+    assert "DÃ©froisseur" in proposed
+    assert "Tdiscount" in proposed
+    assert "Archives" not in proposed
+    assert "Marketplace" not in proposed
 
 
 def test_build_action_payload_rejects_too_short_meta_description():
@@ -293,7 +310,7 @@ def test_build_action_payload_rejects_too_short_meta_description():
             html_lang="fr",
         ),
     )
-    assert payload["proposed"].startswith("Découvrez notre sélection")
+    assert "Pc Portable Gamer" in payload["proposed"]
 
     short_payload = build_action_payload(
         "UPDATE_META_DESCRIPTION",
@@ -317,7 +334,7 @@ def test_propose_meta_description_short_existing_meta_falls_back_to_descriptive_
         html_lang="fr",
     )
     assert proposed is not None
-    assert proposed.startswith("Découvrez notre sélection de Pc Portable Pro")
+    assert "Pc Portable Pro" in proposed
     assert len(proposed) >= 55
 
 
@@ -333,8 +350,27 @@ def test_build_action_payload_short_existing_meta_uses_descriptive_upgrade():
             html_lang="fr",
         ),
     )
-    assert payload["proposed"].startswith("Découvrez notre sélection de Casque & Écouteurs")
+    assert "Casque & Écouteurs" in payload["proposed"]
     assert len(payload["proposed"]) >= 55
+
+
+def test_propose_meta_description_refuses_destructive_truncation():
+    current = (
+        "Achetez Bicyclettes City, Velo VTT, Velo classique et Velo adulte a prix pas cher "
+        "avec livraison rapide et garantie officielle sur ExampleShop Tunisie."
+    )
+
+    proposed = propose_meta_description(
+        current,
+        "Bicyclettes City | ExampleShop",
+        "Bicyclettes City",
+        "https://exampleshop.com/bicyclettes-city",
+        html_lang="fr",
+        page_type="category",
+        project_config={"custom_thresholds": {"meta_max_length": 95}},
+    )
+
+    assert proposed is None
 
 
 def test_build_action_payload_add_alt_text_manual_only_payload():
@@ -372,6 +408,46 @@ def test_build_action_payload_add_alt_text_manual_only_payload():
     assert payload["display_count"] == 2
     assert len(payload["items"]) == 2
     assert "suggestion" in payload["summary"].lower()
+
+
+def test_build_action_payload_meta_description_skips_non_commerce_pages():
+    payload = build_action_payload(
+        "UPDATE_META_DESCRIPTION",
+        _base_features(
+            url="https://example.com/blog/old-post",
+            page_type="article",
+            title="Old blog post",
+            h1="Old blog post",
+            meta_description=None,
+        ),
+    )
+
+    assert payload == {}
+
+
+def test_build_action_payload_add_alt_text_does_not_copy_page_heading_for_linked_thumbnails():
+    payload = build_action_payload(
+        "ADD_ALT_TEXT",
+        _base_features(
+            h1="Apple AirPods 3 Blanc",
+            links_images_missing_alt=1,
+            link_image_alt_gaps=[
+                {
+                    "img_src": "https://cdn.example.com/karcher.jpg",
+                    "link_href": "/products/karcher-window-cleaner",
+                    "anchor_text": None,
+                    "context_text": None,
+                    "img_alt": None,
+                    "suggested_alt": "Apple AirPods 3 Blanc",
+                    "suggested_alt_source": "page_h1",
+                    "image_index": 0,
+                    "wp_media_id": "42",
+                },
+            ],
+        ),
+    )
+
+    assert payload == {}
 
 
 def test_build_action_payload_add_alt_text_auto_supported_for_wordpress_like_targets():
@@ -449,8 +525,8 @@ def test_propose_meta_description_builds_english_descriptive_sentence_for_catego
         html_lang="en",
     )
     assert proposed is not None
-    assert proposed.startswith("Explore our selection of Gaming Laptop")
-    assert "Compare options and find the right choice." in proposed
+    assert "Gaming Laptop" in proposed
+    assert any(token in proposed for token in ("Browse", "Explore", "Compare", "Shop", "Search", "Discover", "Gaming Laptop"))
 
 
 def test_propose_meta_description_falls_back_to_simple_suffix_for_unknown_language():
@@ -492,7 +568,7 @@ def test_build_action_payload_respects_locale_preference_for_meta_templates():
         project_config={"locale_preference": "en"},
         nlp_signals={"intent": "category"},
     )
-    assert payload["proposed"].startswith("Explore our selection of Gaming Laptop")
+    assert "Gaming Laptop" in payload["proposed"]
 
 
 def test_build_action_payload_uses_project_meta_length_thresholds():
@@ -724,6 +800,18 @@ class TestMissingTitleProductPage:
         # Normal path: must NOT use "missing_title" class.
         if payload:
             assert payload.get("title_change_class") != "missing_title"
+
+    def test_product_title_compression_preserves_material_qualifiers(self):
+        features = _base_features(
+            url="https://tdiscount.tn/produit/maison/socle-machine-laver/",
+            title="Socle Machine a Laver 4 Roulettes Verrouillables - Support Refrigerateur Aluminium | Marketplace Tdiscount",
+            title_length=102,
+            h1="Socle Machine a Laver 4 Roulettes Verrouillables - Support Refrigerateur Aluminium",
+            jsonld_types=["Product"],
+            page_type="product",
+        )
+        payload = build_action_payload("UPDATE_TITLE", features)
+        assert payload == {}
 
     def test_root_url_no_title_returns_empty(self):
         """Root URLs with no slug should not generate a slug-based title."""

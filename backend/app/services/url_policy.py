@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from urllib.parse import parse_qsl, urlencode, urljoin, urlparse, urlunparse
 
 
@@ -20,6 +21,44 @@ TRACKING_PARAM_NAMES = {
     "srsltid",
     "vero_id",
     "yclid",
+}
+NON_HTML_ASSET_EXTENSIONS = {
+    ".7z",
+    ".avi",
+    ".bmp",
+    ".css",
+    ".csv",
+    ".doc",
+    ".docx",
+    ".eot",
+    ".gif",
+    ".gz",
+    ".ico",
+    ".jpeg",
+    ".jpg",
+    ".js",
+    ".json",
+    ".m4v",
+    ".mov",
+    ".mp3",
+    ".mp4",
+    ".ogg",
+    ".otf",
+    ".pdf",
+    ".png",
+    ".rar",
+    ".rss",
+    ".svg",
+    ".tar",
+    ".ttf",
+    ".webm",
+    ".webp",
+    ".woff",
+    ".woff2",
+    ".xls",
+    ".xlsx",
+    ".xml",
+    ".zip",
 }
 
 
@@ -80,7 +119,7 @@ def normalize_candidate_url(raw_url: str, parent_url: str | None = None) -> str:
     if port and not ((scheme == "https" and port == 443) or (scheme == "http" and port == 80)):
         netloc = f"{host}:{port}"
 
-    path = parsed.path or "/"
+    path = re.sub(r"/{2,}", "/", parsed.path or "/")
     if path != "/" and path.endswith("/"):
         path = path[:-1]
 
@@ -99,6 +138,14 @@ def normalize_seed_url(raw_url: str) -> str:
     parsed = urlparse(normalized)
     path = parsed.path or "/"
     return urlunparse((parsed.scheme, parsed.netloc, path, "", "", ""))
+
+
+def is_probably_non_html_asset(raw_url: str) -> bool:
+    parsed = urlparse(raw_url)
+    path = (parsed.path or "").lower()
+    if not path or path.endswith("/"):
+        return False
+    return any(path.endswith(extension) for extension in NON_HTML_ASSET_EXTENSIONS)
 
 
 def make_url_key(

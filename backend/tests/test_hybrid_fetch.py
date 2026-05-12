@@ -192,6 +192,52 @@ async def test_fallback_curl_cffi_on_403(monkeypatch):
 
 
 @pytest.mark.anyio
+async def test_curl_cffi_redirect_to_out_of_scope_is_blocked_before_follow(monkeypatch):
+    """curl_cffi redirects must be validated before another request is made."""
+
+    class Stub403Client:
+        def stream(self, method, url, **kw):
+            return _StaticResponseContextManager(
+                httpx.Response(
+                    403,
+                    request=httpx.Request(method, url),
+                    headers={"server": "cloudflare", "content-type": "text/html"},
+                )
+            )
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(crawl_fetcher, "STATUS_RETRY_MAX_ATTEMPTS", 0)
+    monkeypatch.setattr(crawl_fetcher, "STATUS_RETRY_ALT_HOST_MAX_ATTEMPTS", 0)
+    monkeypatch.setattr(crawl_fetcher, "ENABLE_HYBRID_FETCH", True)
+
+    calls: list[str] = []
+
+    async def curl_redirects(url, *, headers=None, timeout=15.0):
+        calls.append(url)
+        if url == "https://protected-site.com/":
+            return (302, "", {"location": "http://169.254.169.254/latest/meta-data"})
+        raise AssertionError(f"unsafe redirect target should not be fetched: {url}")
+
+    monkeypatch.setattr(_curl_fetcher_mod, "is_available", lambda: True)
+    monkeypatch.setattr(_curl_fetcher_mod, "fetch", curl_redirects)
+
+    fetcher = _build_fetcher(monkeypatch, Stub403Client())
+
+    result = await fetcher.fetch_page(
+        url="https://protected-site.com/",
+        allowed_hosts={"protected-site.com"},
+        allow_subdomains=False,
+        respect_robots=False,
+    )
+
+    assert calls == ["https://protected-site.com/"]
+    assert result.state == "FAILED"
+    assert result.error_code == "OUT_OF_SCOPE_DOMAIN"
+
+
+@pytest.mark.anyio
 async def test_blocked_by_waf_when_all_fail(monkeypatch):
     """When httpx AND curl_cffi both get 403, error_code is BLOCKED_BY_WAF."""
 
@@ -259,7 +305,7 @@ async def test_fallback_playwright_on_thin_html(monkeypatch):
     monkeypatch.setattr(crawl_fetcher, "ENABLE_HYBRID_FETCH", True)
 
     # Stub Playwright to return rendered content
-    async def fake_pw_fetch(url, *, timeout_ms=None):
+    async def fake_pw_fetch(url, *, timeout_ms=None, allowed_hosts=None, allow_subdomains=False):
         return (200, rendered_html)
 
     monkeypatch.setattr(_pw_fetcher_mod, "is_available", lambda: True)
@@ -443,7 +489,7 @@ async def test_full_cascade_403_then_thin_then_playwright(monkeypatch):
     monkeypatch.setattr(_curl_fetcher_mod, "fetch", curl_returns_thin)
 
     # Playwright renders the full page
-    async def pw_renders(url, *, timeout_ms=None):
+    async def pw_renders(url, *, timeout_ms=None, allowed_hosts=None, allow_subdomains=False):
         return (200, rendered_html)
 
     monkeypatch.setattr(_pw_fetcher_mod, "is_available", lambda: True)

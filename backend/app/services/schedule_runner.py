@@ -31,6 +31,7 @@ from app.services.execution_engine import (
 )
 from app.services.cms_write_policy import MANUAL_REVIEW, resolve_action_write_policy
 from app.services.crawl_jobs import schedule_post_apply_recrawl
+from app.services.measurement_worker import create_measurement_job
 from app.services.mongo import get_db
 from app.services.utils import get_logger, utc_now, validate_object_id
 
@@ -290,6 +291,18 @@ async def _apply_single_scheduled(execution: dict[str, Any]) -> None:
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("Scheduled execution %s recrawl scheduling failed: %s", execution_id, exc)
+
+        try:
+            applied_execution = db[COLLECTION_EXECUTIONS].find_one({"_id": oid})
+            if applied_execution:
+                create_measurement_job(
+                    project_id=project_id,
+                    action=action,
+                    execution=applied_execution,
+                    db=db,
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Scheduled execution %s measurement job creation failed: %s", execution_id, exc)
 
         logger.info("Scheduled execution %s applied for action %s", execution_id, action_id)
     except Exception as exc:

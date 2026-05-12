@@ -58,6 +58,7 @@ def _build_default_config(plan: str, base_url: str) -> dict[str, Any]:
         "respect_robots": True,
         "sitemap_only": False,
         "mobile": False,
+        "discovery_mode": "HYBRID",
         "crawl_discovery_budget_ratio": get_limit(plan, "crawl_discovery_budget_ratio"),
         "params_policy": {
             "mode": "allowlist",
@@ -79,11 +80,25 @@ def _empty_stats() -> dict[str, Any]:
         "extracted_done": 0,
         "audits_done": 0,
         "actions_created": 0,
+        "action_candidates_total": 0,
+        "action_surfaced_total": 0,
+        "action_suppressed_total": 0,
+        "action_suppressed_by_gate_total": 0,
+        "action_filtered_by_config_total": 0,
+        "action_filtered_by_payload_total": 0,
         "sitemap_discovered": 0,
         "crawl_discovered": 0,
         "noise_rejected_count": 0,
         "missing_from_sitemap_count": 0,
         "not_crawlable_from_sitemap_count": 0,
+        "sitemap_queued": 0,
+        "crawl_queued": 0,
+        "sitemap_audited": 0,
+        "crawl_audited": 0,
+        "both_sources_audited": 0,
+        "sitemap_noise_rejected": 0,
+        "unreliable_snapshots": 0,
+        "error_snapshots": 0,
         "consecutive_fail": 0,
     }
 
@@ -132,6 +147,13 @@ def create_crawl_job(
 
     if payload.get("mobile") is not None:
         config["mobile"] = bool(payload["mobile"])
+
+    discovery_mode = str(payload.get("discovery_mode") or config.get("discovery_mode") or "HYBRID").upper()
+    if discovery_mode not in {"HYBRID", "REAL_CRAWL_FIRST"}:
+        discovery_mode = "HYBRID"
+    if strategy == "SITEMAP_ONLY":
+        discovery_mode = "HYBRID"
+    config["discovery_mode"] = discovery_mode
 
     config["sitemap_only"] = strategy == "SITEMAP_ONLY"
 

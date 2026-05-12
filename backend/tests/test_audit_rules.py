@@ -221,10 +221,10 @@ def test_fatal_does_not_affect_optimization_score():
     assert result["score"] > 0    # But not zeroed by FATAL
 
 
-def test_engine_version_is_2_4():
+def test_engine_version_is_3_0():
     features = _base_features()
     result = run_audit(features)
-    assert result["engine_version"] == "2.4"
+    assert result["engine_version"] == "3.0"
 
 
 def test_run_audit_reports_suppressed_actions_total():
@@ -257,7 +257,8 @@ def test_run_audit_splits_config_and_payload_filtered_action_totals():
     assert result["action_surfaced_total"] == 0
     assert result["action_suppressed_total"] == 0
     assert result["action_filtered_by_config_total"] == 1
-    assert result["action_filtered_by_payload_total"] == 1
+    assert result["action_suppressed_by_gate_total"] == 1
+    assert result["action_filtered_by_payload_total"] == 0
 
 
 def test_clean_page_scores_100():

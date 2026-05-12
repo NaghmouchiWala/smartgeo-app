@@ -17,6 +17,11 @@ export const ACTION_TYPE_LABELS: Record<string, string> = {
   ADD_DEFINITION_LIST: "Add definition list",
   UPDATE_CONTENT_FRESHNESS: "Refresh content",
   ADD_AUTHOR_EXPERTISE: "Add author expertise",
+  CRAWL_ACCESS_BLOCKER: "Fix crawl access",
+  PRODUCT_SCHEMA_QUALITY: "Improve product schema",
+  INTERNAL_LINKING_OPPORTUNITY: "Improve internal linking",
+  CATEGORY_BUSINESS_CONTENT_GAP: "Improve category content",
+  AI_BOT_ACCESS_POLICY: "Review AI bot access",
 }
 
 export function formatActionType(type: string): string {

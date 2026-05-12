@@ -114,6 +114,8 @@ def test_user_cannot_ingest_gsc_metrics_for_other_users_page(client):
 
 
 def test_listing_by_project_returns_only_that_projects_docs(client):
+    from app.services.actions import upsert_action_proposals
+
     token = _signup(client, name="User X", email="x@example.com", password="password123")
 
     project_1 = _create_project(client, token=token, name="P1", base_url="https://site1.example")
@@ -123,15 +125,15 @@ def test_listing_by_project_returns_only_that_projects_docs(client):
         client,
         token=token,
         project_id=project_1,
-        url="https://site1.example/p1",
-        html="<html><body>p1 no title</body></html>",
+        url="https://site1.example/category/running-shoes",
+        html="<html><body><h1>Running Shoes</h1><p>Browse running shoes for daily training.</p></body></html>",
     )
     page_2 = _create_page(
         client,
         token=token,
         project_id=project_2,
-        url="https://site2.example/p2",
-        html="<html><body>p2 no title</body></html>",
+        url="https://site2.example/category/hiking-boots",
+        html="<html><body><h1>Hiking Boots</h1><p>Browse hiking boots for outdoor trips.</p></body></html>",
     )
 
     # Extract + audit for both so actions exist
@@ -140,6 +142,33 @@ def test_listing_by_project_returns_only_that_projects_docs(client):
         assert r1.status_code == 200, r1.text
         r2 = client.post(f"/audit/pages/{page_id}", headers=_auth_headers(token))
         assert r2.status_code == 200, r2.text
+
+    # The recommendation engine is intentionally conservative; this test is
+    # about tenant isolation, so seed stable visible actions instead of relying
+    # on a weak HTML fixture to generate one.
+    fixture_action = {
+        "type": "UPDATE_META_DESCRIPTION",
+        "target": {"field": "meta_description"},
+        "payload": {"current": "", "proposed": "Clear category description for buyers."},
+        "severity": "MEDIUM",
+        "ease": "EASY",
+        "rationale": "Tenant isolation fixture action",
+        "problem_summary": "Fixture action for project listing isolation.",
+        "value_summary": "Visible fixture recommendation.",
+        "quality_gate": {"visible": True, "payload_safe": True, "publish_eligible": False},
+    }
+    upsert_action_proposals(
+        page_id=page_1,
+        url="https://site1.example/category/running-shoes",
+        actions=[fixture_action],
+        project_id=project_1,
+    )
+    upsert_action_proposals(
+        page_id=page_2,
+        url="https://site2.example/category/hiking-boots",
+        actions=[fixture_action],
+        project_id=project_2,
+    )
 
     # Pages listing
     res = client.get(
