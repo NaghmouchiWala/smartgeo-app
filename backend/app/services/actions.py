@@ -1322,18 +1322,21 @@ def build_prioritized_action_groups_payload(
         reviewable_count = int(row.get("reviewable_count") or len(proposed_ids))
         action_type_counts = _count_group_values(row.get("action_types"))
         reviewable_action_type_counts = _count_group_values(row.get("reviewable_action_types"))
+        group_label = (
+            _business_outcome_label(group_key)
+            if normalized_group_by == "business_outcome"
+            else _template_group_label(group_key)
+            if normalized_group_by == "template"
+            else None
+        )
 
         groups.append(
             {
                 "type": group_key,
                 "group_by": normalized_group_by,
-                "group_label": (
-                    _business_outcome_label(group_key)
-                    if normalized_group_by == "business_outcome"
-                    else _template_group_label(group_key)
-                    if normalized_group_by == "template"
-                    else None
-                ),
+                "group_label": group_label,
+                "group_label_source": "backend_humanized" if group_label else None,
+                "debug_group_key": group_key,
                 "total": int(row.get("total") or len(items)),
                 "proposed_count": proposed_count,
                 "reviewable_count": reviewable_count,
@@ -1693,7 +1696,7 @@ def _template_group_label(group_key: str) -> str:
     named_segments = [
         _humanize_template_segment(segment)
         for segment in segments
-        if not segment.isdigit() and segment.lower() not in _TEMPLATE_GENERIC_SEGMENTS
+        if not _is_technical_template_segment(segment)
     ]
     named_segments = [segment for segment in named_segments if segment]
     if named_segments:
@@ -1740,11 +1743,35 @@ def _humanize_template_segment(segment: str) -> str:
     return " ".join(word.upper() if len(word) <= 3 and word.isalpha() else word.capitalize() for word in cleaned.split())
 
 
+def _is_technical_template_segment(segment: str) -> bool:
+    """Return true for dynamic, generic or slug-like path fragments."""
+    cleaned = segment.strip().lower()
+    if not cleaned or cleaned in {"*", "{slug}"}:
+        return True
+    if cleaned in _TEMPLATE_GENERIC_SEGMENTS:
+        return True
+    if cleaned in _SEGMENT_DISPLAY_MAP:
+        return False
+    if cleaned.isdigit() or re.fullmatch(r"[a-f0-9]{8,}", cleaned):
+        return True
+    if "://" in cleaned or "www." in cleaned or "/" in cleaned:
+        return True
+    if len(cleaned) > 36:
+        return True
+    if re.search(r"\d", cleaned) and cleaned.count("-") >= 2:
+        return True
+    if cleaned.count("-") >= 4:
+        return True
+    return False
+
+
 def _count_group_values(values: Any) -> dict[str, int]:
     counts: dict[str, int] = {}
     if not isinstance(values, list):
         return counts
     for value in values:
+        if value is None:
+            continue
         key = str(value or "").strip()
         if not key:
             continue

@@ -16,18 +16,6 @@ import {
   ShieldCheck,
   CheckCircle2,
 } from "lucide-react"
-import {
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  ResponsiveContainer,
-  Cell,
-  LabelList,
-} from "recharts"
-
 interface Action {
   id: string
   page_id: string
@@ -51,6 +39,10 @@ interface Action {
 
 type SeverityLevel = "FATAL" | "HIGH" | "MEDIUM" | "LOW"
 
+interface OverviewStats {
+  seo_health_score: number
+}
+
 const SEVERITY_MAP: Record<string, SeverityLevel> = {
   UPDATE_TITLE: "HIGH",
   ADD_H1: "MEDIUM",
@@ -71,24 +63,28 @@ const SEVERITY_COLORS = {
     bg: "bg-rose-600/10",
     text: "text-rose-800",
     border: "border-rose-300",
+    bar: "bg-rose-600",
     fill: "#be123c",
   },
   HIGH: {
     bg: "bg-red-500/10",
     text: "text-red-700",
     border: "border-red-200",
+    bar: "bg-red-600",
     fill: "hsl(var(--destructive))",
   },
   MEDIUM: {
     bg: "bg-amber-500/10",
     text: "text-amber-700",
     border: "border-amber-200",
+    bar: "bg-amber-500",
     fill: "var(--chart-4)",
   },
   LOW: {
     bg: "bg-blue-500/10",
     text: "text-blue-700",
     border: "border-blue-200",
+    bar: "bg-blue-600",
     fill: "var(--chart-1)",
   },
 } as const
@@ -118,6 +114,7 @@ function severityLabel(severity: SeverityLevel): string {
 export function DashboardAuditTab({ projectId }: { projectId: string }) {
   const [actions, setActions] = useState<Action[]>([])
   const [auditSummary, setAuditSummary] = useState<AuditSummary | null>(null)
+  const [overviewStats, setOverviewStats] = useState<OverviewStats | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -127,12 +124,18 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
         setLoading(true)
         setError(null)
 
-        const auditRes = await fetchJSON<AuditSummary>(
-          `/projects/${projectId}/audit/summary`,
-        )
+        const [auditRes, overviewRes] = await Promise.all([
+          fetchJSON<AuditSummary>(
+            `/projects/${projectId}/audit/summary`,
+          ),
+          fetchJSON<OverviewStats>(
+            `/projects/${projectId}/stats/overview`,
+          ),
+        ])
 
         if (!auditRes.error && auditRes.data) {
           setAuditSummary(auditRes.data)
+          setOverviewStats(!overviewRes.error && overviewRes.data ? overviewRes.data : null)
           if (auditRes.data.issue_details?.length) {
             setActions([])
           } else {
@@ -222,7 +225,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
     })
   }, [actions, auditSummary])
 
-  // Use backend counts when available — sum critical+high into one bucket
+  // Use backend counts when available - sum critical+high into one bucket
   const _sevCount = (sev: string) =>
     auditSummary?.issues_by_severity.find((s) => s.severity === sev)?.count ?? 0
   const fatalSeverity = auditSummary ? _sevCount("fatal") : issues.filter((i) => i.severity === "FATAL").length
@@ -245,14 +248,19 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
   const suppressedRecommendations =
     auditSummary?.action_suppressed_total ?? Math.max(0, candidateRecommendations - surfacedRecommendations)
 
-  // Use real audit score from backend (average of per-page audit scores)
-  const auditScore = auditSummary?.audit_score ?? 0
-
-  const chartData = issues.map((issue) => ({
-    label: issue.label.length > 25 ? `${issue.label.substring(0, 22)}...` : issue.label,
-    count: issue.count,
-    severity: issue.severity,
-  }))
+  const healthScore = overviewStats?.seo_health_score ?? auditSummary?.audit_score ?? 0
+  const totalVisibleIssues = issues.reduce((sum, issue) => sum + issue.count, 0)
+  const maxIssueCount = Math.max(1, ...issues.map((issue) => issue.count))
+  const hiddenShare = candidateRecommendations > 0
+    ? Math.round((suppressedRecommendations / candidateRecommendations) * 100)
+    : 0
+  const readyShare = candidateRecommendations > 0
+    ? Math.round((surfacedRecommendations / candidateRecommendations) * 100)
+    : 0
+  const mergedFindings = Math.max(0, candidateRecommendations - suppressedRecommendations - surfacedRecommendations)
+  const mergedShare = candidateRecommendations > 0
+    ? Math.round((mergedFindings / candidateRecommendations) * 100)
+    : 0
 
   if (error) {
     return (
@@ -266,7 +274,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
 
   return (
     <div className="space-y-6 p-6">
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-6">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-7">
         {loading ? (
           [...Array(6)].map((_, i) => (
             <Card key={i}>
@@ -280,46 +288,41 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
           <>
             <Card className="sm:col-span-2 xl:col-span-1">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-medium">Site Health</CardTitle>
+                <CardTitle className="text-sm font-medium">Site Health Score</CardTitle>
                 <ShieldCheck className="h-4 w-4 text-green-600" />
               </CardHeader>
               <CardContent>
                 <div
                   className={`text-3xl font-bold font-data ${
-                    auditScore >= 70
+                    healthScore >= 70
                       ? "text-green-600"
-                      : auditScore >= 40
+                      : healthScore >= 40
                         ? "text-amber-600"
                         : "text-red-600"
                   }`}
                 >
-                  {auditScore}
+                  {healthScore}
                 </div>
-                <Progress value={auditScore} className="mt-2 h-1.5" />
+                <Progress value={healthScore} className="mt-2 h-1.5" />
+                <p className="mt-2 text-xs text-muted-foreground">Matches the Summary score</p>
               </CardContent>
             </Card>
 
-            <Card>
+            <Card className="xl:col-span-2">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <div className="flex items-center gap-2">
-                  <CardTitle className="text-sm font-medium">Recommendations</CardTitle>
-                  <Badge variant="outline" className="text-[10px] uppercase tracking-wide">
-                    Surfaced vs suppressed
-                  </Badge>
-                </div>
+                <CardTitle className="text-sm font-medium">Ready to Review</CardTitle>
                 <AlertCircle className="h-4 w-4 text-muted-foreground" />
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold font-data">{surfacedRecommendations}</div>
-                <p className="mt-1 text-xs text-muted-foreground">Surfaced for review in the latest audit</p>
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <div className="rounded-md border border-border bg-muted/20 p-2">
-                    <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Suppressed</p>
-                    <p className="mt-1 text-lg font-bold font-data">{suppressedRecommendations}</p>
+                <p className="mt-1 text-xs text-muted-foreground">Issues worth checking from the latest audit</p>
+                <div className="mt-3">
+                  <div className="mb-1 flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                    <span>Kept after quality check</span>
+                    <span className="font-medium text-foreground">{readyShare}%</span>
                   </div>
-                  <div className="rounded-md border border-border bg-muted/20 p-2">
-                    <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">Detected</p>
-                    <p className="mt-1 text-lg font-bold font-data">{candidateRecommendations}</p>
+                  <div className="h-2 overflow-hidden rounded-full bg-muted">
+                    <div className="h-full rounded-full bg-green-600" style={{ width: `${readyShare}%` }} />
                   </div>
                 </div>
               </CardContent>
@@ -332,7 +335,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold font-data text-rose-700">{blockedPages}</div>
-                <p className="mt-1 text-xs text-muted-foreground">Pages with fatal indexability issues</p>
+                <p className="mt-1 text-xs text-muted-foreground">Pages blocked from Google search</p>
               </CardContent>
             </Card>
 
@@ -375,20 +378,20 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
       {!loading && indexabilitySummary ? (
         <Card>
           <CardHeader className="pb-3">
-            <CardTitle className="text-base">Indexability Status</CardTitle>
-            <CardDescription>How many pages are blocked, at risk, or indexable in the latest audits</CardDescription>
+            <CardTitle className="text-base">Google Indexing Status</CardTitle>
+            <CardDescription>How many pages Google can index from the latest audit</CardDescription>
           </CardHeader>
           <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="rounded-lg border border-rose-300 bg-rose-600/10 p-4">
-              <p className="text-xs font-medium uppercase tracking-wide text-rose-800">Blocked</p>
+              <p className="text-xs font-medium uppercase tracking-wide text-rose-800">Blocked from Google</p>
               <p className="mt-2 text-3xl font-bold font-data text-rose-800">{blockedPages}</p>
             </div>
             <div className="rounded-lg border border-amber-200 bg-amber-500/10 p-4">
-              <p className="text-xs font-medium uppercase tracking-wide text-amber-800">At Risk</p>
+              <p className="text-xs font-medium uppercase tracking-wide text-amber-800">Needs attention</p>
               <p className="mt-2 text-3xl font-bold font-data text-amber-700">{atRiskPages}</p>
             </div>
             <div className="rounded-lg border border-green-200 bg-green-500/10 p-4">
-              <p className="text-xs font-medium uppercase tracking-wide text-green-800">Indexable</p>
+              <p className="text-xs font-medium uppercase tracking-wide text-green-800">Can be indexed</p>
               <p className="mt-2 text-3xl font-bold font-data text-green-700">{indexablePages}</p>
             </div>
           </CardContent>
@@ -398,42 +401,54 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Opportunity Categories</CardTitle>
-            <CardDescription>Where improvements are concentrated</CardDescription>
+            <CardTitle className="text-base">Issue Categories</CardTitle>
+            <CardDescription>Where the latest audit found the most work</CardDescription>
           </CardHeader>
           <CardContent>
             {loading ? (
               <Skeleton className="h-64 w-full" />
+            ) : issues.length === 0 ? (
+              <div className="py-12 text-center">
+                <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-green-500" />
+                <p className="text-sm text-muted-foreground">No issue categories were found in the latest audit.</p>
+              </div>
             ) : (
-              <ResponsiveContainer width="100%" height={280}>
-                <BarChart data={chartData} layout="vertical" margin={{ left: 10, right: 24 }}>
-                  <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
-                  <XAxis type="number" allowDecimals={false} tick={{ fontSize: 12 }} />
-                  <YAxis type="category" dataKey="label" width={160} tick={{ fontSize: 11 }} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: "var(--background)",
-                      borderColor: "var(--border)",
-                      borderRadius: "8px",
-                      fontSize: "12px",
-                    }}
-                  />
-                  <Bar dataKey="count" radius={[0, 6, 6, 0]}>
-                    {chartData.map((entry, i) => (
-                      <Cell key={i} fill={SEVERITY_COLORS[entry.severity].fill} />
-                    ))}
-                    <LabelList dataKey="count" position="right" className="fill-muted-foreground text-xs" />
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
+              <div className="space-y-3">
+                {issues.slice(0, 8).map((issue) => {
+                  const colors = SEVERITY_COLORS[issue.severity]
+                  const width = Math.max(4, Math.round((issue.count / maxIssueCount) * 100))
+                  const share = totalVisibleIssues > 0 ? Math.round((issue.count / totalVisibleIssues) * 100) : 0
+                  return (
+                    <div key={issue.type} className="rounded-lg border border-border bg-background p-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge variant="outline" className={`shrink-0 text-[10px] ${colors.border} ${colors.text}`}>
+                              {severityLabel(issue.severity)}
+                            </Badge>
+                            <p className="text-sm font-medium leading-5">{issue.label}</p>
+                          </div>
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {issue.affectedUrls} page{issue.affectedUrls !== 1 ? "s" : ""} affected - {share}% of listed issues
+                          </p>
+                        </div>
+                        <p className="shrink-0 text-lg font-bold font-data">{issue.count}</p>
+                      </div>
+                      <div className="mt-3 h-2 rounded-full bg-muted">
+                        <div className={`h-full rounded-full ${colors.bar}`} style={{ width: `${width}%` }} />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
             )}
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Priority Recommendations</CardTitle>
-            <CardDescription>Grouped by impact and fix type</CardDescription>
+            <CardTitle className="text-base">Audit Results</CardTitle>
+            <CardDescription>What the audit found, grouped, and kept for review</CardDescription>
           </CardHeader>
           <CardContent>
             {loading ? (
@@ -442,47 +457,53 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                   <Skeleton key={i} className="h-12 w-full" />
                 ))}
               </div>
-            ) : issues.length === 0 ? (
+            ) : candidateRecommendations === 0 ? (
               <div className="py-12 text-center">
                 <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-green-500" />
-                <p className="text-sm text-muted-foreground">No critical items found. Your site looks solid.</p>
+                <p className="text-sm text-muted-foreground">The latest audit did not find anything that needs review.</p>
               </div>
             ) : (
-              <div className="space-y-3">
-                {issues.map((issue) => {
-                  const colors = SEVERITY_COLORS[issue.severity]
-                  return (
-                    <div
-                      key={issue.type}
-                      className={`flex items-center justify-between rounded-lg border p-3 ${colors.border} ${colors.bg}`}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="mb-1 flex items-center gap-2">
-                          <Badge
-                            variant={
-                              issue.severity === "FATAL" || issue.severity === "HIGH"
-                                ? "destructive"
-                                : issue.severity === "MEDIUM"
-                                  ? "secondary"
-                                  : "outline"
-                            }
-                            className="shrink-0 text-[10px]"
-                          >
-                            {severityLabel(issue.severity)}
-                          </Badge>
-                          <span className="truncate text-sm font-medium">{issue.label}</span>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                          {issue.affectedUrls} page{issue.affectedUrls !== 1 ? "s" : ""} affected
-                        </p>
-                      </div>
-                      <div className="ml-4 shrink-0 text-right">
-                        <p className="text-lg font-bold font-data">{issue.count}</p>
-                        <p className="text-[10px] text-muted-foreground">items</p>
-                      </div>
-                    </div>
-                  )
-                })}
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="rounded-lg border border-border bg-muted/20 p-3">
+                    <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Found by audit</p>
+                    <p className="mt-2 text-2xl font-bold font-data">{candidateRecommendations}</p>
+                  </div>
+                  <div className="rounded-lg border border-blue-200 bg-blue-500/10 p-3">
+                    <p className="text-[10px] uppercase tracking-wide text-blue-900">Grouped together</p>
+                    <p className="mt-2 text-2xl font-bold font-data text-blue-800">{mergedFindings}</p>
+                  </div>
+                  <div className="rounded-lg border border-amber-200 bg-amber-500/10 p-3">
+                    <p className="text-[10px] uppercase tracking-wide text-amber-800">Not shown</p>
+                    <p className="mt-2 text-2xl font-bold font-data text-amber-700">{suppressedRecommendations}</p>
+                  </div>
+                  <div className="rounded-lg border border-green-200 bg-green-500/10 p-3">
+                    <p className="text-[10px] uppercase tracking-wide text-green-800">Ready to review</p>
+                    <p className="mt-2 text-2xl font-bold font-data text-green-700">{surfacedRecommendations}</p>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-border p-4">
+                  <div className="mb-2 flex items-center justify-between gap-3">
+                    <p className="text-sm font-medium">Quality check result</p>
+                    <Badge variant="outline">{readyShare}% kept for review</Badge>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-muted">
+                    <div className="h-full rounded-full bg-green-600" style={{ width: `${readyShare}%` }} />
+                  </div>
+                  <p className="mt-3 text-xs leading-5 text-muted-foreground">
+                    {mergedShare}% of detected issues were grouped into broader review items and {hiddenShare}% are not
+                    shown because the evidence is weak, duplicated, outdated, or risky. Items kept for review are the ones to inspect.
+                  </p>
+                </div>
+
+                <div className="rounded-lg border border-blue-200 bg-blue-500/10 p-4">
+                  <p className="text-sm font-medium text-blue-900">Recommended next step</p>
+                  <p className="mt-1 text-sm leading-6 text-blue-900/80">
+                    Start with the largest category on the left, then review the kept items in the Recommendations tab.
+                    Items not shown should stay out of the user workflow unless debug mode is open.
+                  </p>
+                </div>
               </div>
             )}
           </CardContent>

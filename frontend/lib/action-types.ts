@@ -184,6 +184,8 @@ export interface PrioritizedActionGroup {
   type: string
   group_by?: PrioritizedActionGroupBy
   group_label?: string | null
+  group_label_source?: string | null
+  debug_group_key?: string | null
   total: number
   proposed_count: number
   reviewable_count?: number

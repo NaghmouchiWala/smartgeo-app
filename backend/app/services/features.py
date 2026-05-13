@@ -13,6 +13,7 @@ from pymongo import DESCENDING
 from app.models.page_features import PageFeatures, utc_now
 from app.services.mongo import get_client, get_db
 from app.services.env import is_prod_env
+from app.services.fact_bank import build_fact_bank
 from app.services.snapshot_quality import evaluate_snapshot_quality
 from app.services.utils import get_logger, stable_json, validate_object_id, with_id
 
@@ -72,6 +73,7 @@ def _fill_defaults(doc: dict) -> dict:
     doc.setdefault("page_type_source", None)
     doc.setdefault("page_type_confirmed", False)
     doc.setdefault("page_type_confidence", 0.0)
+    doc["fact_bank"] = build_fact_bank(doc)
     doc.setdefault("errors", [])
     doc.setdefault("parser_version", "1.4")
 
@@ -226,6 +228,7 @@ def upsert_features(
     # Standardize timestamps (latest)
     doc["updated_at"] = extracted_at
     doc["fingerprint"] = fingerprint
+    doc = _fill_defaults(doc)
 
     # History snapshot: append-only (created_at = snapshot time).
     history_doc = dict(doc)

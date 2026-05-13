@@ -73,8 +73,8 @@ function toneClass(value: number | null | undefined): string {
 export function MeasuredImpactSummaryCard({ loading, impact }: Props) {
   const current = impact
   const headerMeta = current?.data_through_date
-    ? `Pages updated via SmartGEO ? ${current.window_days}-day comparison ? Data through ${formatDate(current.data_through_date)}`
-    : `Pages updated via SmartGEO ? ${current?.window_days ?? 14}-day comparison`
+    ? `Pages updated via SmartGEO - ${current.window_days}-day comparison - Data through ${formatDate(current.data_through_date)}`
+    : `Pages updated via SmartGEO - ${current?.window_days ?? 14}-day comparison`
 
   if (!loading && !current) {
     return null
@@ -152,7 +152,7 @@ export function MeasuredImpactSummaryCard({ loading, impact }: Props) {
                   <p className="text-xs uppercase tracking-wide text-muted-foreground">Avg position</p>
                   <ArrowUpRight className="h-4 w-4 text-green-700" />
                 </div>
-                <p className={`mt-3 text-3xl font-bold font-data ${toneClass(current.summary?.position_improvement)}`}>{current.summary?.position_improvement != null ? `? ${current.summary.position_improvement}` : "--"}</p>
+                <p className={`mt-3 text-3xl font-bold font-data ${toneClass(current.summary?.position_improvement)}`}>{current.summary?.position_improvement != null ? `+${current.summary.position_improvement}` : "--"}</p>
                 <p className="text-xs text-muted-foreground">Average ranking position improved</p>
               </div>
             </div>
@@ -183,7 +183,7 @@ export function MeasuredImpactSummaryCard({ loading, impact }: Props) {
                           </div>
                           <div className="text-right text-sm">
                             <p className="font-medium text-green-700">{formatSignedInt(gain.clicks_delta_abs)} clicks</p>
-                            <p className="text-muted-foreground">{formatSignedFloat(gain.clicks_delta_pct)} ? {formatSignedInt(gain.impressions_delta_abs)} impressions</p>
+                            <p className="text-muted-foreground">{formatSignedFloat(gain.clicks_delta_pct)} - {formatSignedInt(gain.impressions_delta_abs)} impressions</p>
                           </div>
                         </div>
                       </div>

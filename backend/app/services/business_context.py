@@ -8,6 +8,7 @@ from urllib.parse import urlparse, urlunparse
 
 from pymongo.database import Database
 
+from app.services.fact_bank import build_fact_bank
 from app.services.utils import stable_json
 from app.services.product_schema_builder import build_product_jsonld_preview
 from app.services.template_detection import build_template_group_key, detect_template_fingerprint
@@ -643,6 +644,11 @@ def build_business_context(
         "user_problem": user_problem,
         "business_reason": business_reason,
         "evidence": {
+            "fact_bank": (
+                features.get("fact_bank")
+                if isinstance(features, dict) and isinstance(features.get("fact_bank"), dict)
+                else build_fact_bank(features)
+            ),
             "crawl": {
                 "title": (features or {}).get("title") if isinstance(features, dict) else None,
                 "h1": (features or {}).get("h1") if isinstance(features, dict) else None,

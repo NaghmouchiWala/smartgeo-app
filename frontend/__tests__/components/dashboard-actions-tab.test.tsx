@@ -63,7 +63,9 @@ describe("DashboardActionsTab", () => {
                 items: Array.from({ length: 50 }, (_, index) => makeAction(`action-${index + 1}`)),
                 items_truncated: true,
                 proposed_action_ids: Array.from({ length: 50 }, (_, index) => `action-${index + 1}`),
+                reviewable_action_ids: Array.from({ length: 50 }, (_, index) => `action-${index + 1}`),
                 proposed_action_ids_truncated: false,
+                reviewable_action_type_counts: { UPDATE_TITLE: 50 },
               },
             ],
             total: 120,
@@ -245,9 +247,75 @@ describe("DashboardActionsTab", () => {
 
     render(<DashboardActionsTab projectId="project-1" refreshTrigger={0} />)
 
-    expect(await screen.findByText("Improve meta description · Category pages / Informatique")).toBeInTheDocument()
+    expect(await screen.findByText("Improve meta description - Category pages / Informatique")).toBeInTheDocument()
     expect(screen.getAllByText("Improve meta description").length).toBeGreaterThan(0)
     expect(screen.getByText("Write a unique buyer-facing meta description")).toBeInTheDocument()
     expect(screen.queryByText("Improve commercial search snippets without inventing ROI")).not.toBeInTheDocument()
+  })
+
+  it("falls back from raw technical template labels", async () => {
+    fetchJSONMock.mockImplementation(async (path: string) => {
+      if (path.endsWith("/actions/prioritized/groups")) {
+        return {
+          data: {
+            groups: [
+              {
+                type: "product__/produit/{slug}/{slug}/{slug}::product_category_growth::commerce_snippet_quality::UPDATE_META_DESCRIPTION",
+                group_by: "template",
+                group_label: "product /produit/*/*/*",
+                total: 1,
+                proposed_count: 1,
+                reviewable_count: 1,
+                items: [makeAction("meta-raw", { type: "UPDATE_META_DESCRIPTION", page_type: "product" })],
+                items_truncated: false,
+                proposed_action_ids: ["meta-raw"],
+                reviewable_action_ids: ["meta-raw"],
+                proposed_action_ids_truncated: false,
+                reviewable_action_type_counts: { UPDATE_META_DESCRIPTION: 1 },
+              },
+            ],
+            total: 1,
+            group_count: 1,
+            status_counts: { ALL: 1, PROPOSED: 1, APPROVED: 0, REJECTED: 0, APPLIED: 0 },
+          },
+          error: null,
+          status: 200,
+        }
+      }
+      return { data: { items: [], total: 0, status_counts: {} }, error: null, status: 200 }
+    })
+
+    render(<DashboardActionsTab projectId="project-1" refreshTrigger={0} />)
+
+    expect(await screen.findByText("Product pages - Improve meta description")).toBeInTheDocument()
+    expect(screen.queryByText("product /produit/*/*/*")).not.toBeInTheDocument()
+  })
+
+  it("requires confirmation before grouped bulk approve and reject", async () => {
+    const user = userEvent.setup()
+    const approve = vi.fn().mockResolvedValue(undefined)
+    const reject = vi.fn().mockResolvedValue(undefined)
+
+    render(
+      <DashboardActionsTab
+        projectId="project-1"
+        refreshTrigger={0}
+        onBatchApprove={approve}
+        onBatchReject={reject}
+      />,
+    )
+
+    await user.click(await screen.findByRole("button", { name: /approve/i }))
+    expect(approve).not.toHaveBeenCalled()
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Approve group actions?")
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("50 reviewable actions")
+    await user.click(screen.getByRole("button", { name: /approve reviewable actions/i }))
+    await waitFor(() => expect(approve).toHaveBeenCalledWith(expect.arrayContaining(["action-1"])))
+
+    await user.click(await screen.findByRole("button", { name: /reject all/i }))
+    expect(reject).not.toHaveBeenCalled()
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Reject group actions?")
+    await user.click(screen.getByRole("button", { name: /reject reviewable actions/i }))
+    await waitFor(() => expect(reject).toHaveBeenCalledWith(expect.arrayContaining(["action-1"])))
   })
 })

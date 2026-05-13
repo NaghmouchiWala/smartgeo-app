@@ -19,6 +19,16 @@ import type {
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { ArrowUpDown, Search, Zap, CheckCircle2, XCircle, LayoutGrid, List, Loader2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight } from "lucide-react"
 import { AppEmptyState } from "@/components/empty-state"
 import { StatusBadge } from "@/components/ui/status-badge"
@@ -38,6 +48,8 @@ const STATUS_TABS = [
 const PAGE_SIZE = 50
 const GROUPED_ITEMS_PER_GROUP = 50
 type GroupMode = Exclude<PrioritizedActionGroupBy, "type">
+type BulkActionKind = "approve" | "reject"
+type BulkConfirmState = { kind: BulkActionKind; group: PrioritizedActionGroup } | null
 
 type StatusFilter = (typeof STATUS_TABS)[number]["value"]
 
@@ -67,13 +79,46 @@ function groupModeLabel(value: GroupMode) {
   return value === "template" ? "template" : "business outcome"
 }
 
+function isTechnicalCustomerLabel(value?: string | null) {
+  const label = (value || "").trim()
+  if (!label) return true
+  if (/[ÂÃ�]/.test(label)) return true
+  if (/https?:\/\//i.test(label) || /www\./i.test(label)) return true
+  if (label.includes("{slug}") || label.includes("__") || label.includes("*/*")) return true
+  if (/\/[^ ]/.test(label) && !/ pages \/ [^/]+$/i.test(label)) return true
+  return label.split(/\s+/).some((part) => part.length > 44 || part.split("-").length > 5)
+}
+
+function fallbackGroupLabel(group: PrioritizedActionGroup) {
+  const actionType = group.type.split("::").pop() || ""
+  const actionLabel = actionType ? formatActionType(actionType) : "Recommendation"
+  const firstItem = group.items?.[0]
+  const pageType = (firstItem?.page_type || "").toString().toLowerCase()
+  const pageLabel =
+    pageType === "product"
+      ? "Product pages"
+      : pageType === "category"
+        ? "Category pages"
+        : pageType === "guide"
+          ? "Guide pages"
+          : pageType === "article"
+            ? "Article pages"
+            : pageType === "landing"
+              ? "Landing pages"
+              : "Similar pages"
+  return `${pageLabel} - ${actionLabel}`
+}
+
 function groupDisplayLabel(group: PrioritizedActionGroup) {
   if (group.group_by !== "template") {
-    return group.group_label || formatActionType(group.type)
+    return isTechnicalCustomerLabel(group.group_label) ? formatActionType(group.type) : group.group_label || formatActionType(group.type)
   }
   const actionType = group.type.split("::").pop() || ""
   const templateLabel = group.group_label || group.type.split("::", 1)[0]
-  return `${formatActionType(actionType)} · ${templateLabel}`
+  if (isTechnicalCustomerLabel(templateLabel)) {
+    return fallbackGroupLabel(group)
+  }
+  return actionType ? `${formatActionType(actionType)} - ${templateLabel}` : templateLabel
 }
 
 function riskColor(value?: string) {
@@ -102,7 +147,23 @@ function actionTypeCountLabel(entries: Array<[string, number]>) {
   return entries
     .slice(0, 3)
     .map(([type, count]) => `${count} ${formatActionType(type)}`)
-    .join(" · ")
+    .join(" - ")
+}
+
+function bulkIds(group: PrioritizedActionGroup) {
+  return reviewableActionIds(group)
+}
+
+function bulkReviewableTypeEntries(group: PrioritizedActionGroup) {
+  const entries = reviewableActionTypeEntries(group)
+  if (entries.length > 0) return entries
+  const fallbackType = group.type.split("::").pop() || group.type
+  return fallbackType ? ([[fallbackType, bulkIds(group).length]] as Array<[string, number]>) : []
+}
+
+function canBulkReviewGroup(group: PrioritizedActionGroup) {
+  const entries = bulkReviewableTypeEntries(group)
+  return bulkIds(group).length > 0 && entries.length === 1 && !group.proposed_action_ids_truncated
 }
 
 function PaginationControls({
@@ -195,6 +256,7 @@ export function DashboardActionsTab({
   const [viewMode, setViewMode] = useState<ViewMode>("grouped")
   const [groupMode, setGroupMode] = useState<GroupMode>("business_outcome")
   const [processingGroup, setProcessingGroup] = useState<string | null>(null)
+  const [bulkConfirm, setBulkConfirm] = useState<BulkConfirmState>(null)
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
   const [statusCounts, setStatusCounts] = useState<Record<string, number>>({})
   const [totalFromServer, setTotalFromServer] = useState(0)
@@ -293,22 +355,29 @@ export function DashboardActionsTab({
   const groupedActions = actionGroups
   const groupingLabel = groupModeLabel(groupMode)
 
-  const handleBatchApproveGroup = async (group: PrioritizedActionGroup) => {
-    if (!onBatchApprove) return
-    const ids = reviewableActionIds(group)
-    if (ids.length === 0) return
-    setProcessingGroup(group.type)
-    await onBatchApprove(ids)
-    setProcessingGroup(null)
+  const requestBatchApproveGroup = (group: PrioritizedActionGroup) => {
+    if (!onBatchApprove || !canBulkReviewGroup(group)) return
+    setBulkConfirm({ kind: "approve", group })
   }
 
-  const handleBatchRejectGroup = async (group: PrioritizedActionGroup) => {
-    if (!onBatchReject) return
-    const ids = group.proposed_action_ids
+  const requestBatchRejectGroup = (group: PrioritizedActionGroup) => {
+    if (!onBatchReject || !canBulkReviewGroup(group)) return
+    setBulkConfirm({ kind: "reject", group })
+  }
+
+  const confirmBulkAction = async () => {
+    if (!bulkConfirm) return
+    const ids = bulkIds(bulkConfirm.group)
     if (ids.length === 0) return
-    setProcessingGroup(group.type)
-    await onBatchReject(ids)
-    setProcessingGroup(null)
+    const handler = bulkConfirm.kind === "approve" ? onBatchApprove : onBatchReject
+    if (!handler) return
+    setProcessingGroup(bulkConfirm.group.type)
+    try {
+      await handler(ids)
+      setBulkConfirm(null)
+    } finally {
+      setProcessingGroup(null)
+    }
   }
 
   const proposedCount = useMemo(
@@ -331,7 +400,18 @@ export function DashboardActionsTab({
     )
   }
 
+  const bulkConfirmGroup = bulkConfirm?.group
+  const bulkConfirmIds = bulkConfirmGroup ? bulkIds(bulkConfirmGroup) : []
+  const bulkConfirmTypes = bulkConfirmGroup ? bulkReviewableTypeEntries(bulkConfirmGroup) : []
+  const bulkConfirmManualOnly = bulkConfirmGroup
+    ? Math.max((bulkConfirmGroup.proposed_count || 0) - bulkConfirmIds.length, 0)
+    : 0
+  const bulkConfirmRisks = bulkConfirmGroup
+    ? Array.from(new Set((bulkConfirmGroup.items || []).map((item) => item.risk_level).filter(Boolean))).slice(0, 3)
+    : []
+
   return (
+    <>
     <div className="space-y-6 p-6">
       <Tabs value={statusFilter} onValueChange={(value) => setStatusFilter(value as StatusFilter)}>
         <TabsList>
@@ -478,7 +558,7 @@ export function DashboardActionsTab({
               }
             />
           ) : viewMode === "list" ? (
-            /* ─── List view with pagination ─────────────── */
+            /* List view with pagination */
             <div className="space-y-2">
               {paginatedActions.map((action) => (
                 <ActionRow key={action.id} action={action} onActionClick={onActionClick} />
@@ -492,16 +572,15 @@ export function DashboardActionsTab({
               />
             </div>
           ) : (
-            /* ─── Grouped view ─────────────────────────── */
+            /* Grouped view */
             <div className="space-y-4">
               {groupedActions.map((group) => {
                 const type = group.type
                 const groupActions = group.items
                 const proposedInGroup = reviewableActionIds(group).length
                 const manualOnlyInGroup = Math.max((group.proposed_count || 0) - proposedInGroup, 0)
-                const reviewableTypes = reviewableActionTypeEntries(group)
-                const canApproveGroup =
-                  proposedInGroup > 0 && reviewableTypes.length === 1 && !group.proposed_action_ids_truncated
+                const reviewableTypes = bulkReviewableTypeEntries(group)
+                const canApproveGroup = canBulkReviewGroup(group)
                 const actionTypeSummary = actionTypeCountLabel(reviewableTypes)
                 const isGroupProcessing = processingGroup === type
                 const isExpanded = expandedGroups.has(type)
@@ -549,14 +628,14 @@ export function DashboardActionsTab({
                           <>
                             <span className="text-xs text-muted-foreground">
                               {proposedInGroup} to review
-                              {manualOnlyInGroup > 0 ? ` · ${manualOnlyInGroup} manual-only` : ""}
+                              {manualOnlyInGroup > 0 ? ` - ${manualOnlyInGroup} manual-only` : ""}
                             </span>
                             <Button
                               variant="outline"
                               size="sm"
                               className="h-7 gap-1 text-xs text-green-700 border-green-200 hover:bg-green-50 dark:text-green-400 dark:border-green-800 dark:hover:bg-green-950"
                               disabled={isProcessing || !canApproveGroup}
-                              onClick={() => handleBatchApproveGroup(group)}
+                              onClick={() => requestBatchApproveGroup(group)}
                               title={
                                 canApproveGroup
                                   ? undefined
@@ -577,8 +656,15 @@ export function DashboardActionsTab({
                                 variant="outline"
                                 size="sm"
                                 className="h-7 gap-1 text-xs text-red-700 border-red-200 hover:bg-red-50 dark:text-red-400 dark:border-red-800 dark:hover:bg-red-950"
-                                disabled={isProcessing}
-                                onClick={() => handleBatchRejectGroup(group)}
+                                disabled={isProcessing || !canApproveGroup}
+                                onClick={() => requestBatchRejectGroup(group)}
+                                title={
+                                  canApproveGroup
+                                    ? undefined
+                                    : group.proposed_action_ids_truncated
+                                      ? "Refine the group before rejecting a large batch"
+                                      : "Mixed action types must be reviewed separately"
+                                }
                               >
                                 <XCircle className="h-3 w-3" />
                                 Reject all
@@ -600,7 +686,7 @@ export function DashboardActionsTab({
                       ))}
                     </div>
 
-                    {/* Expand / Collapse toggle */}
+                    {/* Expand / collapse toggle */}
                     {hasMore && (
                       <button
                         onClick={toggleExpand}
@@ -631,10 +717,49 @@ export function DashboardActionsTab({
         </CardContent>
       </Card>
     </div>
+    <AlertDialog open={Boolean(bulkConfirm)} onOpenChange={(open) => !open && setBulkConfirm(null)}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {bulkConfirm?.kind === "reject" ? "Reject group actions?" : "Approve group actions?"}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {bulkConfirmGroup ? (
+              <span className="block space-y-2 text-sm">
+                <span className="block">
+                  This will {bulkConfirm?.kind} {bulkConfirmIds.length} reviewable action
+                  {bulkConfirmIds.length !== 1 ? "s" : ""} in "{groupDisplayLabel(bulkConfirmGroup)}".
+                </span>
+                <span className="block">
+                  Action type: {actionTypeCountLabel(bulkConfirmTypes) || "Unknown"}.
+                </span>
+                <span className="block">
+                  Risk: {bulkConfirmRisks.length > 0 ? bulkConfirmRisks.join(", ") : "not specified"}.
+                </span>
+                <span className="block">
+                  Excluded: {bulkConfirmManualOnly} manual-only action
+                  {bulkConfirmManualOnly !== 1 ? "s" : ""}; non-reviewable or unsafe actions are not included.
+                </span>
+                <span className="block">
+                  This only changes review status. Public publishing is still controlled by write policy and execution guards.
+                </span>
+              </span>
+            ) : null}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction onClick={confirmBulkAction}>
+            {bulkConfirm?.kind === "reject" ? "Reject reviewable actions" : "Approve reviewable actions"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    </>
   )
 }
 
-/* ─── Shared action row component ───────────────────────────────── */
+/* Shared action row component */
 
 function ActionRow({
   action,
