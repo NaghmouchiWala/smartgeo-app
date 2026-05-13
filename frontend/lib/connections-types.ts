@@ -8,6 +8,7 @@ export interface GscStatusResponse {
   status: GscStatus
   gsc_property_url?: string
   last_sync_at?: string
+  last_sync_summary?: Record<string, number | string | null>
   sync_error?: string
   syncing?: boolean
   sync_started_at?: string

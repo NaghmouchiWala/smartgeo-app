@@ -34,6 +34,7 @@ from app.services.crawl_jobs import schedule_post_apply_recrawl
 from app.services.measurement_worker import create_measurement_job
 from app.services.mongo import get_db
 from app.services.utils import get_logger, utc_now, validate_object_id
+from app.services.worker_heartbeat import mark_worker_heartbeat
 
 logger = get_logger(__name__)
 
@@ -51,12 +52,14 @@ def _runner_enabled() -> bool:
 async def start_schedule_runner() -> None:
     global _runner_task, _runner_stop_event
     if not _runner_enabled():
+        mark_worker_heartbeat("schedule", status="disabled", details={"reason": "SCHEDULE_RUNNER_ENABLED"})
         logger.info("Schedule runner disabled by SCHEDULE_RUNNER_ENABLED")
         return
     if _runner_task and not _runner_task.done():
         return
     _runner_stop_event = asyncio.Event()
     _runner_task = asyncio.create_task(_runner_loop(_runner_stop_event))
+    mark_worker_heartbeat("schedule", status="running", details={"poll_seconds": POLL_SECONDS})
     logger.info("Schedule runner started (poll=%ds, batch=%d)", POLL_SECONDS, BATCH_SIZE)
 
 
@@ -68,12 +71,14 @@ async def stop_schedule_runner() -> None:
         await _runner_task
     _runner_task = None
     _runner_stop_event = None
+    mark_worker_heartbeat("schedule", status="stopped")
     logger.info("Schedule runner stopped")
 
 
 async def _runner_loop(stop_event: asyncio.Event) -> None:
     while not stop_event.is_set():
         try:
+            mark_worker_heartbeat("schedule", status="running", details={"poll_seconds": POLL_SECONDS})
             processed = await _process_due_batch()
             if processed > 0:
                 logger.info("Schedule runner applied %d execution(s)", processed)

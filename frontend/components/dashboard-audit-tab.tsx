@@ -501,7 +501,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                   <p className="text-sm font-medium text-blue-900">Recommended next step</p>
                   <p className="mt-1 text-sm leading-6 text-blue-900/80">
                     Start with the largest category on the left, then review the kept items in the Recommendations tab.
-                    Items not shown should stay out of the user workflow unless debug mode is open.
+                    Items not shown should stay out of the user workflow unless advanced diagnostics are open.
                   </p>
                 </div>
               </div>

@@ -84,6 +84,7 @@ from app.services.page_type_inference import infer_page_type_details, page_type_
 from app.services.url_policy import build_allowed_hosts, is_host_in_scope, is_probably_non_html_asset, normalize_candidate_url, normalize_seed_url
 from app.services.mongo import get_db
 from app.services.utils import get_logger
+from app.services.worker_heartbeat import mark_worker_heartbeat
 
 
 logger = get_logger(__name__)
@@ -359,12 +360,14 @@ def _entity_names(entities: Any) -> list[str]:
 async def start_crawl_worker() -> None:
     global _worker_task, _worker_stop_event
     if not _worker_enabled():
+        mark_worker_heartbeat("crawl", status="disabled", details={"reason": "CRAWL_WORKER_ENABLED"})
         logger.info("Crawl worker disabled by CRAWL_WORKER_ENABLED")
         return
     if _worker_task and not _worker_task.done():
         return
     _worker_stop_event = asyncio.Event()
     _worker_task = asyncio.create_task(_worker_loop(_worker_stop_event))
+    mark_worker_heartbeat("crawl", status="running")
     logger.info("Crawl worker started")
 
 
@@ -376,12 +379,14 @@ async def stop_crawl_worker() -> None:
         await _worker_task
     _worker_task = None
     _worker_stop_event = None
+    mark_worker_heartbeat("crawl", status="stopped")
     logger.info("Crawl worker stopped")
 
 
 async def _worker_loop(stop_event: asyncio.Event) -> None:
     worker_id = f"crawl-worker-{socket.gethostname()}-{uuid.uuid4().hex[:8]}"
     while not stop_event.is_set():
+        mark_worker_heartbeat("crawl", status="running")
         job = claim_next_job(worker_id=worker_id)
         if not job:
             await asyncio.sleep(WORKER_IDLE_SLEEP_SECONDS)

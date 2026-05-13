@@ -318,4 +318,50 @@ describe("DashboardActionsTab", () => {
     await user.click(screen.getByRole("button", { name: /reject reviewable actions/i }))
     await waitFor(() => expect(reject).toHaveBeenCalledWith(expect.arrayContaining(["action-1"])))
   })
+
+  it("shows page-level Search Console no-data state without raw technical labels", async () => {
+    fetchJSONMock.mockImplementation(async (path: string) => {
+      if (path.endsWith("/actions/prioritized/groups")) {
+        return {
+          data: {
+            groups: [
+              {
+                type: "product_category_growth",
+                group_by: "business_outcome",
+                group_label: "Improve product and category pages",
+                total: 1,
+                proposed_count: 1,
+                reviewable_count: 1,
+                items: [
+                  makeAction("search-console-1", {
+                    type: "UPDATE_META_DESCRIPTION",
+                    business_context: { no_gsc_mode: true },
+                    search_console_status: "synced_no_page_data",
+                    search_console_message: "No Search Console data for this page yet",
+                  }),
+                ],
+                items_truncated: false,
+                proposed_action_ids: ["search-console-1"],
+                reviewable_action_ids: ["search-console-1"],
+                proposed_action_ids_truncated: false,
+                reviewable_action_type_counts: { UPDATE_META_DESCRIPTION: 1 },
+              },
+            ],
+            total: 1,
+            group_count: 1,
+            status_counts: { ALL: 1, PROPOSED: 1, APPROVED: 0, REJECTED: 0, APPLIED: 0 },
+          },
+          error: null,
+          status: 200,
+        }
+      }
+      return { data: { items: [], total: 0, status_counts: {} }, error: null, status: 200 }
+    })
+
+    render(<DashboardActionsTab projectId="project-1" refreshTrigger={0} />)
+
+    expect(await screen.findByText("No Search Console data for this page yet")).toBeInTheDocument()
+    expect(screen.queryByText(/Connect GSC/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/gsc_missing|manual_only|suppressed|raw|unknown/i)).not.toBeInTheDocument()
+  })
 })

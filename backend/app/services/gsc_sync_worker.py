@@ -15,6 +15,7 @@ from app.services.google_connections import (
 from app.services.gsc_sync import sync_gsc_metrics_for_project
 from app.services.mongo import get_db
 from app.services.utils import get_logger, parse_datetime_optional, utc_now
+from app.services.worker_heartbeat import mark_worker_heartbeat
 
 
 logger = get_logger(__name__)
@@ -35,12 +36,14 @@ def _worker_enabled() -> bool:
 async def start_gsc_sync_worker() -> None:
     global _worker_task, _worker_stop_event
     if not _worker_enabled():
+        mark_worker_heartbeat("gsc_sync", status="disabled", details={"reason": "GSC_SYNC_WORKER_ENABLED"})
         logger.info("GSC sync worker disabled by GSC_SYNC_WORKER_ENABLED")
         return
     if _worker_task and not _worker_task.done():
         return
     _worker_stop_event = asyncio.Event()
     _worker_task = asyncio.create_task(_worker_loop(_worker_stop_event))
+    mark_worker_heartbeat("gsc_sync", status="running", details={"poll_seconds": POLL_SECONDS})
     logger.info("GSC sync worker started (poll=%ds interval=%sh)", POLL_SECONDS, SYNC_INTERVAL_HOURS)
 
 
@@ -52,6 +55,7 @@ async def stop_gsc_sync_worker() -> None:
         await _worker_task
     _worker_task = None
     _worker_stop_event = None
+    mark_worker_heartbeat("gsc_sync", status="stopped")
     logger.info("GSC sync worker stopped")
 
 
@@ -79,6 +83,7 @@ def _due_connection_filter() -> dict[str, Any]:
 async def _worker_loop(stop_event: asyncio.Event) -> None:
     while not stop_event.is_set():
         try:
+            mark_worker_heartbeat("gsc_sync", status="running", details={"poll_seconds": POLL_SECONDS})
             processed = await process_due_gsc_syncs()
             if processed:
                 logger.info("GSC sync worker processed %d project(s)", processed)
@@ -135,7 +140,7 @@ def _sync_one_project(project_id: str) -> int:
             property_url=str(credentials.get("gsc_property_url") or ""),
             db=db,
         )
-        set_google_sync_result(project_id=project_id, success=True, db=db)
+        set_google_sync_result(project_id=project_id, success=True, sync_summary=result, db=db)
         logger.info("GSC auto-sync complete project_id=%s result=%s", project_id, result)
     except Exception as exc:  # noqa: BLE001
         set_google_sync_result(project_id=project_id, success=False, error_message=str(exc)[:500], db=db)

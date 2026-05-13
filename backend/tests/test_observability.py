@@ -6,6 +6,7 @@ from bson import ObjectId
 
 from app.services.mongo import get_db
 from app.services.observability import get_project_demo_readiness, get_project_observability_funnel
+from app.services.worker_heartbeat import mark_worker_heartbeat
 
 
 def test_observability_funnel_counts_and_sanitizes_output(test_env):
@@ -44,7 +45,10 @@ def test_observability_funnel_counts_and_sanitizes_output(test_env):
     assert payload["funnel"]["publishable_recommendation"] == 1
     assert payload["funnel"]["applied"] == 1
     assert payload["block_reasons"]["payload_unsafe"] == 1
+    assert payload["block_reasons"]["search_console_not_connected"] == 1
     assert payload["block_reasons"]["measurement_pending"] == 1
+    assert payload["project_blockers"]["search_console_not_connected"]["label"] == "Search Console not connected"
+    assert payload["page_action_blockers"]["payload_unsafe"]["label"] == "Hidden by safety checks"
 
     serialized = str(payload).lower()
     assert "access_token" not in serialized
@@ -69,7 +73,113 @@ def test_demo_readiness_reuses_funnel(test_env):
     assert report["funnel_available"] is True
     assert report["visible_recommendations_count"] == report["funnel"]["visible_recommendation"]
     assert report["publishable_recommendations_count"] == 1
+    assert report["gsc_connected"] is False
+    assert report["gsc_synced"] is False
+    assert report["pages_with_gsc_metrics"] == 0
+    assert report["recommendations_with_gsc_metrics"] == 0
     assert "top_block_reasons" in report
+
+
+def test_observability_distinguishes_connected_gsc_page_without_data(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    db.google_connections.insert_one(
+        {
+            "project_id": project_id,
+            "status": "CONNECTED",
+            "gsc_property_url": "sc-domain:example.test",
+            "last_sync_at": datetime(2026, 5, 1, tzinfo=timezone.utc),
+            "last_sync_summary": {
+                "rows_fetched": 10,
+                "pages_matched": 1,
+                "pages_updated": 1,
+                "unmatched_top_count": 0,
+            },
+        }
+    )
+    db.actions.insert_one(
+        {
+            "project_id": project_id,
+            "page_id": page_id,
+            "type": "UPDATE_META_DESCRIPTION",
+            "status": "PROPOSED",
+            "quality_gate": {"visible": True, "publish_eligible": True},
+            "business_context": {"no_gsc_mode": True},
+        }
+    )
+
+    payload = get_project_observability_funnel(project_id, db=db)
+
+    assert payload["gsc"]["connected"] is True
+    assert payload["gsc"]["synced"] is True
+    assert payload["block_reasons"]["no_search_console_data_for_page"] == 1
+    assert "search_console_not_connected" not in payload["block_reasons"]
+    assert payload["page_action_blockers"]["no_search_console_data_for_page"]["label"] == (
+        "No Search Console data for this page yet"
+    )
+
+
+def test_demo_readiness_exposes_gsc_sync_counts(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    summary = {
+        "rows_fetched": 20,
+        "pages_matched": 1,
+        "pages_updated": 1,
+        "history_points_written": 7,
+        "chunks_processed": 2,
+        "unmatched_top_count": 3,
+    }
+    db.google_connections.insert_one(
+        {
+            "project_id": project_id,
+            "status": "CONNECTED",
+            "gsc_property_url": "sc-domain:example.test",
+            "last_sync_at": datetime(2026, 5, 1, tzinfo=timezone.utc),
+            "last_sync_summary": summary,
+        }
+    )
+    db.gsc_metrics_latest.insert_one(
+        {
+            "project_id": project_id,
+            "page_id": page_id,
+            "clicks": 5,
+            "impressions": 100,
+            "position": 4.2,
+        }
+    )
+    db.actions.insert_one(
+        {
+            "project_id": project_id,
+            "page_id": page_id,
+            "type": "UPDATE_TITLE",
+            "status": "PROPOSED",
+            "quality_gate": {"visible": True, "publish_eligible": True},
+        }
+    )
+
+    report = get_project_demo_readiness(project_id, db=db)
+
+    assert report["gsc_qa"] == "synced"
+    assert report["gsc_connected"] is True
+    assert report["gsc_synced"] is True
+    assert report["pages_with_gsc_metrics"] == 1
+    assert report["recommendations_with_gsc_metrics"] == 1
+    assert report["gsc_sync_summary"]["rows_fetched"] == 20
+    assert "sc-domain" not in str(report["gsc_sync_summary"])
+
+
+def test_worker_heartbeat_status_is_not_unknown(test_env):
+    db = get_db()
+    mark_worker_heartbeat("gsc_sync", status="running", db=db)
+
+    payload = get_project_observability_funnel(str(ObjectId()), db=db)
+
+    assert payload["worker_heartbeats"]["gsc_sync"]["status"] == "running"
+    assert payload["worker_heartbeats"]["crawl"]["status"] in {"not_started", "running", "disabled", "stopped"}
+    assert "unknown" not in str(payload["worker_heartbeats"]).lower()
 
 
 def test_observability_funnel_uses_latest_completed_scan_scope(test_env):

@@ -37,6 +37,12 @@ export interface ActionGscMetrics {
   position?: number
 }
 
+export type SearchConsoleStatus =
+  | "not_connected"
+  | "connected_not_synced"
+  | "synced_no_page_data"
+  | "synced_with_data"
+
 export interface GeoScoreContext {
   score_key: string
   score_value: number
@@ -135,6 +141,8 @@ export interface DashboardAction {
   automation_level?: AutomationLevel
   risk_level?: BusinessRiskLevel
   gsc_metrics?: ActionGscMetrics
+  search_console_status?: SearchConsoleStatus
+  search_console_message?: string
   updated_at: string
   created_at: string
   rationale?: string

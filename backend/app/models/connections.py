@@ -40,6 +40,7 @@ class GoogleStatusResponse(BaseModel):
     status: GoogleConnectionStatus
     gsc_property_url: str | None = None
     last_sync_at: datetime | None = None
+    last_sync_summary: dict[str, Any] = Field(default_factory=dict)
     sync_error: str | None = None
     syncing: bool = False
     sync_started_at: datetime | None = None

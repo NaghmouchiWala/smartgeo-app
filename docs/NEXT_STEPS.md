@@ -86,6 +86,8 @@ Next:
 
 - QA on a project with real GSC data
 - add tests for CTR threshold edge cases
+- keep URL matching tolerant of trailing slashes, query parameters, canonical normalization and `sc-domain` properties
+- treat page-level missing Search Console rows as "No Search Console data for this page yet", not as a disconnected project
 
 ### 2. Product schema quality
 
@@ -196,6 +198,7 @@ Next:
 - introduce process-specific startup flags
 - document worker deployment separately
 - add queue-depth and worker-health monitoring
+- worker heartbeat status must not remain `unknown` after backend startup; use explicit `running`, `disabled`, `stopped` or `not_started`
 
 ## CMS and Execution Follow-Ups
 

@@ -11,6 +11,7 @@ from pymongo.database import Database
 from app.services.confidence_engine import record_publish_result
 from app.services.mongo import get_db
 from app.services.utils import get_logger, parse_datetime_optional, utc_now, validate_object_id, with_id
+from app.services.worker_heartbeat import mark_worker_heartbeat
 
 
 logger = get_logger(__name__)
@@ -43,12 +44,14 @@ def _worker_enabled() -> bool:
 async def start_measurement_worker() -> None:
     global _worker_task, _worker_stop_event
     if not _worker_enabled():
+        mark_worker_heartbeat("measurement", status="disabled", details={"reason": "MEASUREMENT_WORKER_ENABLED"})
         logger.info("Measurement worker disabled by MEASUREMENT_WORKER_ENABLED")
         return
     if _worker_task and not _worker_task.done():
         return
     _worker_stop_event = asyncio.Event()
     _worker_task = asyncio.create_task(_worker_loop(_worker_stop_event))
+    mark_worker_heartbeat("measurement", status="running", details={"poll_seconds": POLL_SECONDS})
     logger.info("Measurement worker started (poll=%ds)", POLL_SECONDS)
 
 
@@ -60,12 +63,14 @@ async def stop_measurement_worker() -> None:
         await _worker_task
     _worker_task = None
     _worker_stop_event = None
+    mark_worker_heartbeat("measurement", status="stopped")
     logger.info("Measurement worker stopped")
 
 
 async def _worker_loop(stop_event: asyncio.Event) -> None:
     while not stop_event.is_set():
         try:
+            mark_worker_heartbeat("measurement", status="running", details={"poll_seconds": POLL_SECONDS})
             processed = process_measurement_checkpoints()
             if processed:
                 logger.info("Measurement worker processed %d job(s)", processed)

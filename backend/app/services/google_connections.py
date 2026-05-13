@@ -172,6 +172,7 @@ def set_google_sync_result(
     project_id: str,
     success: bool,
     error_message: str | None = None,
+    sync_summary: dict[str, Any] | None = None,
     db: Optional[Database] = None,
 ) -> dict | None:
     validate_object_id(project_id, "project_id")
@@ -186,12 +187,36 @@ def set_google_sync_result(
     }
     if success:
         update["last_sync_at"] = now
+        if sync_summary is not None:
+            update["last_sync_summary"] = _sanitize_sync_summary(sync_summary)
     doc = _col(db).find_one_and_update(
         {"project_id": project_id},
         {"$set": update},
         return_document=ReturnDocument.AFTER,
     )
     return _with_id(doc)
+
+
+def _sanitize_sync_summary(summary: dict[str, Any]) -> dict[str, Any]:
+    allowed = {
+        "rows_fetched",
+        "pages_matched",
+        "pages_updated",
+        "history_points_written",
+        "chunks_processed",
+        "start_date",
+        "end_date",
+    }
+    sanitized: dict[str, Any] = {}
+    for key in allowed:
+        value = summary.get(key)
+        if key in {"start_date", "end_date"} and value is not None:
+            sanitized[key] = str(value)
+        elif isinstance(value, (int, float, str, bool)) or value is None:
+            sanitized[key] = value
+    unmatched = summary.get("unmatched_urls")
+    sanitized["unmatched_top_count"] = len(unmatched) if isinstance(unmatched, list) else 0
+    return sanitized
 
 
 def set_google_sync_started(
@@ -278,6 +303,7 @@ def get_google_status(project_id: str, db: Optional[Database] = None) -> dict[st
             "status": GoogleConnectionStatus.NOT_CONNECTED.value,
             "gsc_property_url": None,
             "last_sync_at": None,
+            "last_sync_summary": {},
             "sync_error": None,
             "syncing": False,
             "sync_started_at": None,
@@ -288,6 +314,7 @@ def get_google_status(project_id: str, db: Optional[Database] = None) -> dict[st
         "status": connection.get("status", GoogleConnectionStatus.NOT_CONNECTED.value),
         "gsc_property_url": connection.get("gsc_property_url"),
         "last_sync_at": connection.get("last_sync_at"),
+        "last_sync_summary": connection.get("last_sync_summary") or {},
         "sync_error": connection.get("sync_error"),
         "syncing": bool(connection.get("sync_in_progress")),
         "sync_started_at": connection.get("sync_started_at"),

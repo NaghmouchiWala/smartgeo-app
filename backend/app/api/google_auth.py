@@ -115,7 +115,7 @@ def _run_gsc_sync_worker(
             set_google_sync_result(project_id=project_id, success=False, error_message="GSC property is not connected yet")
             return
 
-        sync_gsc_metrics_for_project(
+        result = sync_gsc_metrics_for_project(
             project_id=project_id,
             access_token=credentials["access_token"],
             refresh_token=credentials.get("refresh_token"),
@@ -126,7 +126,7 @@ def _run_gsc_sync_worker(
             end_date=end_date,
             row_limit=row_limit,
         )
-        set_google_sync_result(project_id=project_id, success=True)
+        set_google_sync_result(project_id=project_id, success=True, sync_summary=result)
     except Exception as exc:  # noqa: BLE001
         logger.warning("Background GSC sync failed for project %s: %r", project_id, exc)
         set_google_sync_result(project_id=project_id, success=False, error_message=str(exc))
@@ -263,7 +263,7 @@ def gsc_sync(
             "start_date": start,
             "end_date": end,
         }
-        set_google_sync_result(project_id=project_id, success=True)
+        set_google_sync_result(project_id=project_id, success=True, sync_summary=result)
         return GoogleSyncResponse(**result)
     credentials = get_google_credentials(project_id)
     if credentials is None:

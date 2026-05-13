@@ -847,6 +847,15 @@ def list_actions_with_priority(
     missing_page_ids = [page_id for page_id in page_ids if page_id not in gsc_metrics_map]
     if missing_page_ids:
         gsc_metrics_map.update(get_gsc_metrics_bulk(missing_page_ids, project_id=project_id, db=db))
+    try:
+        gsc_connection = database["google_connections"].find_one(
+            {"project_id": project_id},
+            {"_id": 0, "status": 1, "gsc_property_url": 1, "last_sync_at": 1, "last_sync_error": 1, "sync_in_progress": 1},
+        ) or {}
+    except Exception:
+        gsc_connection = {}
+    gsc_connected = bool(gsc_connection.get("gsc_property_url")) and str(gsc_connection.get("status") or "") == "CONNECTED"
+    gsc_synced = gsc_connected and bool(gsc_connection.get("last_sync_at")) and not bool(gsc_connection.get("last_sync_error"))
 
     features_map: dict[str, dict[str, Any]] = {}
     if page_ids:
@@ -976,6 +985,18 @@ def list_actions_with_priority(
             "impressions": gsc_metrics.get("impressions") if gsc_metrics else None,
             "position": gsc_metrics.get("position") if gsc_metrics else None,
         }
+        if gsc_metrics:
+            doc["search_console_status"] = "synced_with_data"
+            doc["search_console_message"] = "Search Console baseline available"
+        elif not gsc_connected:
+            doc["search_console_status"] = "not_connected"
+            doc["search_console_message"] = "Search Console not connected"
+        elif not gsc_synced:
+            doc["search_console_status"] = "connected_not_synced"
+            doc["search_console_message"] = "Waiting for Search Console sync"
+        else:
+            doc["search_console_status"] = "synced_no_page_data"
+            doc["search_console_message"] = "No Search Console data for this page yet"
     scoring_ms = round((perf_counter() - score_started) * 1000, 2)
 
     serialize_started = perf_counter()

@@ -56,7 +56,7 @@ type StatusFilter = (typeof STATUS_TABS)[number]["value"]
 function automationLabel(value?: string) {
   if (value === "auto_publish_safe") return "Auto-safe"
   if (value === "needs_review") return "Needs review"
-  if (value === "manual_only") return "Manual only"
+  if (value === "manual_only") return "Manual review"
   return null
 }
 
@@ -510,7 +510,7 @@ export function DashboardActionsTab({
             <span className="font-data tabular-nums font-semibold">{proposedCount}</span>{" "}
             action{proposedCount !== 1 ? "s" : ""} pending review
             {proposedCountIsLimited ? " loaded for bulk review" : ""}
-            <span className="text-muted-foreground"> · approve one concrete action type at a time</span>
+            <span className="text-muted-foreground"> &middot; review one concrete fix type at a time</span>
           </p>
         </div>
       )}
@@ -628,7 +628,7 @@ export function DashboardActionsTab({
                           <>
                             <span className="text-xs text-muted-foreground">
                               {proposedInGroup} to review
-                              {manualOnlyInGroup > 0 ? ` - ${manualOnlyInGroup} manual-only` : ""}
+                              {manualOnlyInGroup > 0 ? ` - ${manualOnlyInGroup} require manual review` : ""}
                             </span>
                             <Button
                               variant="outline"
@@ -731,14 +731,14 @@ export function DashboardActionsTab({
                   {bulkConfirmIds.length !== 1 ? "s" : ""} in "{groupDisplayLabel(bulkConfirmGroup)}".
                 </span>
                 <span className="block">
-                  Action type: {actionTypeCountLabel(bulkConfirmTypes) || "Unknown"}.
+                  Fix type: {actionTypeCountLabel(bulkConfirmTypes) || "not available"}.
                 </span>
                 <span className="block">
                   Risk: {bulkConfirmRisks.length > 0 ? bulkConfirmRisks.join(", ") : "not specified"}.
                 </span>
                 <span className="block">
-                  Excluded: {bulkConfirmManualOnly} manual-only action
-                  {bulkConfirmManualOnly !== 1 ? "s" : ""}; non-reviewable or unsafe actions are not included.
+                  Excluded: {bulkConfirmManualOnly} action
+                  {bulkConfirmManualOnly !== 1 ? "s" : ""} that require manual review; items that are not ready or are not safe are not included.
                 </span>
                 <span className="block">
                   This only changes review status. Public publishing is still controlled by write policy and execution guards.
@@ -776,8 +776,7 @@ function ActionRow({
   const confidence = confidenceLabel(action.confidence_level)
   const risk = action.risk_level || business?.safety?.risk_level
   const kpi = business?.follow_up?.metric_to_monitor || business?.impact?.kpi
-  const estimatedClicks = business?.impact?.estimated_click_uplift_month
-  const noGscMode = Boolean(business?.no_gsc_mode)
+  const noSearchConsoleData = Boolean(business?.no_gsc_mode)
   const actionLabel = formatActionType(action.type)
   const specificSummary =
     action.value_summary && action.value_summary !== actionLabel ? action.value_summary : null
@@ -794,6 +793,15 @@ function ActionRow({
       action.gsc_metrics?.impressions != null ||
       action.gsc_metrics?.position != null,
   )
+  const searchConsoleMessage =
+    action.search_console_message ||
+    (action.search_console_status === "not_connected"
+      ? "Connect Search Console to measure impact"
+      : action.search_console_status === "connected_not_synced"
+        ? "Waiting for Search Console sync"
+        : action.search_console_status === "synced_no_page_data" || noSearchConsoleData
+          ? "No Search Console data for this page yet"
+          : null)
 
   return (
     <button
@@ -859,18 +867,18 @@ function ActionRow({
           </p>
         ) : null}
         <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-muted-foreground">
-          {estimatedClicks !== undefined ? (
+          {hasGscMetrics ? (
             <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700">
-              Est. +{estimatedClicks.toLocaleString()} clicks/28d
+              Search Console baseline available
             </span>
-          ) : noGscMode ? (
+          ) : searchConsoleMessage ? (
             <span className="rounded-full bg-blue-50 px-2 py-0.5 font-medium text-blue-700">
-              Connect GSC to estimate clicks
+              {searchConsoleMessage}
             </span>
           ) : null}
           {kpi ? (
             <span className="rounded-full bg-muted px-2 py-0.5">
-              KPI: {kpi}
+              Tracked metric: {kpi}
             </span>
           ) : null}
         </div>

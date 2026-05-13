@@ -11,6 +11,7 @@ from app.services.cms_connections import get_cms_connection
 from app.services.cms_write_policy import resolve_action_write_policy
 from app.services.mongo import get_db
 from app.services.utils import parse_datetime_optional, utc_now, validate_object_id
+from app.services.worker_heartbeat import get_worker_heartbeats
 
 
 BLOCK_REASONS = {
@@ -18,15 +19,36 @@ BLOCK_REASONS = {
     "render_required",
     "quality_gate_failed",
     "cms_mapping_missing",
-    "manual_only",
+    "manual_review_required",
     "stale_data",
     "rollback_unavailable",
-    "gsc_missing",
+    "search_console_not_connected",
+    "search_console_sync_pending",
+    "no_search_console_data_for_page",
     "low_impressions",
     "measurement_pending",
     "unsupported_action_type",
     "payload_unsafe",
 }
+
+BLOCK_REASON_LABELS = {
+    "snapshot_untrusted": "Page evidence is not reliable enough",
+    "render_required": "Page needs browser rendering before review",
+    "quality_gate_failed": "Hidden by safety checks",
+    "cms_mapping_missing": "CMS connection or page mapping is missing",
+    "manual_review_required": "Manual review required",
+    "stale_data": "Needs a fresh audit",
+    "rollback_unavailable": "Rollback is not available",
+    "search_console_not_connected": "Search Console not connected",
+    "search_console_sync_pending": "Waiting for Search Console sync",
+    "no_search_console_data_for_page": "No Search Console data for this page yet",
+    "low_impressions": "Not enough search data to measure",
+    "measurement_pending": "Measurement pending",
+    "unsupported_action_type": "This fix type is not supported yet",
+    "payload_unsafe": "Hidden by safety checks",
+}
+
+PROJECT_BLOCK_REASONS = {"cms_mapping_missing", "search_console_not_connected", "search_console_sync_pending"}
 
 
 def _db(db: Database | None = None) -> Database:
@@ -46,7 +68,41 @@ def _as_aware_datetime(value: Any) -> datetime | None:
     return parsed
 
 
-def _block_reason_for_action(action: dict[str, Any]) -> str | None:
+def _gsc_connection_context(project_id: str, *, db: Database) -> dict[str, Any]:
+    connection = db["google_connections"].find_one(
+        {"project_id": project_id},
+        {
+            "_id": 0,
+            "status": 1,
+            "gsc_property_url": 1,
+            "last_sync_at": 1,
+            "last_sync_error": 1,
+            "sync_in_progress": 1,
+            "last_sync_summary": 1,
+        },
+    ) or {}
+    connected = bool(connection.get("gsc_property_url")) and str(connection.get("status") or "") == "CONNECTED"
+    synced = connected and bool(connection.get("last_sync_at")) and not bool(connection.get("last_sync_error"))
+    page_ids = {
+        str(page_id)
+        for page_id in db["gsc_metrics_latest"].distinct("page_id", {"project_id": project_id})
+        if page_id
+    }
+    return {
+        "connection": connection,
+        "connected": connected,
+        "synced": synced,
+        "page_ids": page_ids,
+    }
+
+
+def _block_reason_for_action(
+    action: dict[str, Any],
+    *,
+    gsc_connected: bool = False,
+    gsc_synced: bool = False,
+    gsc_page_ids: set[str] | None = None,
+) -> str | None:
     quality_gate = action.get("quality_gate") if isinstance(action.get("quality_gate"), dict) else {}
     business = action.get("business_context") if isinstance(action.get("business_context"), dict) else {}
     safety = business.get("safety") if isinstance(business.get("safety"), dict) else {}
@@ -67,14 +123,32 @@ def _block_reason_for_action(action: dict[str, Any]) -> str | None:
     if action.get("needs_reaudit") or action.get("stale_engine"):
         return "stale_data"
     if action.get("automation_level") == "manual_only" or payload.get("manual_only") is True:
-        return "manual_only"
+        return "manual_review_required"
     if safety.get("risk_level") == "unsupported" or action.get("type") in {None, ""}:
         return "unsupported_action_type"
     if write_policy and write_policy.get("safe") is False:
         return "cms_mapping_missing"
     if business.get("no_gsc_mode") is True:
-        return "gsc_missing"
+        if not gsc_connected:
+            return "search_console_not_connected"
+        if not gsc_synced:
+            return "search_console_sync_pending"
+        page_id = str(action.get("page_id") or "")
+        if page_id and page_id not in (gsc_page_ids or set()):
+            return "no_search_console_data_for_page"
     return None
+
+
+def _block_reason_details(reasons: Counter[str]) -> list[dict[str, Any]]:
+    return [
+        {
+            "code": code,
+            "label": BLOCK_REASON_LABELS.get(code, code.replace("_", " ").capitalize()),
+            "scope": "project" if code in PROJECT_BLOCK_REASONS else "page_action",
+            "count": int(count),
+        }
+        for code, count in sorted(reasons.items())
+    ]
 
 
 def get_project_observability_funnel(project_id: str, *, db: Database | None = None) -> dict[str, Any]:
@@ -93,6 +167,7 @@ def get_project_observability_funnel(project_id: str, *, db: Database | None = N
         db=database,
     )
     action_query = {"project_id": project_id, **action_scope_filter}
+    gsc_context = _gsc_connection_context(project_id, db=database)
     visible_query = {
         "project_id": project_id,
         **action_scope_filter,
@@ -131,14 +206,41 @@ def get_project_observability_funnel(project_id: str, *, db: Database | None = N
     measured = _count(measurements, {"project_id": project_id, "status": {"$in": ["validated", "neutral", "regressed", "inconclusive"]}})
 
     reasons: Counter[str] = Counter()
-    for action in actions.find(action_query, {"quality_gate": 1, "business_context": 1, "payload": 1, "write_policy": 1, "automation_level": 1, "needs_reaudit": 1, "stale_engine": 1, "render_required": 1, "type": 1}):
-        reason = _block_reason_for_action(action)
+    recommendations_with_gsc_metrics = 0
+    for action in actions.find(
+        action_query,
+        {
+            "quality_gate": 1,
+            "business_context": 1,
+            "payload": 1,
+            "write_policy": 1,
+            "automation_level": 1,
+            "needs_reaudit": 1,
+            "stale_engine": 1,
+            "render_required": 1,
+            "type": 1,
+            "page_id": 1,
+        },
+    ):
+        page_id = str(action.get("page_id") or "")
+        if page_id and page_id in gsc_context["page_ids"]:
+            recommendations_with_gsc_metrics += 1
+        reason = _block_reason_for_action(
+            action,
+            gsc_connected=bool(gsc_context["connected"]),
+            gsc_synced=bool(gsc_context["synced"]),
+            gsc_page_ids=gsc_context["page_ids"],
+        )
         if reason:
             reasons[reason] += 1
     pending_measurements = _count(measurements, {"project_id": project_id, "status": "pending"})
     if pending_measurements:
         reasons["measurement_pending"] += pending_measurements
 
+    reason_details = _block_reason_details(reasons)
+    project_blockers = {item["code"]: item for item in reason_details if item["scope"] == "project"}
+    page_action_blockers = {item["code"]: item for item in reason_details if item["scope"] == "page_action"}
+    gsc_connection = gsc_context["connection"]
     return {
         "project_id": project_id,
         "latest_completed_job_id": latest_completed_job.get("id") if latest_completed_job else None,
@@ -157,20 +259,26 @@ def get_project_observability_funnel(project_id: str, *, db: Database | None = N
         },
         "definitions": {
             "visible_recommendation": "Shown to the customer with proof, risk, explanation and clear status.",
-            "publishable_recommendation": "Executable via CMS because write policy, mapping, payload safety, stale checks and manual-only gates pass.",
+            "publishable_recommendation": "Executable via CMS because write policy, mapping, payload safety, freshness and manual-review gates pass.",
         },
         "block_reasons": dict(sorted(reasons.items())),
+        "block_reason_details": reason_details,
+        "project_blockers": project_blockers,
+        "page_action_blockers": page_action_blockers,
+        "gsc": {
+            "connected": bool(gsc_context["connected"]),
+            "synced": bool(gsc_context["synced"]),
+            "last_sync_at": gsc_connection.get("last_sync_at"),
+            "last_sync_summary": gsc_connection.get("last_sync_summary") or {},
+            "pages_with_metrics": len(gsc_context["page_ids"]),
+            "recommendations_with_metrics": recommendations_with_gsc_metrics,
+        },
         "worker_heartbeats": _worker_heartbeats(database),
     }
 
 
 def _worker_heartbeats(database: Database) -> dict[str, Any]:
-    rows = list(database["worker_heartbeats"].find({}, {"_id": 0, "worker": 1, "status": 1, "last_seen_at": 1}))
-    by_worker = {str(row.get("worker")): row for row in rows if row.get("worker")}
-    return {
-        name: by_worker.get(name, {"worker": name, "status": "unknown", "last_seen_at": None})
-        for name in ("crawl", "schedule", "gsc_sync", "measurement")
-    }
+    return get_worker_heartbeats(db=database)
 
 
 def get_project_demo_readiness(project_id: str, *, db: Database | None = None) -> dict[str, Any]:
@@ -179,7 +287,15 @@ def get_project_demo_readiness(project_id: str, *, db: Database | None = None) -
     funnel = get_project_observability_funnel(project_id, db=database)
     gsc_connection = database["google_connections"].find_one(
         {"project_id": project_id},
-        {"_id": 0, "gsc_property_url": 1, "last_sync_at": 1, "last_sync_error": 1, "sync_in_progress": 1},
+        {
+            "_id": 0,
+            "status": 1,
+            "gsc_property_url": 1,
+            "last_sync_at": 1,
+            "last_sync_error": 1,
+            "sync_in_progress": 1,
+            "last_sync_summary": 1,
+        },
     )
     crawl = database["crawl_jobs"].find_one({"project_id": project_id}, sort=[("created_at", -1)])
     block_reasons = funnel["block_reasons"]
@@ -189,13 +305,18 @@ def get_project_demo_readiness(project_id: str, *, db: Database | None = None) -
     )
     measurement_ready = database["measurement_jobs"].count_documents({"project_id": project_id, "status": "pending"})
     gsc_status = "pending"
+    gsc_connected = False
+    gsc_synced = False
     if gsc_connection:
+        gsc_connected = bool(gsc_connection.get("gsc_property_url")) and str(gsc_connection.get("status") or "") == "CONNECTED"
         if gsc_connection.get("last_sync_error"):
             gsc_status = "inconclusive"
         elif gsc_connection.get("last_sync_at"):
             gsc_status = "synced"
+            gsc_synced = True
         elif gsc_connection.get("gsc_property_url"):
             gsc_status = "connected"
+    gsc_funnel = funnel.get("gsc") if isinstance(funnel.get("gsc"), dict) else {}
 
     return {
         "project_id": project_id,
@@ -206,6 +327,12 @@ def get_project_demo_readiness(project_id: str, *, db: Database | None = None) -
         "funnel_available": True,
         "critical_blockers_count": critical_blockers,
         "gsc_qa": gsc_status,
+        "gsc_connected": gsc_connected,
+        "gsc_synced": gsc_synced,
+        "last_gsc_sync_at": gsc_connection.get("last_sync_at") if gsc_connection else None,
+        "gsc_sync_summary": gsc_connection.get("last_sync_summary") if gsc_connection else {},
+        "pages_with_gsc_metrics": int(gsc_funnel.get("pages_with_metrics") or 0),
+        "recommendations_with_gsc_metrics": int(gsc_funnel.get("recommendations_with_metrics") or 0),
         "visible_recommendations_count": funnel["funnel"]["visible_recommendation"],
         "publishable_recommendations_count": funnel["funnel"]["publishable_recommendation"],
         "measurement_ready_recommendations_count": int(measurement_ready),
