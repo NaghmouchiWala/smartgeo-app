@@ -158,6 +158,18 @@ def test_project_audit_summary_uses_visible_issues_and_counts_suppressed(monkeyp
     assert summary["unreliable_audit_pages"] == 1
     assert summary["suppressed_issues_total"] == 1
     assert summary["suppressed_issues_by_reason"] == {"unreliable_snapshot": 1}
+    assert summary["issue_visibility"] == {
+        "listed_issues_total": 0,
+        "hidden_issues_total": 1,
+        "unreliable_pages": 1,
+        "hidden_by_reason": [
+            {
+                "code": "unreliable_snapshot",
+                "label": "Page evidence was not reliable enough",
+                "count": 1,
+            }
+        ],
+    }
 
 
 def test_summarize_approved_publishability_excludes_manual_reaudit_and_active(monkeypatch):

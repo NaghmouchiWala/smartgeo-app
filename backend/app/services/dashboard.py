@@ -27,6 +27,11 @@ from app.services.utils import get_logger, parse_datetime_or, updated_at_sort_ke
 
 logger = get_logger(__name__)
 
+ISSUE_SUPPRESSION_REASON_LABELS = {
+    "unreliable_snapshot": "Page evidence was not reliable enough",
+    "error_snapshot": "The page loaded as an error or blocked response",
+}
+
 
 def _db(db: Optional[Database] = None) -> Database:
     return db if db is not None else get_db()
@@ -62,6 +67,28 @@ def _gsc_history_col(db: Optional[Database] = None) -> Collection:
 
 def _crawl_jobs_col(db: Optional[Database] = None) -> Collection:
     return _db(db)["crawl_jobs"]
+
+
+def _issue_visibility_summary(
+    *,
+    visible_issues_total: int,
+    hidden_issues: Counter[str],
+    unreliable_pages: int,
+) -> dict[str, Any]:
+    hidden_total = int(sum(hidden_issues.values()))
+    return {
+        "listed_issues_total": int(visible_issues_total),
+        "hidden_issues_total": hidden_total,
+        "unreliable_pages": int(unreliable_pages),
+        "hidden_by_reason": [
+            {
+                "code": reason,
+                "label": ISSUE_SUPPRESSION_REASON_LABELS.get(reason, "Hidden by audit quality checks"),
+                "count": int(count),
+            }
+            for reason, count in sorted(hidden_issues.items())
+        ],
+    }
 
 
 def _derive_title(url: str) -> str:
@@ -931,6 +958,11 @@ def get_project_audit_summary(
             "unreliable_audit_pages": 0,
             "suppressed_issues_total": 0,
             "suppressed_issues_by_reason": {},
+            "issue_visibility": _issue_visibility_summary(
+                visible_issues_total=0,
+                hidden_issues=Counter(),
+                unreliable_pages=0,
+            ),
         }
 
     scores = [int(round(float(item.get("score") or 0))) for item in audits]
@@ -1020,6 +1052,11 @@ def get_project_audit_summary(
         "unreliable_audit_pages": int(unreliable_audit_pages),
         "suppressed_issues_total": int(sum(suppressed_issue_counter.values())),
         "suppressed_issues_by_reason": dict(suppressed_issue_counter),
+        "issue_visibility": _issue_visibility_summary(
+            visible_issues_total=sum(severity_counter.values()),
+            hidden_issues=suppressed_issue_counter,
+            unreliable_pages=unreliable_audit_pages,
+        ),
     }
 
 

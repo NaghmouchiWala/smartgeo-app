@@ -245,19 +245,22 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
   const surfacedRecommendations = auditSummary?.action_surfaced_total ?? actions.length
   const candidateRecommendations =
     auditSummary?.action_candidates_total ?? surfacedRecommendations + (auditSummary?.action_suppressed_total ?? 0)
-  const suppressedRecommendations =
+  const hiddenRecommendations =
     auditSummary?.action_suppressed_total ?? Math.max(0, candidateRecommendations - surfacedRecommendations)
+  const issueVisibility = auditSummary?.issue_visibility
+  const hiddenIssuesTotal = issueVisibility?.hidden_issues_total ?? auditSummary?.suppressed_issues_total ?? 0
+  const unreliableAuditPages = issueVisibility?.unreliable_pages ?? auditSummary?.unreliable_audit_pages ?? 0
 
   const healthScore = overviewStats?.seo_health_score ?? auditSummary?.audit_score ?? 0
   const totalVisibleIssues = issues.reduce((sum, issue) => sum + issue.count, 0)
   const maxIssueCount = Math.max(1, ...issues.map((issue) => issue.count))
   const hiddenShare = candidateRecommendations > 0
-    ? Math.round((suppressedRecommendations / candidateRecommendations) * 100)
+    ? Math.round((hiddenRecommendations / candidateRecommendations) * 100)
     : 0
   const readyShare = candidateRecommendations > 0
     ? Math.round((surfacedRecommendations / candidateRecommendations) * 100)
     : 0
-  const mergedFindings = Math.max(0, candidateRecommendations - suppressedRecommendations - surfacedRecommendations)
+  const mergedFindings = Math.max(0, candidateRecommendations - hiddenRecommendations - surfacedRecommendations)
   const mergedShare = candidateRecommendations > 0
     ? Math.round((mergedFindings / candidateRecommendations) * 100)
     : 0
@@ -474,8 +477,8 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                     <p className="mt-2 text-2xl font-bold font-data text-blue-800">{mergedFindings}</p>
                   </div>
                   <div className="rounded-lg border border-amber-200 bg-amber-500/10 p-3">
-                    <p className="text-[10px] uppercase tracking-wide text-amber-800">Not shown</p>
-                    <p className="mt-2 text-2xl font-bold font-data text-amber-700">{suppressedRecommendations}</p>
+                    <p className="text-[10px] uppercase tracking-wide text-amber-800">Hidden by safety checks</p>
+                    <p className="mt-2 text-2xl font-bold font-data text-amber-700">{hiddenRecommendations}</p>
                   </div>
                   <div className="rounded-lg border border-green-200 bg-green-500/10 p-3">
                     <p className="text-[10px] uppercase tracking-wide text-green-800">Ready to review</p>
@@ -493,15 +496,38 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                   </div>
                   <p className="mt-3 text-xs leading-5 text-muted-foreground">
                     {mergedShare}% of detected issues were grouped into broader review items and {hiddenShare}% are not
-                    shown because the evidence is weak, duplicated, outdated, or risky. Items kept for review are the ones to inspect.
+                    hidden because the evidence is weak, duplicated, outdated, or risky. Items kept for review are the ones to inspect.
                   </p>
                 </div>
+
+                {hiddenIssuesTotal > 0 || unreliableAuditPages > 0 ? (
+                  <div className="rounded-lg border border-amber-200 bg-amber-500/10 p-4">
+                    <p className="text-sm font-medium text-amber-900">Audit quality note</p>
+                    <p className="mt-1 text-sm leading-6 text-amber-900/80">
+                      {hiddenIssuesTotal > 0
+                        ? `${hiddenIssuesTotal} page issue${hiddenIssuesTotal !== 1 ? "s were" : " was"} hidden because the audit evidence was not reliable enough.`
+                        : "Some audit evidence was not reliable enough for page-level fixes."}
+                      {unreliableAuditPages > 0
+                        ? ` ${unreliableAuditPages} page${unreliableAuditPages !== 1 ? "s need" : " needs"} a cleaner crawl before those findings should be reviewed.`
+                        : ""}
+                    </p>
+                    {issueVisibility?.hidden_by_reason?.length ? (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {issueVisibility.hidden_by_reason.map((reason) => (
+                          <Badge key={reason.code} variant="outline" className="border-amber-200 bg-background text-amber-900">
+                            {reason.label}: {reason.count}
+                          </Badge>
+                        ))}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
 
                 <div className="rounded-lg border border-blue-200 bg-blue-500/10 p-4">
                   <p className="text-sm font-medium text-blue-900">Recommended next step</p>
                   <p className="mt-1 text-sm leading-6 text-blue-900/80">
                     Start with the largest category on the left, then review the kept items in the Recommendations tab.
-                    Items not shown should stay out of the user workflow unless advanced diagnostics are open.
+                    Items hidden by safety checks should stay out of the user workflow unless advanced diagnostics are open.
                   </p>
                 </div>
               </div>

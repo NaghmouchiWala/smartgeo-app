@@ -44,6 +44,20 @@ describe("DashboardAuditTab", () => {
           action_candidates_total: 10,
           action_surfaced_total: 6,
           action_suppressed_total: 4,
+          unreliable_audit_pages: 1,
+          suppressed_issues_total: 3,
+          issue_visibility: {
+            listed_issues_total: 2,
+            hidden_issues_total: 3,
+            unreliable_pages: 1,
+            hidden_by_reason: [
+              {
+                code: "unreliable_snapshot",
+                label: "Page evidence was not reliable enough",
+                count: 3,
+              },
+            ],
+          },
         },
         error: null,
         status: 200,
@@ -74,13 +88,17 @@ describe("DashboardAuditTab", () => {
     expect(screen.getByText("What the audit found, grouped, and kept for review")).toBeInTheDocument()
     expect(screen.getByText("Found by audit")).toBeInTheDocument()
     expect(screen.getByText("Grouped together")).toBeInTheDocument()
-    expect(screen.getAllByText("Not shown").length).toBeGreaterThan(0)
+    expect(screen.getByText("Hidden by safety checks")).toBeInTheDocument()
     expect(screen.getByText("Ready to review")).toBeInTheDocument()
     expect(screen.getByText("Quality check result")).toBeInTheDocument()
+    expect(screen.getByText("Audit quality note")).toBeInTheDocument()
+    expect(screen.getByText(/3 page issues were hidden because the audit evidence was not reliable enough/)).toBeInTheDocument()
+    expect(screen.getByText("Page evidence was not reliable enough: 3")).toBeInTheDocument()
     expect(screen.getByText(/of listed issues/)).toBeInTheDocument()
     expect(screen.queryByText("Suppressed")).not.toBeInTheDocument()
     expect(screen.queryByText("Detected")).not.toBeInTheDocument()
     expect(screen.queryByText("Raw")).not.toBeInTheDocument()
+    expect(screen.queryByText("unreliable_snapshot")).not.toBeInTheDocument()
     expect(screen.queryByText("Raw findings")).not.toBeInTheDocument()
     expect(screen.queryByText("Safety gate result")).not.toBeInTheDocument()
     expect(screen.queryByText("Pages with fatal indexability issues")).not.toBeInTheDocument()
