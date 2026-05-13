@@ -495,8 +495,8 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                     <div className="h-full rounded-full bg-green-600" style={{ width: `${readyShare}%` }} />
                   </div>
                   <p className="mt-3 text-xs leading-5 text-muted-foreground">
-                    {mergedShare}% of detected issues were grouped into broader review items and {hiddenShare}% are not
-                    hidden because the evidence is weak, duplicated, outdated, or risky. Items kept for review are the ones to inspect.
+                    {mergedShare}% of detected issues were grouped into broader review items and {hiddenShare}% were
+                    hidden because the evidence was weak, duplicated, outdated, or risky. Items kept for review are the ones to inspect.
                   </p>
                 </div>
 
