@@ -921,6 +921,18 @@ def list_actions_with_priority(
     for doc in actions:
         page_id = str(doc.get("page_id") or "")
         gsc_metrics = gsc_metrics_map.get(page_id) if page_id else None
+        if gsc_metrics:
+            search_console_status = "synced_with_data"
+            search_console_message = "Search Console baseline available"
+        elif not gsc_connected:
+            search_console_status = "not_connected"
+            search_console_message = "Search Console not connected"
+        elif not gsc_synced:
+            search_console_status = "connected_not_synced"
+            search_console_message = "Waiting for Search Console sync"
+        else:
+            search_console_status = "synced_no_page_data"
+            search_console_message = "No Search Console data for this page yet"
         geo_signals = geo_signals_map.get(page_id) if page_id else None
         nlp_signals = nlp_signals_map.get(page_id) if page_id else None
         features = features_map.get(page_id) if page_id else None
@@ -946,6 +958,7 @@ def list_actions_with_priority(
             project_id=project_id,
             features=features,
             gsc_metrics=gsc_metrics,
+            search_console_status=search_console_status,
             geo_signals=geo_signals,
             nlp_signals=nlp_signals,
             write_policy=doc.get("write_policy"),
@@ -985,18 +998,8 @@ def list_actions_with_priority(
             "impressions": gsc_metrics.get("impressions") if gsc_metrics else None,
             "position": gsc_metrics.get("position") if gsc_metrics else None,
         }
-        if gsc_metrics:
-            doc["search_console_status"] = "synced_with_data"
-            doc["search_console_message"] = "Search Console baseline available"
-        elif not gsc_connected:
-            doc["search_console_status"] = "not_connected"
-            doc["search_console_message"] = "Search Console not connected"
-        elif not gsc_synced:
-            doc["search_console_status"] = "connected_not_synced"
-            doc["search_console_message"] = "Waiting for Search Console sync"
-        else:
-            doc["search_console_status"] = "synced_no_page_data"
-            doc["search_console_message"] = "No Search Console data for this page yet"
+        doc["search_console_status"] = search_console_status
+        doc["search_console_message"] = search_console_message
     scoring_ms = round((perf_counter() - score_started) * 1000, 2)
 
     serialize_started = perf_counter()

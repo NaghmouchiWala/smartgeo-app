@@ -430,6 +430,7 @@ def build_business_context(
     project_id: str,
     features: dict[str, Any] | None = None,
     gsc_metrics: dict[str, Any] | None = None,
+    search_console_status: str | None = None,
     geo_signals: dict[str, Any] | None = None,
     nlp_signals: dict[str, Any] | None = None,
     write_policy: dict[str, Any] | None = None,
@@ -447,6 +448,8 @@ def build_business_context(
     snapshot_reliable = bool(quality_gate.get("snapshot_reliable", action.get("snapshot_reliable", True)))
     page_type_reliable = bool(quality_gate.get("page_type_reliable", action.get("page_type_reliable", True)))
     has_gsc = bool(gsc_metrics and (_safe_float(gsc_metrics.get("impressions")) or 0) > 0)
+    gsc_page_has_no_data = search_console_status == "synced_no_page_data"
+    gsc_waiting_for_sync = search_console_status == "connected_not_synced"
 
     category = "technical_improvement"
     channel = "technical"
@@ -487,26 +490,50 @@ def build_business_context(
         outcome = "product_category_growth"
         grouping_scope = "template"
         title = "Improve commercial search snippets without inventing ROI"
-        user_problem = (
-            "This commercial page has a weak or missing search snippet, but Search Console is not connected "
-            "so SmartGEO cannot estimate click uplift yet."
-        )
+        if gsc_page_has_no_data:
+            user_problem = (
+                "This commercial page has a weak or missing search snippet, but Search Console has no data "
+                "for this page yet."
+            )
+            validation_method = "Publish after review, then wait for Search Console data before measuring CTR and clicks."
+            kpi = "GSC CTR once page data is available"
+        elif gsc_waiting_for_sync:
+            user_problem = (
+                "This commercial page has a weak or missing search snippet, and SmartGEO is waiting for "
+                "Search Console data to finish syncing."
+            )
+            validation_method = "Wait for Search Console sync, then compare CTR and clicks after review."
+            kpi = "GSC CTR after Search Console sync"
+        else:
+            user_problem = (
+                "This commercial page has a weak or missing search snippet, but Search Console is not connected "
+                "so SmartGEO cannot estimate click uplift yet."
+            )
+            validation_method = "Connect GSC, publish after review, then compare CTR and clicks for the affected page type."
+            kpi = "GSC CTR after Search Console connection"
         business_reason = (
             "Clear product/category snippets can improve how buyers understand the page in search results; "
             "the change stays review-only until real GSC impact is available."
         )
-        validation_method = "Connect GSC, publish after review, then compare CTR and clicks for the affected page type."
-        kpi = "GSC CTR after Search Console connection"
     elif action_type in {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"}:
         category = "snippet_quality_no_gsc"
         channel = "seo"
         outcome = "seo_clicks"
         grouping_scope = "template"
         title = "Improve search snippet clarity"
-        user_problem = "This page has a weak or missing search snippet, but GSC is not connected for measured impact."
+        if gsc_page_has_no_data:
+            user_problem = "This page has a weak or missing search snippet, but Search Console has no data for this page yet."
+            validation_method = "Publish after review, then wait for Search Console data before measuring CTR and clicks."
+            kpi = "GSC CTR once page data is available"
+        elif gsc_waiting_for_sync:
+            user_problem = "This page has a weak or missing search snippet, and SmartGEO is waiting for Search Console data to finish syncing."
+            validation_method = "Wait for Search Console sync, then compare CTR and clicks after review."
+            kpi = "GSC CTR after Search Console sync"
+        else:
+            user_problem = "This page has a weak or missing search snippet, but GSC is not connected for measured impact."
+            validation_method = "Connect GSC and compare CTR/clicks after the snippet change is reviewed."
+            kpi = "GSC CTR after Search Console connection"
         business_reason = "A clearer snippet can help users understand the page, but SmartGEO will not invent click uplift without GSC."
-        validation_method = "Connect GSC and compare CTR/clicks after the snippet change is reviewed."
-        kpi = "GSC CTR after Search Console connection"
     elif action_type == "ADD_ALT_TEXT":
         category = "image_alt_quality"
         channel = "technical"
@@ -728,6 +755,7 @@ def enrich_action_with_business_context(
     project_id: str,
     features: dict[str, Any] | None = None,
     gsc_metrics: dict[str, Any] | None = None,
+    search_console_status: str | None = None,
     geo_signals: dict[str, Any] | None = None,
     nlp_signals: dict[str, Any] | None = None,
     write_policy: dict[str, Any] | None = None,
@@ -737,6 +765,7 @@ def enrich_action_with_business_context(
         project_id=project_id,
         features=features,
         gsc_metrics=gsc_metrics,
+        search_console_status=search_console_status,
         geo_signals=geo_signals,
         nlp_signals=nlp_signals,
         write_policy=write_policy,
