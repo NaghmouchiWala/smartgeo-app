@@ -19,6 +19,8 @@ from app.services.actions import (
     enrich_actions_with_write_policy,
     list_actions_with_priority,
 )
+from app.services.action_quality import mark_action_needs_reaudit
+from app.services.audit_engine import ENGINE_VERSION
 from app.services.impact_summary_service import get_overview_measured_impact_state
 from app.services.mongo import get_db
 from app.services.search_visibility_service import get_overview_search_visibility_state
@@ -535,6 +537,7 @@ def get_project_overview_stats(
             "scheduled_actions": approved_summary["scheduled_actions"],
             "running_actions": approved_summary["running_actions"],
             "blocked_reaudit_actions": approved_summary["blocked_reaudit_actions"],
+            "blocked_quality_gate_actions": approved_summary["blocked_quality_gate_actions"],
             "manual_review_actions": approved_summary["manual_review_actions"],
         },
         "project_search_metrics": {
@@ -573,6 +576,7 @@ def _summarize_approved_publishability(
             "scheduled_actions": 0,
             "running_actions": 0,
             "blocked_reaudit_actions": 0,
+            "blocked_quality_gate_actions": 0,
             "manual_review_actions": 0,
         }
 
@@ -598,6 +602,7 @@ def _summarize_approved_publishability(
         "scheduled_actions": 0,
         "running_actions": 0,
         "blocked_reaudit_actions": 0,
+        "blocked_quality_gate_actions": 0,
         "manual_review_actions": 0,
     }
     for action in enriched_actions:
@@ -609,8 +614,11 @@ def _summarize_approved_publishability(
         if active_status == "APPLYING":
             summary["running_actions"] += 1
             continue
-        if bool(action.get("needs_reaudit")):
+        if _approved_action_needs_reaudit(action):
             summary["blocked_reaudit_actions"] += 1
+            continue
+        if _approved_action_quality_blocked(action):
+            summary["blocked_quality_gate_actions"] += 1
             continue
         policy = action.get("write_policy") or {}
         if bool(policy.get("safe")) and str(policy.get("mode") or "") != "manual_review":
@@ -618,6 +626,32 @@ def _summarize_approved_publishability(
             continue
         summary["manual_review_actions"] += 1
     return summary
+
+
+def _approved_action_needs_reaudit(action: dict[str, Any]) -> bool:
+    if bool(action.get("needs_reaudit")) or bool(action.get("stale_engine")):
+        return True
+    return mark_action_needs_reaudit(action, current_engine_version=ENGINE_VERSION)
+
+
+def _approved_action_quality_blocked(action: dict[str, Any]) -> bool:
+    quality_gate = action.get("quality_gate")
+    if isinstance(quality_gate, dict):
+        if quality_gate.get("visible") is False:
+            return True
+        if quality_gate.get("snapshot_reliable") is False:
+            return True
+        if quality_gate.get("payload_safe") is False:
+            return True
+        if quality_gate.get("publish_eligible") is False:
+            return True
+    if action.get("snapshot_reliable") is False:
+        return True
+    if action.get("payload_safe") is False:
+        return True
+    if action.get("publish_eligible") is False:
+        return True
+    return False
 
 
 def _latest_completed_scan_action_match(

@@ -79,6 +79,18 @@ export interface ActionPayload {
   jsonld?: Record<string, unknown>
 }
 
+export interface ActionQualityGate {
+  visible?: boolean
+  suppression_reason?: string | null
+  snapshot_reliable?: boolean
+  snapshot_score?: number
+  snapshot_reasons?: string
+  page_type_reliable?: boolean
+  payload_safe?: boolean
+  publish_eligible?: boolean
+  llm_validated?: boolean
+}
+
 export interface BusinessContext {
   version?: string
   channel?: "seo" | "geo" | "seo_geo" | "technical" | "commerce"
@@ -160,6 +172,7 @@ export interface DashboardAction {
   entity_coverage_gain?: number
   engine_version?: string
   needs_reaudit?: boolean
+  stale_engine?: boolean
   source_job_id?: string
   source_job_completed_at?: string
   source_scan_kind?: string
@@ -168,6 +181,10 @@ export interface DashboardAction {
   superseded_at?: string
   geo_score_context?: GeoScoreContext
   payload?: ActionPayload
+  quality_gate?: ActionQualityGate
+  snapshot_reliable?: boolean
+  payload_safe?: boolean
+  publish_eligible?: boolean
   write_policy?: WritePolicy
 }
 

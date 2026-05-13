@@ -188,6 +188,38 @@ describe("DashboardDeployTab", () => {
     })
   })
 
+  it("treats quality-gated approved actions as safety-blocked, not deployable", async () => {
+    fetchJSONMock.mockResolvedValue({
+      data: {
+        items: [
+          {
+            ...approvedAction("unsafe1", "https://example.com/blog/unsafe"),
+            quality_gate: {
+              visible: false,
+              suppression_reason: "unsafe_payload",
+              snapshot_reliable: true,
+              payload_safe: false,
+              publish_eligible: false,
+            },
+            write_policy: { mode: "auto_safe", safe: true },
+          },
+        ],
+        total: 1,
+      },
+      error: null,
+      status: 200,
+    })
+
+    render(<DashboardDeployTab projectId="project-1" refreshTrigger={0} />)
+
+    await screen.findByText("Approved changes")
+    await waitFor(() => {
+      expect(screen.getByText("No ready one-click publishing actions are available on the latest scan.")).toBeInTheDocument()
+      expect(screen.getByText("Blocked by safety checks")).toBeInTheDocument()
+      expect(screen.getByRole("button", { name: /review & publish/i })).toBeDisabled()
+    })
+  })
+
   it("loads scheduled executions across pages before computing ready actions", async () => {
     fetchJSONMock.mockResolvedValue({
       data: {

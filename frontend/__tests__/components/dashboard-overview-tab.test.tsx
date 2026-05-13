@@ -43,6 +43,9 @@ describe("DashboardOverviewTab", () => {
               applied_actions: 6,
               avg_priority_score: 67,
               ready_to_publish_actions: 2,
+              blocked_reaudit_actions: 1,
+              blocked_quality_gate_actions: 1,
+              manual_review_actions: 0,
             },
             traffic_trend: [],
             issues_by_type: [{ type: "UPDATE_TITLE", count: 8 }],
@@ -89,7 +92,7 @@ describe("DashboardOverviewTab", () => {
     )
 
     await waitFor(() => {
-      expect(document.body).toHaveTextContent("Eligible for one-click publish")
+      expect(document.body).toHaveTextContent("2 approved changes are blocked by safety or review checks")
       expect(document.body).toHaveTextContent("2")
     })
   })

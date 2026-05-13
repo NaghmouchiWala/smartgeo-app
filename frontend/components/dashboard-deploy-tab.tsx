@@ -57,6 +57,19 @@ const POTENTIALLY_DEPLOYABLE_ACTION_TYPES = new Set([
   "ADD_ALT_TEXT",
 ])
 
+function isReauditBlocked(action: DashboardAction) {
+  return Boolean(action.needs_reaudit || action.stale_engine)
+}
+
+function getQualitySafetyBlocker(action: DashboardAction) {
+  const gate = action.quality_gate
+  if (gate?.visible === false) return "Hidden by recommendation safety checks"
+  if (gate?.snapshot_reliable === false || action.snapshot_reliable === false) return "Page evidence is not reliable enough"
+  if (gate?.payload_safe === false || action.payload_safe === false) return "Generated change is not safe enough"
+  if (gate?.publish_eligible === false || action.publish_eligible === false) return "Review-only change"
+  return null
+}
+
 export function DashboardDeployTab({
   projectId,
   refreshTrigger = 0,
@@ -191,7 +204,10 @@ export function DashboardDeployTab({
 
   const isActionDeployable = useCallback(
     (action: DashboardAction) => {
-      if (action.needs_reaudit) {
+      if (isReauditBlocked(action)) {
+        return false
+      }
+      if (getQualitySafetyBlocker(action)) {
         return false
       }
       const policy = action.write_policy
@@ -231,7 +247,18 @@ export function DashboardDeployTab({
   const blockedReauditActions = useMemo(
     () =>
       approvedActions.filter(
-        (action) => action.needs_reaudit && !scheduledActionIds.has(action.id) && !runningActionIds.has(action.id),
+        (action) => isReauditBlocked(action) && !scheduledActionIds.has(action.id) && !runningActionIds.has(action.id),
+      ),
+    [approvedActions, runningActionIds, scheduledActionIds],
+  )
+  const blockedSafetyActions = useMemo(
+    () =>
+      approvedActions.filter(
+        (action) =>
+          Boolean(getQualitySafetyBlocker(action))
+          && !isReauditBlocked(action)
+          && !scheduledActionIds.has(action.id)
+          && !runningActionIds.has(action.id),
       ),
     [approvedActions, runningActionIds, scheduledActionIds],
   )
@@ -240,7 +267,8 @@ export function DashboardDeployTab({
       approvedActions.filter(
         (action) =>
           !isActionDeployable(action)
-          && !action.needs_reaudit
+          && !isReauditBlocked(action)
+          && !getQualitySafetyBlocker(action)
           && !scheduledActionIds.has(action.id)
           && !runningActionIds.has(action.id),
       ),
@@ -607,6 +635,15 @@ export function DashboardDeployTab({
                       <p className="text-sm font-medium text-foreground">Blocked by re-audit</p>
                       <p className="mt-1 text-xs text-muted-foreground">
                         {blockedReauditActions.length} approved action{blockedReauditActions.length !== 1 ? "s" : ""} are hidden from one-click publish because a newer scan superseded their audit context.
+                      </p>
+                    </div>
+                  ) : null}
+
+                  {blockedSafetyActions.length > 0 ? (
+                    <div className="rounded-lg border border-rose-200 bg-rose-50/40 p-4 dark:border-rose-900 dark:bg-rose-950/20">
+                      <p className="text-sm font-medium text-foreground">Blocked by safety checks</p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {blockedSafetyActions.length} approved action{blockedSafetyActions.length !== 1 ? "s are" : " is"} hidden from one-click publish because the page evidence, payload, or recommendation gate is not safe enough.
                       </p>
                     </div>
                   ) : null}

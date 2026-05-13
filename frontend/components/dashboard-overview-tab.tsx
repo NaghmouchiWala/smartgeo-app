@@ -65,6 +65,7 @@ interface OverviewStats {
     scheduled_actions?: number
     running_actions?: number
     blocked_reaudit_actions?: number
+    blocked_quality_gate_actions?: number
     manual_review_actions?: number
   }
   project_search_metrics?: {
@@ -82,6 +83,7 @@ interface OverviewStats {
     scheduled_actions?: number
     running_actions?: number
     blocked_reaudit_actions?: number
+    blocked_quality_gate_actions?: number
     manual_review_actions?: number
   }
   traffic_trend: Array<{
@@ -186,6 +188,10 @@ export function DashboardOverviewTab({
   const approvedCount = recommendationMetrics?.approved_actions ?? 0
   const appliedCount = recommendationMetrics?.applied_actions ?? 0
   const readyToPublishCount = recommendationMetrics?.ready_to_publish_actions ?? approvedCount
+  const blockedPublishCount =
+    (recommendationMetrics?.blocked_reaudit_actions ?? 0)
+    + (recommendationMetrics?.blocked_quality_gate_actions ?? 0)
+    + (recommendationMetrics?.manual_review_actions ?? 0)
   const allActionsCount = proposedCount + approvedCount + appliedCount
   const avgPriority = recommendationMetrics?.avg_priority_score ?? 0
   const totalClicks = projectSearchMetrics?.total_clicks ?? 0
@@ -375,7 +381,7 @@ export function DashboardOverviewTab({
                         <Info className="h-3.5 w-3.5 cursor-help text-muted-foreground/50 hover:text-muted-foreground" />
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p className="w-56 text-xs">Approved recommendations that are currently eligible for one-click publish. Manual-review, re-audit, scheduled, and in-progress items are excluded.</p>
+                        <p className="w-56 text-xs">Approved recommendations that are currently eligible for one-click publish. Manual review, safety checks, re-audit, scheduled, and in-progress items are excluded.</p>
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
@@ -384,7 +390,11 @@ export function DashboardOverviewTab({
               </CardHeader>
               <CardContent>
                 <div className="text-3xl font-bold font-data">{readyToPublishCount}</div>
-                <p className="text-xs text-muted-foreground">Eligible for one-click publish</p>
+                <p className="text-xs text-muted-foreground">
+                  {blockedPublishCount > 0
+                    ? `${blockedPublishCount} approved change${blockedPublishCount !== 1 ? "s are" : " is"} blocked by safety or review checks`
+                    : "Eligible for one-click publish"}
+                </p>
               </CardContent>
             </Card>
 

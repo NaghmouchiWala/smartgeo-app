@@ -106,6 +106,7 @@ def test_get_project_overview_stats_uses_small_prioritized_slices(monkeypatch):
             "scheduled_actions": 0,
             "running_actions": 0,
             "blocked_reaudit_actions": 0,
+            "blocked_quality_gate_actions": 0,
             "manual_review_actions": 0,
         },
     )
@@ -178,6 +179,12 @@ def test_summarize_approved_publishability_excludes_manual_reaudit_and_active(mo
             assert query["status"] == dashboard_svc.STATUS_APPROVED
             return [
                 {"_id": "ready-1", "project_id": "p1", "status": dashboard_svc.STATUS_APPROVED},
+                {
+                    "_id": "quality-1",
+                    "project_id": "p1",
+                    "status": dashboard_svc.STATUS_APPROVED,
+                    "quality_gate": {"visible": False, "suppression_reason": "unsafe_payload"},
+                },
                 {"_id": "manual-1", "project_id": "p1", "status": dashboard_svc.STATUS_APPROVED},
                 {"_id": "reaudit-1", "project_id": "p1", "status": dashboard_svc.STATUS_APPROVED},
                 {"_id": "scheduled-1", "project_id": "p1", "status": dashboard_svc.STATUS_APPROVED},
@@ -195,6 +202,7 @@ def test_summarize_approved_publishability_excludes_manual_reaudit_and_active(mo
         policies = {
             "ready-1": {"mode": "auto_safe", "safe": True},
             "manual-1": {"mode": "manual_review", "safe": False},
+            "quality-1": {"mode": "auto_safe", "safe": True},
             "reaudit-1": {"mode": "auto_safe", "safe": True},
             "scheduled-1": {"mode": "auto_safe", "safe": True},
             "running-1": {"mode": "auto_safe", "safe": True},
@@ -205,8 +213,10 @@ def test_summarize_approved_publishability_excludes_manual_reaudit_and_active(mo
             enriched.append(
                 {
                     "id": item_id,
+                    "quality_gate": item.get("quality_gate"),
                     "write_policy": policies[item_id],
                     "needs_reaudit": item_id == "reaudit-1",
+                    "engine_version": dashboard_svc.ENGINE_VERSION,
                 }
             )
         return enriched
@@ -225,6 +235,7 @@ def test_summarize_approved_publishability_excludes_manual_reaudit_and_active(mo
         "scheduled_actions": 1,
         "running_actions": 1,
         "blocked_reaudit_actions": 1,
+        "blocked_quality_gate_actions": 1,
         "manual_review_actions": 1,
     }
 
