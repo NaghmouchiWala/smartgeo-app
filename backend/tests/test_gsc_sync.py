@@ -136,10 +136,65 @@ def test_gsc_sync_matches_when_gsc_url_contains_query_params(test_env, monkeypat
     assert result["pages_updated"] == 1
     assert result["unmatched_urls"] == []
 
-    history = db["gsc_metrics_history"].find_one({"project_id": project_id, "page_id": page_id, "date": "2026-01-20"})
+    history = db["gsc_metrics_history"].find_one(
+        {"project_id": project_id, "page_id": page_id, "date": "2026-01-20"}
+    )
     assert history is not None
     assert history["clicks"] == 3.0
     assert history["impressions"] == 30.0
+
+
+def test_gsc_sync_matches_non_root_trailing_slash_variants(test_env, monkeypatch):
+    close_client()
+    db = get_db()
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    _insert_page(db=db, project_id=project_id, page_id=page_id, url="https://example.com/category/product")
+
+    rows = [
+        {
+            "keys": ["https://example.com/category/product/", "2026-01-20"],
+            "clicks": 8,
+            "impressions": 80,
+            "position": 3.0,
+        }
+    ]
+
+    def _fake_query(**kwargs):
+        chunk_start = kwargs["start_date"]
+        chunk_end = kwargs["end_date"]
+        start_row = int(kwargs.get("start_row") or 0)
+        matching = [
+            row
+            for row in rows
+            if chunk_start <= date.fromisoformat(row["keys"][1]) <= chunk_end
+        ]
+        return matching if start_row == 0 else []
+
+    monkeypatch.setattr("app.services.gsc_sync.query_gsc_rows", _fake_query)
+
+    result = sync_gsc_metrics_for_project(
+        project_id=project_id,
+        access_token="access-token",
+        refresh_token="refresh-token",
+        token_expiry=None,
+        scopes=["scope-a"],
+        property_url="https://example.com/",
+        start_date=date(2026, 1, 1),
+        end_date=date(2026, 1, 31),
+        row_limit=1000,
+        db=db,
+    )
+
+    assert result["rows_fetched"] == 1
+    assert result["pages_matched"] == 1
+    assert result["pages_updated"] == 1
+    assert result["unmatched_urls"] == []
+
+    history = db["gsc_metrics_history"].find_one({"project_id": project_id, "page_id": page_id, "date": "2026-01-20"})
+    assert history is not None
+    assert history["clicks"] == 8.0
+    assert history["impressions"] == 80.0
 
 
 def test_gsc_sync_chunks_dates_and_paginates_rows(test_env, monkeypatch):

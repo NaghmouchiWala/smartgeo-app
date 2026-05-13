@@ -76,6 +76,32 @@ def _strip_query_and_fragment(url: str) -> str:
     return urlunparse((parsed.scheme, parsed.netloc, parsed.path, parsed.params, "", ""))
 
 
+def _without_non_root_trailing_slash(url: str) -> str:
+    parsed = urlparse(url)
+    if parsed.path and parsed.path != "/" and parsed.path.endswith("/"):
+        return urlunparse(
+            (parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), parsed.params, parsed.query, parsed.fragment)
+        )
+    return url
+
+
+def _url_match_keys(url: str) -> list[str]:
+    normalized = normalize_url(url)
+    candidates = [
+        normalized,
+        _strip_query_and_fragment(normalized),
+        _without_non_root_trailing_slash(normalized),
+        _without_non_root_trailing_slash(_strip_query_and_fragment(normalized)),
+    ]
+    keys: list[str] = []
+    seen: set[str] = set()
+    for candidate in candidates:
+        if candidate and candidate not in seen:
+            seen.add(candidate)
+            keys.append(candidate)
+    return keys
+
+
 def _project_pages_url_map(*, project_id: str, db: Optional[Database] = None) -> dict[str, dict[str, str]]:
     page_map: dict[str, dict[str, str]] = {}
     for doc in _db(db)["pages"].find({"project_id": project_id}, {"_id": 1, "url": 1}):
@@ -83,9 +109,8 @@ def _project_pages_url_map(*, project_id: str, db: Optional[Database] = None) ->
         if not raw_url:
             continue
         page_info = {"page_id": str(doc["_id"]), "url": raw_url}
-        normalized = normalize_url(raw_url)
-        page_map.setdefault(normalized, page_info)
-        page_map.setdefault(_strip_query_and_fragment(normalized), page_info)
+        for match_key in _url_match_keys(raw_url):
+            page_map.setdefault(match_key, page_info)
     return page_map
 
 
@@ -176,8 +201,9 @@ def sync_gsc_metrics_for_project(
             page_url, metrics_day, clicks, impressions, position = _parse_row_metrics(row)
             if not page_url or metrics_day is None:
                 continue
-            normalized = normalize_url(str(page_url))
-            page_info = page_map.get(normalized) or page_map.get(_strip_query_and_fragment(normalized))
+            match_keys = _url_match_keys(str(page_url))
+            normalized = match_keys[0]
+            page_info = next((page_map[key] for key in match_keys if key in page_map), None)
             if page_info is None:
                 unmatched_urls.add(normalized)
                 continue
