@@ -193,10 +193,15 @@ const QUALITY_REASON_LABELS: Record<string, string> = {
   search_console_sync_pending: "Waiting for Search Console data",
   no_search_console_data_for_page: "No Search Console data for this page yet",
   low_impressions: "Not enough search data to measure",
+  unsafe_payload: "Hidden because the proposed change was not safe enough",
+  url_or_utility_suppressed: "Hidden because the page is not useful for review",
+  title_would_drop_protected_tokens: "Hidden because the title could lose important terms",
+  template_not_actionable: "Hidden because the group was not specific enough",
+  duplicate_or_low_value: "Hidden because it was duplicate or low value",
 }
 
 function qualityReasonLabel(reason: string): string {
-  return QUALITY_REASON_LABELS[reason] ?? reason.replaceAll("_", " ")
+  return QUALITY_REASON_LABELS[reason] ?? "Hidden by safety checks"
 }
 
 function CrawlQualityPanel({

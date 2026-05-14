@@ -45,7 +45,7 @@ STATE_LABELS = {
     URL_STATE_GEO_SCORED: "Scored",
     URL_STATE_GEO_ACTIONED: "AI fixes checked",
     URL_STATE_AUDITED: "Audited",
-    URL_STATE_ACTIONED: "Fixes ready",
+    URL_STATE_ACTIONED: "Review complete",
     URL_STATE_FAILED: "Failed",
     URL_STATE_SKIPPED: "Skipped",
     URL_STATE_PENDING_COLLECTOR: "Waiting for protected-page access",

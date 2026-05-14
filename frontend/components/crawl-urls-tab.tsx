@@ -33,7 +33,7 @@ const URL_STATE_LABELS: Record<UrlState, string> = {
   FETCHED: "Loaded",
   EXTRACTED: "Content read",
   AUDITED: "Audited",
-  ACTIONED: "Fixes ready",
+  ACTIONED: "Review complete",
   FAILED: "Failed",
   SKIPPED: "Skipped",
 }
