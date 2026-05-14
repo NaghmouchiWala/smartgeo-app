@@ -850,12 +850,17 @@ def list_actions_with_priority(
     try:
         gsc_connection = database["google_connections"].find_one(
             {"project_id": project_id},
-            {"_id": 0, "status": 1, "gsc_property_url": 1, "last_sync_at": 1, "last_sync_error": 1, "sync_in_progress": 1},
+            {"_id": 0, "status": 1, "gsc_property_url": 1, "last_sync_at": 1, "sync_error": 1, "sync_in_progress": 1},
         ) or {}
     except Exception:
         gsc_connection = {}
-    gsc_connected = bool(gsc_connection.get("gsc_property_url")) and str(gsc_connection.get("status") or "") == "CONNECTED"
-    gsc_synced = gsc_connected and bool(gsc_connection.get("last_sync_at")) and not bool(gsc_connection.get("last_sync_error"))
+    gsc_status = str(gsc_connection.get("status") or "")
+    gsc_connected = bool(gsc_connection.get("gsc_property_url")) and gsc_status not in {
+        "NOT_CONNECTED",
+        "REVOKED",
+        "EXPIRED",
+    }
+    gsc_synced = gsc_connected and bool(gsc_connection.get("last_sync_at"))
 
     features_map: dict[str, dict[str, Any]] = {}
     if page_ids:

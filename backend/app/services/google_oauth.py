@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any
 
 from app.services.utils import get_logger
@@ -82,6 +82,7 @@ def _build_credentials(
 ):
     _, Credentials, _ = _require_google_libs()
     config = _oauth_client_config()
+    expiry = _google_credentials_expiry(token_expiry)
     return Credentials(
         token=access_token,
         refresh_token=refresh_token,
@@ -89,8 +90,16 @@ def _build_credentials(
         client_id=config["web"]["client_id"],
         client_secret=config["web"]["client_secret"],
         scopes=scopes or SCOPES,
-        expiry=token_expiry,
+        expiry=expiry,
     )
+
+
+def _google_credentials_expiry(token_expiry: datetime | None) -> datetime | None:
+    if token_expiry is None:
+        return None
+    if token_expiry.tzinfo is None:
+        return token_expiry
+    return token_expiry.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def list_gsc_properties(

@@ -61,3 +61,12 @@ def test_exchange_code_for_tokens_returns_expected_payload(monkeypatch):
     assert payload["access_token"] == "access-token"
     assert payload["refresh_token"] == "refresh-token"
     assert payload["scopes"] == ["scope-a"]
+
+
+def test_google_credentials_expiry_uses_google_auth_naive_utc():
+    aware_expiry = datetime(2026, 5, 14, 12, 30, tzinfo=timezone.utc)
+
+    normalized = google_oauth._google_credentials_expiry(aware_expiry)
+
+    assert normalized == datetime(2026, 5, 14, 12, 30)
+    assert normalized.tzinfo is None

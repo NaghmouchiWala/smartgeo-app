@@ -391,6 +391,48 @@ def test_project_prioritized_actions_support_search_sort_and_pagination(client):
     assert paged_payload["items"][0]["url"] == "https://example.search/category/headphones"
 
 
+def test_prioritized_actions_treat_synced_gsc_error_as_connected_page_no_data(client):
+    token = _signup(client, name="GSC Connected", email="dashboard_gsc_connected@example.com", password="password123")
+    project_id = _create_project(client, token=token, name="Dash GSC", base_url="https://example.gsc")
+    page_id = str(ObjectId())
+    now = datetime.now(timezone.utc)
+    _insert_prioritized_action(
+        project_id=project_id,
+        page_id=page_id,
+        url="https://example.gsc/product/widget",
+        status="PROPOSED",
+        updated_at=now,
+        action_type="UPDATE_META_DESCRIPTION",
+        problem_summary="Meta description is missing",
+        value_summary="Add a page-specific meta description",
+    )
+    get_db()["google_connections"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "user_id": str(ObjectId()),
+            "gsc_property_url": "sc-domain:example.gsc",
+            "status": "ERROR",
+            "sync_error": "Last sync failed",
+            "last_sync_at": now,
+            "sync_in_progress": False,
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+
+    res = client.get(
+        f"/projects/{project_id}/actions/prioritized",
+        headers=_auth_headers(token),
+        params={"status": "PROPOSED", "limit": 10, "offset": 0},
+    )
+
+    assert res.status_code == 200, res.text
+    item = res.json()["items"][0]
+    assert item["search_console_status"] == "synced_no_page_data"
+    assert item["search_console_message"] == "No Search Console data for this page yet"
+
+
 def test_project_dashboard_endpoints_are_isolated(client):
     token_a = _signup(client, name="Dashboard C", email="dashboard_c@example.com", password="password123")
     token_b = _signup(client, name="Dashboard D", email="dashboard_d@example.com", password="password123")

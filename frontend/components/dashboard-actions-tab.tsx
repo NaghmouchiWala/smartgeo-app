@@ -508,9 +508,9 @@ export function DashboardActionsTab({
         <div className="flex items-center justify-between rounded-lg border border-primary/20 bg-primary/5 px-4 py-3">
           <p className="text-sm text-foreground">
             <span className="font-data tabular-nums font-semibold">{proposedCount}</span>{" "}
-            action{proposedCount !== 1 ? "s" : ""} pending review
+            action{proposedCount !== 1 ? "s" : ""} ready for bulk review
             {proposedCountIsLimited ? " loaded for bulk review" : ""}
-            <span className="text-muted-foreground"> &middot; review one concrete fix type at a time</span>
+            <span className="text-muted-foreground"> - grouped batches keep one concrete fix type at a time</span>
           </p>
         </div>
       )}
