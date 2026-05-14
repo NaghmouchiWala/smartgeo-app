@@ -306,7 +306,7 @@ async def test_fallback_playwright_on_thin_html(monkeypatch):
     monkeypatch.setattr(crawl_fetcher, "ENABLE_HYBRID_FETCH", True)
 
     # Stub Playwright to return rendered content
-    async def fake_pw_fetch(url, *, timeout_ms=None, allowed_hosts=None, allow_subdomains=False):
+    async def fake_pw_fetch(url, *, timeout_ms=None, queue_timeout_ms=None, allowed_hosts=None, allow_subdomains=False):
         return (200, rendered_html)
 
     monkeypatch.setattr(_pw_fetcher_mod, "is_available", lambda: True)
@@ -324,6 +324,55 @@ async def test_fallback_playwright_on_thin_html(monkeypatch):
     assert result.state == "FETCHED"
     assert result.fetch_backend == "playwright"
     assert "<h1>Rendered Content</h1>" in (result.html or "")
+
+
+@pytest.mark.anyio
+async def test_render_priority_controls_playwright_queue_budget(monkeypatch):
+    thin_html = "<html><body><div id='root'></div></body></html>"
+    rendered_html = (
+        "<html><head><title>Product</title></head>"
+        "<body><main><h1>Rendered Product</h1></main></body></html>"
+    )
+    rendered_html += " " * max(0, THIN_HTML_MIN_BYTES - len(rendered_html) + 100)
+
+    class StubClient:
+        def stream(self, method, url, **kw):
+            return _StaticResponseContextManager(
+                httpx.Response(
+                    200,
+                    request=httpx.Request(method, url),
+                    headers={"content-type": "text/html; charset=utf-8"},
+                    content=thin_html.encode(),
+                )
+            )
+
+        async def aclose(self):
+            pass
+
+    captured: dict[str, int | None] = {}
+
+    async def fake_pw_fetch(url, *, timeout_ms=None, queue_timeout_ms=None, allowed_hosts=None, allow_subdomains=False):
+        captured["queue_timeout_ms"] = queue_timeout_ms
+        return (200, rendered_html)
+
+    monkeypatch.setattr(crawl_fetcher, "ENABLE_HYBRID_FETCH", True)
+    monkeypatch.setattr(crawl_fetcher, "RENDER_HIGH_QUEUE_TIMEOUT_MS", 1234)
+    monkeypatch.setattr(crawl_fetcher, "RENDER_QUEUE_TIMEOUT_MS_BY_PRIORITY", {"high": 1234, "normal": 3000, "low": 750})
+    monkeypatch.setattr(_pw_fetcher_mod, "is_available", lambda: True)
+    monkeypatch.setattr(_pw_fetcher_mod, "fetch", fake_pw_fetch)
+
+    fetcher = _build_fetcher(monkeypatch, StubClient())
+
+    result = await fetcher.fetch_page(
+        url="https://shop.test/produit/laptop/",
+        allowed_hosts={"shop.test"},
+        allow_subdomains=False,
+        respect_robots=False,
+        render_priority="high",
+    )
+
+    assert result.fetch_backend == "playwright"
+    assert captured["queue_timeout_ms"] == 1234
 
 
 @pytest.mark.anyio
@@ -477,7 +526,7 @@ async def test_playwright_queue_timeout_uses_render_budget_error(monkeypatch):
     monkeypatch.setattr(crawl_fetcher, "ENABLE_HYBRID_FETCH", True)
     monkeypatch.setattr(_pw_fetcher_mod, "is_available", lambda: True)
 
-    async def pw_queue_timeout(url, *, timeout_ms=None, allowed_hosts=None, allow_subdomains=False):
+    async def pw_queue_timeout(url, *, timeout_ms=None, queue_timeout_ms=None, allowed_hosts=None, allow_subdomains=False):
         _pw_fetcher_mod._last_render_skip_reason.set(_pw_fetcher_mod.RENDER_SKIP_QUEUE_TIMEOUT)
         return (0, "")
 
@@ -533,7 +582,7 @@ async def test_full_cascade_403_then_thin_then_playwright(monkeypatch):
     monkeypatch.setattr(_curl_fetcher_mod, "fetch", curl_returns_thin)
 
     # Playwright renders the full page
-    async def pw_renders(url, *, timeout_ms=None, allowed_hosts=None, allow_subdomains=False):
+    async def pw_renders(url, *, timeout_ms=None, queue_timeout_ms=None, allowed_hosts=None, allow_subdomains=False):
         return (200, rendered_html)
 
     monkeypatch.setattr(_pw_fetcher_mod, "is_available", lambda: True)
@@ -718,7 +767,7 @@ async def test_playwright_transient_error_does_not_disable(monkeypatch):
     monkeypatch.setattr(pw_mod, "_chromium_broken", False)
 
     # First call: Playwright raises a transient timeout error
-    async def pw_timeout(url, *, timeout_ms=None):
+    async def pw_timeout(url, *, timeout_ms=None, queue_timeout_ms=None):
         raise TimeoutError("Navigation timeout exceeded")
 
     monkeypatch.setattr(pw_mod, "fetch", pw_timeout)

@@ -155,6 +155,40 @@ def _prompt_test_timeout_fail_limit() -> int:
 PROMPT_TEST_TIMEOUT_FAIL_LIMIT = _prompt_test_timeout_fail_limit()
 
 
+def _render_priority_for_url_doc(doc: dict[str, Any]) -> str:
+    url = str(doc.get("url_normalized") or doc.get("url") or "")
+    parsed = urlparse(url)
+    path = (parsed.path or "/").lower()
+    try:
+        depth = int(doc.get("depth") or 0)
+    except (TypeError, ValueError):
+        depth = 0
+    try:
+        queue_priority = int(doc.get("priority") or 0)
+    except (TypeError, ValueError):
+        queue_priority = 0
+
+    if depth == 0 or queue_priority >= 100:
+        return "high"
+    commerce_markers = (
+        "/product",
+        "/produit",
+        "/products",
+        "/category",
+        "/categorie",
+        "/categorie-produit",
+        "/collections",
+        "/shop",
+        "/boutique",
+    )
+    if any(marker in path for marker in commerce_markers) and not parsed.query:
+        return "high"
+    low_value_markers = ("/tag/", "/tags/", "/author/", "/feed", "/search")
+    if parsed.query or any(marker in path for marker in low_value_markers):
+        return "low"
+    return "normal"
+
+
 def _nlp_stage_timeout_seconds() -> float:
     raw = os.getenv("CRAWL_NLP_STAGE_TIMEOUT_SECONDS", "45").strip()
     try:
@@ -945,6 +979,7 @@ async def _url_worker_loop(
             allowed_hosts=allowed_hosts,
             allow_subdomains=allow_subdomains,
             respect_robots=respect_robots,
+            render_priority=_render_priority_for_url_doc(doc),
         )
 
         if is_cancel_requested(job_id=job_id):

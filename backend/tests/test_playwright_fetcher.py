@@ -48,9 +48,8 @@ def test_fetch_records_queue_timeout_skip_reason(monkeypatch):
         monkeypatch.setattr(playwright_fetcher, "_semaphore", semaphore)
         monkeypatch.setattr(playwright_fetcher, "_playwright_available", True)
         monkeypatch.setattr(playwright_fetcher, "_chromium_broken", False)
-        monkeypatch.setattr(playwright_fetcher, "PW_QUEUE_TIMEOUT_MS", 1)
 
-        status, html = await playwright_fetcher.fetch("https://example.com/")
+        status, html = await playwright_fetcher.fetch("https://example.com/", queue_timeout_ms=1)
 
         assert (status, html) == (0, "")
         assert playwright_fetcher.get_last_render_skip_reason() == playwright_fetcher.RENDER_SKIP_QUEUE_TIMEOUT

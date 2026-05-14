@@ -66,11 +66,27 @@ STATUS_RETRY_BACKOFF_MAX_SECONDS = max(0.0, float(os.getenv("CRAWL_STATUS_RETRY_
 # ── Thin-HTML detection thresholds ──────────────────────────────
 THIN_HTML_MIN_BYTES = int(os.getenv("THIN_HTML_MIN_BYTES", "2048"))
 _THIN_HTML_MARKERS = {"<title", "<main", "<article", "<h1"}
+RENDER_PRIORITY_HIGH = "high"
+RENDER_PRIORITY_NORMAL = "normal"
+RENDER_PRIORITY_LOW = "low"
+RENDER_HIGH_QUEUE_TIMEOUT_MS = int(os.getenv("CRAWL_RENDER_HIGH_QUEUE_TIMEOUT_MS", "6000"))
+RENDER_NORMAL_QUEUE_TIMEOUT_MS = int(os.getenv("CRAWL_RENDER_NORMAL_QUEUE_TIMEOUT_MS", str(_playwright_fetcher.PW_QUEUE_TIMEOUT_MS)))
+RENDER_LOW_QUEUE_TIMEOUT_MS = int(os.getenv("CRAWL_RENDER_LOW_QUEUE_TIMEOUT_MS", "750"))
+RENDER_QUEUE_TIMEOUT_MS_BY_PRIORITY = {
+    RENDER_PRIORITY_HIGH: RENDER_HIGH_QUEUE_TIMEOUT_MS,
+    RENDER_PRIORITY_NORMAL: RENDER_NORMAL_QUEUE_TIMEOUT_MS,
+    RENDER_PRIORITY_LOW: RENDER_LOW_QUEUE_TIMEOUT_MS,
+}
 
 # ── Explicit error codes for hybrid fetch ───────────────────────
 BLOCKED_BY_WAF = "BLOCKED_BY_WAF"
 JS_RENDER_REQUIRED = "JS_RENDER_REQUIRED"
 JS_RENDER_BUDGET_EXHAUSTED = "JS_RENDER_BUDGET_EXHAUSTED"
+
+
+def _render_queue_timeout_ms(render_priority: str | None) -> int:
+    priority = str(render_priority or RENDER_PRIORITY_NORMAL).lower()
+    return RENDER_QUEUE_TIMEOUT_MS_BY_PRIORITY.get(priority, RENDER_NORMAL_QUEUE_TIMEOUT_MS)
 
 
 def _is_thin_html(html: str) -> bool:
@@ -259,6 +275,7 @@ class CrawlFetcher:
         allowed_hosts: set[str],
         allow_subdomains: bool,
         respect_robots: bool,
+        render_priority: str | None = None,
     ) -> FetchResult:
         """Smart fetch cascade: httpx → curl_cffi → Playwright.
 
@@ -396,6 +413,7 @@ class CrawlFetcher:
                 try:
                     pw_status, pw_html = await _playwright_fetcher.fetch(
                         result.url_fetched,
+                        queue_timeout_ms=_render_queue_timeout_ms(render_priority),
                         allowed_hosts=allowed_hosts,
                         allow_subdomains=allow_subdomains,
                     )

@@ -79,6 +79,7 @@ async def fetch(
     url: str,
     *,
     timeout_ms: int | None = None,
+    queue_timeout_ms: int | None = None,
     allowed_hosts: set[str] | None = None,
     allow_subdomains: bool = False,
 ) -> tuple[int, str]:
@@ -99,12 +100,13 @@ async def fetch(
         logger.warning("playwright not available — returning empty result")
         return 0, ""
 
-    if not await _acquire_render_slot(PW_QUEUE_TIMEOUT_MS):
+    effective_queue_timeout = queue_timeout_ms if queue_timeout_ms is not None else PW_QUEUE_TIMEOUT_MS
+    if not await _acquire_render_slot(effective_queue_timeout):
         _last_render_skip_reason.set(RENDER_SKIP_QUEUE_TIMEOUT)
         logger.warning(
             "All %d Playwright slots busy after %dms wait — skipping JS render for %s",
             MAX_CONCURRENT_BROWSERS,
-            PW_QUEUE_TIMEOUT_MS,
+            effective_queue_timeout,
             url,
         )
         return 0, ""
