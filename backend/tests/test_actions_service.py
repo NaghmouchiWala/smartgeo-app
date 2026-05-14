@@ -495,5 +495,5 @@ def test_build_prioritized_action_groups_payload_groups_legacy_actions_under_tem
 
     assert seen == [None]
     assert payload["group_by"] == "business_outcome"
-    assert payload["groups"][0]["group_label"] == "Fix template-level issues"
+    assert payload["groups"][0]["group_label"] == "Review page quality fixes"
     assert payload["groups"][0]["proposed_action_ids"] == ["legacy-action"]

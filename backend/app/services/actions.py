@@ -1898,7 +1898,7 @@ def _business_outcome_label(outcome: str) -> str:
         "internal_linking": "Strengthen internal linking",
         "ai_citation_readiness": "Improve AI citation readiness",
         "structured_data_quality": "Fix structured data quality",
-        "template_impact": "Fix template-level issues",
+        "template_impact": "Review page quality fixes",
     }
     return labels.get(outcome, outcome.replace("_", " ").title())
 
