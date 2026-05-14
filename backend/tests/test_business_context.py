@@ -210,6 +210,35 @@ def test_alt_text_actions_get_image_accessibility_context():
     assert context["impact"]["kpi"] == "Images with descriptive alt text"
 
 
+def test_technical_foundation_actions_get_specific_context():
+    action = {
+        "type": "SET_HTML_LANG",
+        "url": "https://example.com/products/test-product",
+        "payload": {"current": "", "proposed": "fr"},
+        "page_type": "product",
+        "quality_gate": {
+            "visible": True,
+            "snapshot_reliable": True,
+            "page_type_reliable": True,
+            "payload_safe": True,
+            "publish_eligible": True,
+        },
+    }
+
+    enriched = enrich_action_with_business_context(
+        action=action,
+        project_id="project",
+        features=_features(),
+    )
+
+    context = enriched["business_context"]
+    assert context["category"] == "technical_page_foundation"
+    assert context["outcome"] == "technical_foundation"
+    assert context["grouping_scope"] == "template"
+    assert context["title"] == "Fix technical page basics"
+    assert context["impact"]["kpi"] == "Technical checks resolved after re-audit"
+
+
 def test_product_schema_quality_never_invents_hidden_product_data():
     actions = generate_business_opportunity_actions(
         project_id="project",

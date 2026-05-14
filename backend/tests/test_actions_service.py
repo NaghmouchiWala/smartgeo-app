@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from app.services.actions import (
     _PRIORITY_SCORE_WINDOW_MAX,
+    _action_group_key,
     _build_prioritized_query,
     _business_outcome_group_expression,
     _merge_business_outcome_filter,
@@ -72,10 +73,12 @@ def test_business_outcome_grouping_uses_business_context_as_source_of_truth():
 
     assert expression["$cond"]["then"] == {"$ifNull": ["$business_context.outcome", ""]}
     assert {"$ne": [{"$ifNull": ["$business_context.outcome", ""]}, ""]} in expression["$cond"]["if"]["$and"]
+    assert {"$ne": [{"$ifNull": ["$business_context.outcome", ""]}, "template_impact"]} in expression["$cond"]["if"]["$and"]
     branches = expression["$cond"]["else"]["$switch"]["branches"]
     assert any(branch["then"] == "product_category_growth" for branch in branches)
     assert any(branch["then"] == "image_accessibility" for branch in branches)
     assert any(branch["then"] == "internal_linking" for branch in branches)
+    assert any(branch["then"] == "technical_foundation" for branch in branches)
     assert expression["$cond"]["else"]["$switch"]["default"] == "template_impact"
 
 
@@ -144,6 +147,49 @@ def test_business_outcome_filter_includes_derived_image_alt_actions():
             ]
         }
     ]
+
+
+def test_business_outcome_filter_includes_derived_technical_foundation_actions():
+    query = {"project_id": "project-1"}
+
+    _merge_business_outcome_filter(query, "technical_foundation")
+
+    assert query["$and"] == [
+        {
+            "$or": [
+                {"business_context.outcome": "technical_foundation"},
+                {"type": {"$in": ["SET_HTML_LANG", "SET_VIEWPORT", "SET_CANONICAL", "ADD_H1"]}},
+            ]
+        }
+    ]
+
+
+def test_template_impact_filter_excludes_derived_technical_foundation_actions():
+    query = {"project_id": "project-1"}
+
+    _merge_business_outcome_filter(query, "template_impact")
+
+    assert query["$and"] == [
+        {
+            "$or": [
+                {
+                    "business_context.outcome": "template_impact",
+                    "type": {"$nin": ["SET_HTML_LANG", "SET_VIEWPORT", "SET_CANONICAL", "ADD_H1"]},
+                },
+                {"business_context.outcome": {"$exists": False}},
+            ]
+        }
+    ]
+
+
+def test_business_outcome_preview_key_derives_legacy_technical_foundation_actions():
+    assert (
+        _action_group_key(
+            {"type": "SET_HTML_LANG", "business_context": {"outcome": "template_impact"}},
+            "business_outcome",
+        )
+        == "technical_foundation"
+    )
 
 
 def test_template_grouping_prefers_stable_template_group_key():
@@ -457,7 +503,10 @@ def test_build_prioritized_action_groups_payload_groups_legacy_actions_under_tem
             return [{"_id": "template_impact", "total": 1, "proposed_count": 1}]
 
         def find(self, query, _projection=None):
-            assert query["$and"][0]["$or"][0] == {"business_context.outcome": "template_impact"}
+            assert query["$and"][0]["$or"][0] == {
+                "business_context.outcome": "template_impact",
+                "type": {"$nin": ["SET_HTML_LANG", "SET_VIEWPORT", "SET_CANONICAL", "ADD_H1"]},
+            }
             return _FakeCursor([{"_id": "legacy-action"}])
 
     seen: list[str | None] = []

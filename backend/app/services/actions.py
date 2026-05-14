@@ -43,6 +43,7 @@ _PRIORITY_SCORE_WINDOW_MULTIPLIER = 4
 _PRIORITY_SCORE_WINDOW_MIN = 200
 _PRIORITY_SCORE_WINDOW_MAX = 1000
 _COMMERCE_URL_RE = r"/(?:produit|product|products|categorie-produit|category|categories|collection|collections|shop)(?:/|$)"
+_TECHNICAL_FOUNDATION_ACTIONS = ["SET_HTML_LANG", "SET_VIEWPORT", "SET_CANONICAL", "ADD_H1"]
 _TEMPLATE_GENERIC_SEGMENTS = {
     "categorie",
     "categorie-produit",
@@ -1518,6 +1519,10 @@ def _business_outcome_group_expression() -> dict[str, Any]:
                     "case": {"$in": ["$type", ["CRAWL_ACCESS_BLOCKER", "AI_BOT_ACCESS_POLICY"]]},
                     "then": "crawl_indexing",
                 },
+                {
+                    "case": {"$in": ["$type", _TECHNICAL_FOUNDATION_ACTIONS]},
+                    "then": "technical_foundation",
+                },
             ],
             "default": "template_impact",
         }
@@ -1551,6 +1556,10 @@ def _business_category_group_expression() -> dict[str, Any]:
                 {
                     "case": {"$in": ["$type", ["PRODUCT_SCHEMA_QUALITY", "ADD_STRUCTURED_DATA", "ADD_FAQ_SCHEMA"]]},
                     "then": "structured_data_quality",
+                },
+                {
+                    "case": {"$in": ["$type", _TECHNICAL_FOUNDATION_ACTIONS]},
+                    "then": "technical_page_foundation",
                 },
             ],
             "default": "technical_improvement",
@@ -1818,13 +1827,21 @@ def _action_group_key(action: dict[str, Any], group_by: str) -> str:
             or ""
         )
     business = action.get("business_context") if isinstance(action.get("business_context"), dict) else {}
-    return str(business.get("outcome") or "template_impact")
+    outcome = str(business.get("outcome") or "").strip()
+    if outcome and outcome != "template_impact":
+        return outcome
+    if action.get("type") in _TECHNICAL_FOUNDATION_ACTIONS:
+        return "technical_foundation"
+    return "template_impact"
 
 
 def _merge_business_outcome_filter(query: dict[str, Any], outcome: str) -> None:
     if outcome == "template_impact":
         clauses = [
-            {"business_context.outcome": "template_impact"},
+            {
+                "business_context.outcome": "template_impact",
+                "type": {"$nin": _TECHNICAL_FOUNDATION_ACTIONS},
+            },
             {"business_context.outcome": {"$exists": False}},
         ]
         _append_or_filter(query, clauses)
@@ -1891,6 +1908,16 @@ def _merge_business_outcome_filter(query: dict[str, Any], outcome: str) -> None:
         )
         return
 
+    if outcome == "technical_foundation":
+        _append_or_filter(
+            query,
+            [
+                {"business_context.outcome": "technical_foundation"},
+                {"type": {"$in": _TECHNICAL_FOUNDATION_ACTIONS}},
+            ],
+        )
+        return
+
     query["business_context.outcome"] = outcome
 
 
@@ -1903,6 +1930,7 @@ def _business_outcome_label(outcome: str) -> str:
         "internal_linking": "Strengthen internal linking",
         "ai_citation_readiness": "Improve AI citation readiness",
         "structured_data_quality": "Fix structured data quality",
+        "technical_foundation": "Fix technical page basics",
         "template_impact": "Review page quality fixes",
     }
     return labels.get(outcome, outcome.replace("_", " ").title())

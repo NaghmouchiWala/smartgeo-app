@@ -23,6 +23,7 @@ ACTION_CATEGORY_BUSINESS_CONTENT_GAP = "CATEGORY_BUSINESS_CONTENT_GAP"
 ACTION_AI_BOT_ACCESS_POLICY = "AI_BOT_ACCESS_POLICY"
 
 _STRUCTURED_DATA_ACTIONS = {"ADD_STRUCTURED_DATA", "ADD_FAQ_SCHEMA"}
+_TECHNICAL_FOUNDATION_ACTIONS = {"SET_HTML_LANG", "SET_VIEWPORT", "SET_CANONICAL", "ADD_H1"}
 _AI_READINESS_ACTIONS = {
     "ADD_TLDR_SUMMARY",
     "ADD_CITATION_SOURCES",
@@ -564,6 +565,16 @@ def build_business_context(
         business_reason = "Better internal linking improves crawl discovery and signals relative page importance."
         validation_method = "Re-crawl and compare internal inlink counts for affected pages."
         kpi = "Internal inlinks"
+    elif action_type in _TECHNICAL_FOUNDATION_ACTIONS:
+        category = "technical_page_foundation"
+        channel = "technical"
+        outcome = "technical_foundation"
+        grouping_scope = "template"
+        title = "Fix technical page basics"
+        user_problem = "This page is missing a basic technical signal that helps browsers, search engines or accessibility tools interpret it correctly."
+        business_reason = "Small technical fixes reduce avoidable crawl, indexing and accessibility ambiguity without changing the visible offer."
+        validation_method = "Re-audit the page and confirm the technical check is resolved."
+        kpi = "Technical checks resolved after re-audit"
     elif action_type == ACTION_CATEGORY_BUSINESS_CONTENT_GAP:
         category = "category_business_content_gap"
         channel = "commerce"
