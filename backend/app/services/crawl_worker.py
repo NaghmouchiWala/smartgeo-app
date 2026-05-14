@@ -189,6 +189,25 @@ def _render_priority_for_url_doc(doc: dict[str, Any]) -> str:
     return "normal"
 
 
+def _render_stats_for_result(result: Any) -> dict[str, int]:
+    if not bool(getattr(result, "render_attempted", False)):
+        return {}
+
+    increments: dict[str, int] = {"render_attempted": 1}
+    priority = str(getattr(result, "render_priority", "") or "normal").lower()
+    if priority not in {"high", "normal", "low"}:
+        priority = "normal"
+    increments[f"render_priority_{priority}"] = 1
+
+    if getattr(result, "fetch_backend", None) == "playwright":
+        increments["render_succeeded"] = 1
+    elif getattr(result, "error_code", None) == JS_RENDER_BUDGET_EXHAUSTED:
+        increments["render_budget_exhausted"] = 1
+    elif getattr(result, "error_code", None) == JS_RENDER_REQUIRED:
+        increments["render_required"] = 1
+    return increments
+
+
 def _nlp_stage_timeout_seconds() -> float:
     raw = os.getenv("CRAWL_NLP_STAGE_TIMEOUT_SECONDS", "45").strip()
     try:
@@ -981,6 +1000,9 @@ async def _url_worker_loop(
             respect_robots=respect_robots,
             render_priority=_render_priority_for_url_doc(doc),
         )
+        render_stats = _render_stats_for_result(result)
+        if render_stats:
+            increment_job_stats(job_id=job_id, increments=render_stats)
 
         if is_cancel_requested(job_id=job_id):
             return

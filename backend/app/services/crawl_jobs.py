@@ -99,6 +99,13 @@ def _empty_stats() -> dict[str, Any]:
         "sitemap_noise_rejected": 0,
         "unreliable_snapshots": 0,
         "error_snapshots": 0,
+        "render_attempted": 0,
+        "render_succeeded": 0,
+        "render_required": 0,
+        "render_budget_exhausted": 0,
+        "render_priority_high": 0,
+        "render_priority_normal": 0,
+        "render_priority_low": 0,
         "consecutive_fail": 0,
     }
 

@@ -324,6 +324,7 @@ async def test_fallback_playwright_on_thin_html(monkeypatch):
     assert result.state == "FETCHED"
     assert result.fetch_backend == "playwright"
     assert "<h1>Rendered Content</h1>" in (result.html or "")
+    assert result.render_attempted is True
 
 
 @pytest.mark.anyio
@@ -373,6 +374,8 @@ async def test_render_priority_controls_playwright_queue_budget(monkeypatch):
 
     assert result.fetch_backend == "playwright"
     assert captured["queue_timeout_ms"] == 1234
+    assert result.render_priority == "high"
+    assert result.render_queue_timeout_ms == 1234
 
 
 @pytest.mark.anyio
@@ -545,6 +548,8 @@ async def test_playwright_queue_timeout_uses_render_budget_error(monkeypatch):
     assert result.fetch_backend == "httpx"
     assert result.html == thin_html
     assert result.error_code == JS_RENDER_BUDGET_EXHAUSTED
+    assert result.render_attempted is True
+    assert result.render_skip_reason == _pw_fetcher_mod.RENDER_SKIP_QUEUE_TIMEOUT
 
 
 @pytest.mark.anyio

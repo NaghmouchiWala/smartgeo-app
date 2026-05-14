@@ -113,6 +113,10 @@ class FetchResult:
     error_code: str | None = None
     error_detail: str | None = None
     fetch_backend: str | None = None  # "httpx" | "curl_cffi" | "playwright"
+    render_attempted: bool = False
+    render_priority: str | None = None
+    render_queue_timeout_ms: int | None = None
+    render_skip_reason: str | None = None
 
 
 def _queryless_url(url: str) -> str | None:
@@ -404,6 +408,11 @@ class CrawlFetcher:
             and result.html is not None
             and _is_thin_html(result.html)
         ):
+            queue_timeout_ms = _render_queue_timeout_ms(render_priority)
+            priority = str(render_priority or RENDER_PRIORITY_NORMAL).lower()
+            result.render_attempted = True
+            result.render_priority = priority
+            result.render_queue_timeout_ms = queue_timeout_ms
             if _playwright_fetcher.is_available():
                 logger.info(
                     "L3 Playwright JS-render for %s (thin HTML detected, %d bytes)",
@@ -413,7 +422,7 @@ class CrawlFetcher:
                 try:
                     pw_status, pw_html = await _playwright_fetcher.fetch(
                         result.url_fetched,
-                        queue_timeout_ms=_render_queue_timeout_ms(render_priority),
+                        queue_timeout_ms=queue_timeout_ms,
                         allowed_hosts=allowed_hosts,
                         allow_subdomains=allow_subdomains,
                     )
@@ -426,11 +435,15 @@ class CrawlFetcher:
                             content_length=len(pw_html.encode("utf-8", errors="ignore")),
                             html=pw_html,
                             fetch_backend="playwright",
+                            render_attempted=True,
+                            render_priority=priority,
+                            render_queue_timeout_ms=queue_timeout_ms,
                         )
                         logger.info("L3 Playwright succeeded for %s", result.url_fetched)
                     elif pw_status == 0 and not pw_html:
                         # Keep original thin HTML, but preserve why render did not happen.
                         skip_reason = _playwright_fetcher.get_last_render_skip_reason()
+                        result.render_skip_reason = skip_reason
                         logger.info(
                             "L3 Playwright skipped for %s (reason=%s)",
                             result.url_fetched,
@@ -452,6 +465,7 @@ class CrawlFetcher:
                     "L3 Playwright not available — thin HTML kept for %s",
                     result.url_fetched,
                 )
+                result.render_skip_reason = _playwright_fetcher.RENDER_SKIP_UNAVAILABLE
                 result.error_code = JS_RENDER_REQUIRED
 
         return result
