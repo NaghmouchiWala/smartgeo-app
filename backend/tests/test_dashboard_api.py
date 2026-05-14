@@ -208,6 +208,66 @@ def test_project_dashboard_endpoints_return_expected_shapes(client):
     assert "measured_pages_count" in impact_payload
 
 
+def test_sidebar_counts_use_latest_completed_scan_actions(client):
+    token = _signup(client, name="Dashboard Counts", email="dashboard_counts@example.com", password="password123")
+    project_id = _create_project(client, token=token, name="Dash Counts", base_url="https://counts.example")
+    db = get_db()
+    old_job_id = ObjectId()
+    latest_job_id = ObjectId()
+    now = datetime.now(timezone.utc)
+    db["crawl_jobs"].insert_many(
+        [
+            {
+                "_id": old_job_id,
+                "project_id": project_id,
+                "status": "DONE",
+                "stats": {"actions_created": 2},
+                "finished_at": now - timedelta(days=1),
+                "updated_at": now - timedelta(days=1),
+            },
+            {
+                "_id": latest_job_id,
+                "project_id": project_id,
+                "status": "DONE",
+                "stats": {"actions_created": 1},
+                "finished_at": now,
+                "updated_at": now,
+            },
+        ]
+    )
+    db["actions"].insert_many(
+        [
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "page_id": str(ObjectId()),
+                "url": "https://counts.example/old",
+                "type": "UPDATE_TITLE",
+                "status": "PROPOSED",
+                "source_job_id": str(old_job_id),
+                "created_at": now - timedelta(days=1),
+                "updated_at": now - timedelta(days=1),
+            },
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "page_id": str(ObjectId()),
+                "url": "https://counts.example/latest",
+                "type": "UPDATE_TITLE",
+                "status": "PROPOSED",
+                "source_job_id": str(latest_job_id),
+                "created_at": now,
+                "updated_at": now,
+            },
+        ]
+    )
+
+    counts_res = client.get(f"/projects/{project_id}/stats/counts", headers=_auth_headers(token))
+
+    assert counts_res.status_code == 200, counts_res.text
+    assert counts_res.json()["pending_actions"] == 1
+
+
 def test_actions_prioritized_includes_cms_resource_type_when_mapping_exists(client):
     token = _signup(client, name="Dashboard E", email="dashboard_e@example.com", password="password123")
     project_id = _create_project(client, token=token, name="Dash Project E", base_url="https://example.store")

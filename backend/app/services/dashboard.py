@@ -1100,7 +1100,8 @@ def get_project_sidebar_counts(
     db: Optional[Database] = None,
 ) -> dict[str, int]:
     validate_object_id(project_id, "project_id")
-    pending_actions = _actions_col(db).count_documents({"project_id": project_id, "status": STATUS_PROPOSED})
+    action_scope = _latest_completed_scan_action_match(project_id=project_id, db=db)
+    pending_actions = _actions_col(db).count_documents({**action_scope, "status": STATUS_PROPOSED})
     total_pages = _pages_col(db).count_documents({"project_id": project_id})
     active_crawls = _crawl_jobs_col(db).count_documents(
         {"project_id": project_id, "status": {"$in": ["QUEUED", "RUNNING"]}}
