@@ -131,6 +131,9 @@ export interface CrawlUrlItem {
   priority?: number
   http_status?: number | null
   content_type?: string | null
+  status_label?: string | null
+  issue_label?: string | null
+  issue_detail?: string | null
   updated_at: string
 }
 
@@ -149,6 +152,9 @@ export interface CrawlErrorItem {
   state: "FAILED" | "SKIPPED"
   error_code: string | null
   error_detail: string | null
+  status_label?: string | null
+  issue_label?: string | null
+  issue_detail?: string | null
   updated_at: string
 }
 

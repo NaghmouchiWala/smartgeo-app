@@ -1,7 +1,6 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
-import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
@@ -9,6 +8,7 @@ import { ChevronLeft, ChevronRight, AlertCircle } from "lucide-react"
 import { listJobErrors } from "@/lib/crawl-api"
 import type { CrawlErrorItem } from "@/lib/crawl-types"
 import { AppEmptyState } from "@/components/empty-state"
+import { StatusBadge } from "@/components/ui/status-badge"
 
 interface CrawlErrorsTabProps {
   projectId: string
@@ -70,10 +70,10 @@ export function CrawlErrorsTab({ projectId, jobId, refreshKey }: CrawlErrorsTabP
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border text-muted-foreground text-xs font-medium uppercase">
-              <th className="text-left py-2 px-2">URL Key</th>
+              <th className="text-left py-2 px-2">Page</th>
               <th className="text-center py-2 px-2">State</th>
-              <th className="text-left py-2 px-2">Error Code</th>
-              <th className="text-left py-2 px-2">Error Detail</th>
+              <th className="text-left py-2 px-2">Issue</th>
+              <th className="text-left py-2 px-2">What it means</th>
               <th className="text-left py-2 px-2">Updated</th>
             </tr>
           </thead>
@@ -84,8 +84,8 @@ export function CrawlErrorsTab({ projectId, jobId, refreshKey }: CrawlErrorsTabP
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <span className="font-mono text-xs text-muted-foreground truncate block">
-                          {item.url_key}
+                        <span className="text-xs text-muted-foreground truncate block">
+                          {item.url_normalized ?? item.url ?? item.url_key}
                         </span>
                       </TooltipTrigger>
                       <TooltipContent side="top" className="max-w-sm break-all text-xs">
@@ -95,28 +95,19 @@ export function CrawlErrorsTab({ projectId, jobId, refreshKey }: CrawlErrorsTabP
                   </TooltipProvider>
                 </td>
                 <td className="py-2 px-2 text-center">
-                  <Badge
-                    variant="outline"
-                    className={`text-xs ${
-                      item.state === "FAILED"
-                        ? "border-red-500/40 text-red-600 bg-red-500/10"
-                        : "border-amber-500/40 text-amber-600 bg-amber-500/10"
-                    }`}
-                  >
-                    {item.state}
-                  </Badge>
+                  <StatusBadge status={item.state} label={item.status_label} className="mx-auto" />
                 </td>
-                <td className="py-2 px-2 font-mono text-xs">{item.error_code ?? "\u2014"}</td>
+                <td className="py-2 px-2 text-xs font-medium">{item.issue_label ?? "Crawl could not finish this page"}</td>
                 <td className="py-2 px-2 max-w-50">
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>
                         <span className="text-xs text-muted-foreground truncate block">
-                          {item.error_detail ?? "\u2014"}
+                          {item.issue_detail ?? "\u2014"}
                         </span>
                       </TooltipTrigger>
                       <TooltipContent side="top" className="max-w-sm break-all text-xs">
-                        {item.error_detail ?? "No detail"}
+                        {item.issue_detail ?? "No detail"}
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>

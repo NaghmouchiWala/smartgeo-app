@@ -36,6 +36,58 @@ URL_LOCK_SECONDS = 120
 URL_MAX_ATTEMPTS = 3
 RETRY_BACKOFF_SECONDS = (10, 30, 120)
 
+STATE_LABELS = {
+    URL_STATE_PENDING: "Waiting",
+    URL_STATE_FETCHING: "Loading",
+    URL_STATE_FETCHED: "Loaded",
+    URL_STATE_EXTRACTED: "Content read",
+    URL_STATE_NLP_ANALYZED: "Text analyzed",
+    URL_STATE_GEO_SCORED: "Scored",
+    URL_STATE_GEO_ACTIONED: "AI fixes checked",
+    URL_STATE_AUDITED: "Audited",
+    URL_STATE_ACTIONED: "Fixes ready",
+    URL_STATE_FAILED: "Failed",
+    URL_STATE_SKIPPED: "Skipped",
+    URL_STATE_PENDING_COLLECTOR: "Waiting for protected-page access",
+    URL_STATE_FETCHING_COLLECTOR: "Loading protected page",
+    URL_STATE_LOST_CLAIM: "Retrying",
+}
+
+ERROR_LABELS = {
+    "RENDER_BUDGET_EXHAUSTED": (
+        "Waiting for browser render capacity",
+        "This page needs browser loading, but render capacity was busy. It will be retried when capacity is available.",
+    ),
+    "JS_RENDER_BUDGET_EXHAUSTED": (
+        "Waiting for browser render capacity",
+        "This page needs browser loading, but render capacity was busy. It will be retried when capacity is available.",
+    ),
+    "RENDER_REQUIRED": (
+        "Needs browser rendering",
+        "This page did not expose enough content in the first HTML response. It needs a browser render before review.",
+    ),
+    "JS_RENDER_REQUIRED": (
+        "Needs browser rendering",
+        "This page did not expose enough content in the first HTML response. It needs a browser render before review.",
+    ),
+    "ROBOTS_DISALLOW": ("Blocked by robots.txt", "The site rules do not allow this page to be crawled."),
+    "SITE_PROTECTED": ("Protected by the site", "The site blocked automated loading for this page."),
+    "BLOCKED_BY_WAF": ("Protected by the site", "The site security layer blocked automated loading for this page."),
+    "FETCH_TIMEOUT": ("Page took too long to load", "The page did not respond before the crawl timeout."),
+    "FETCH_ERROR": ("Page could not be loaded", "The crawler could not load this page because of a network error."),
+    "NON_HTML_CONTENT": ("Not a web page", "This URL points to a file or asset instead of an HTML page."),
+    "BODY_TOO_LARGE": ("Page response was too large", "The page response was larger than the crawler can safely process."),
+    "SSRF_BLOCKED": ("URL blocked for safety", "The URL is not safe to fetch from the crawler environment."),
+    "OUT_OF_SCOPE_DOMAIN": ("Outside this website", "The URL points outside the website scope selected for this crawl."),
+    "REDIRECT_WITHOUT_LOCATION": ("Broken redirect", "The page redirected without giving the next destination."),
+    "TOO_MANY_REDIRECTS": ("Too many redirects", "The page redirected too many times before content could be loaded."),
+    "NLP_TIMEOUT": ("Text analysis took too long", "The page loaded, but text analysis did not finish in time."),
+    "NLP_ERROR": ("Text analysis failed", "The page loaded, but text analysis failed and needs another attempt."),
+    "GEO_ERROR": ("AI visibility analysis failed", "The page loaded, but AI visibility analysis failed and needs another attempt."),
+    "PROMPT_TEST_TIMEOUT": ("Prompt test took too long", "The prompt test did not finish in time."),
+    "PROMPT_TEST_ERROR": ("Prompt test failed", "The prompt test failed before producing a reliable result."),
+}
+
 
 def _col(db: Optional[Database] = None) -> Collection:
     database = db if db is not None else get_db()
@@ -49,6 +101,30 @@ def _jobs_col(db: Optional[Database] = None) -> Collection:
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _public_error_fields(error_code: Any, error_detail: Any = None) -> dict[str, str | None]:
+    code = str(error_code or "").strip().upper()
+    label, detail = ERROR_LABELS.get(
+        code,
+        ("Crawl could not finish this page", "The crawler could not complete this page. It may need a retry or manual review."),
+    )
+    if not code:
+        return {"issue_label": None, "issue_detail": None}
+    raw_detail = str(error_detail or "").strip()
+    if code.startswith("HTTP_"):
+        label = "Page returned an HTTP error"
+        detail = "The server returned an error status instead of a usable page."
+    elif raw_detail.startswith("status="):
+        detail = f"{detail} Server detail: {raw_detail.split(';', 1)[0]}."
+    return {"issue_label": label, "issue_detail": detail}
+
+
+def _with_public_status(doc: dict[str, Any]) -> dict[str, Any]:
+    state = str(doc.get("state") or "")
+    doc["status_label"] = STATE_LABELS.get(state, state.replace("_", " ").title() if state else None)
+    doc.update(_public_error_fields(doc.get("error_code"), doc.get("error_detail")))
+    return doc
 
 
 def enqueue_url(
@@ -328,7 +404,7 @@ def list_job_errors(
     rows: list[dict[str, Any]] = []
     for doc in cursor:
         doc["id"] = str(doc.pop("_id"))
-        rows.append(doc)
+        rows.append(_with_public_status(doc))
     return rows
 
 
@@ -357,7 +433,7 @@ def list_job_urls(
     rows: list[dict[str, Any]] = []
     for doc in cursor:
         doc["id"] = str(doc.pop("_id"))
-        rows.append(doc)
+        rows.append(_with_public_status(doc))
     return rows
 
 

@@ -27,6 +27,16 @@ const URL_STATES: UrlState[] = [
   "FAILED",
   "SKIPPED",
 ]
+const URL_STATE_LABELS: Record<UrlState, string> = {
+  PENDING: "Waiting",
+  FETCHING: "Loading",
+  FETCHED: "Loaded",
+  EXTRACTED: "Content read",
+  AUDITED: "Audited",
+  ACTIONED: "Fixes ready",
+  FAILED: "Failed",
+  SKIPPED: "Skipped",
+}
 const URL_SOURCE_OPTIONS: Array<{ value: UrlSourceFilter; label: string }> = [
   { value: "SITEMAP", label: "Contains sitemap" },
   { value: "CRAWL", label: "Contains crawl" },
@@ -87,7 +97,7 @@ export function CrawlUrlsTab({ projectId, jobId, refreshKey }: CrawlUrlsTabProps
             <SelectItem value="all">All States</SelectItem>
             {URL_STATES.map((s) => (
               <SelectItem key={s} value={s}>
-                {s}
+                {URL_STATE_LABELS[s]}
               </SelectItem>
             ))}
           </SelectContent>
@@ -141,14 +151,15 @@ export function CrawlUrlsTab({ projectId, jobId, refreshKey }: CrawlUrlsTabProps
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border text-muted-foreground text-xs font-medium uppercase">
-                <th className="text-left py-2 px-2">URL Key</th>
+                <th className="text-left py-2 px-2">Page</th>
                 <th className="text-center py-2 px-2">State</th>
+                <th className="text-left py-2 px-2">Crawl Note</th>
                 <th className="text-left py-2 px-2">Sources</th>
                 <th className="text-right py-2 px-2">Depth</th>
-                <th className="text-right py-2 px-2">Attempts</th>
-                <th className="text-right py-2 px-2">Priority</th>
-                <th className="text-right py-2 px-2">HTTP</th>
-                <th className="text-left py-2 px-2">Type</th>
+                <th className="text-right py-2 px-2">Tries</th>
+                <th className="text-right py-2 px-2">Crawl Priority</th>
+                <th className="text-right py-2 px-2">HTTP Status</th>
+                <th className="text-left py-2 px-2">Content</th>
                 <th className="text-left py-2 px-2">Updated</th>
               </tr>
             </thead>
@@ -159,8 +170,8 @@ export function CrawlUrlsTab({ projectId, jobId, refreshKey }: CrawlUrlsTabProps
                     <TooltipProvider>
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <span className="font-mono text-xs text-muted-foreground truncate block">
-                            {item.url_key}
+                          <span className="text-xs text-muted-foreground truncate block">
+                            {item.url_normalized ?? item.url ?? item.url_key}
                           </span>
                         </TooltipTrigger>
                         <TooltipContent side="top" className="max-w-sm break-all text-xs">
@@ -170,7 +181,21 @@ export function CrawlUrlsTab({ projectId, jobId, refreshKey }: CrawlUrlsTabProps
                     </TooltipProvider>
                   </td>
                   <td className="py-2 px-2 text-center">
-                    <StatusBadge status={item.state} className="mx-auto" />
+                    <StatusBadge status={item.state} label={item.status_label} className="mx-auto" />
+                  </td>
+                  <td className="py-2 px-2 max-w-44">
+                    <TooltipProvider>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className="text-xs text-muted-foreground truncate block">
+                            {item.issue_label ?? "\u2014"}
+                          </span>
+                        </TooltipTrigger>
+                        <TooltipContent side="top" className="max-w-sm text-xs">
+                          {item.issue_detail ?? item.issue_label ?? "No crawl note"}
+                        </TooltipContent>
+                      </Tooltip>
+                    </TooltipProvider>
                   </td>
                   <td className="py-2 px-2 text-xs text-muted-foreground">
                     {item.sources?.join(", ") ?? "\u2014"}

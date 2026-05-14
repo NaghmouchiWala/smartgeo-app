@@ -13,6 +13,7 @@ from app.services.crawl_queue import (
     claim_next_url,
     compute_coverage_stats,
     enqueue_url,
+    list_job_errors,
     list_job_urls,
     mark_skipped,
     mark_retry_or_fail,
@@ -169,6 +170,40 @@ def test_mark_retry_then_fail(test_env):
     failed = db["crawl_job_urls"].find_one({"job_id": job_id, "url_key": url_key})
     assert failed is not None
     assert failed["state"] == URL_STATE_FAILED
+
+
+def test_list_job_errors_adds_user_friendly_render_labels(test_env):
+    db = get_db()
+    db["crawl_job_urls"].delete_many({})
+
+    job_id = "507f1f77bcf86cd799439023"
+    project_id = "507f1f77bcf86cd799439024"
+    policy = {"allow_params": ["page"], "pagination_max": 10}
+    doc = enqueue_url(
+        job_id=job_id,
+        project_id=project_id,
+        raw_url="https://example.com/render-me",
+        source="CRAWL",
+        depth=0,
+        params_policy=policy,
+    )
+    assert doc is not None
+
+    mark_retry_or_fail(
+        job_id=job_id,
+        url_key=doc["url_key"],
+        attempts=3,
+        error_code="RENDER_BUDGET_EXHAUSTED",
+        error_detail="Browser render capacity was busy; this page needs another render attempt",
+        retryable=True,
+    )
+
+    [row] = list_job_errors(job_id=job_id, limit=20, offset=0)
+
+    assert row["status_label"] == "Failed"
+    assert row["issue_label"] == "Waiting for browser render capacity"
+    assert "RENDER_BUDGET_EXHAUSTED" not in row["issue_label"]
+    assert "render capacity was busy" in row["issue_detail"]
 
 
 def test_url_state_updates_require_current_worker_claim(test_env):

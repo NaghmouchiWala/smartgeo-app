@@ -4,6 +4,7 @@ interface StatusBadgeProps {
   status: string
   className?: string
   showPing?: boolean
+  label?: string | null
 }
 
 type StatusConfig = {
@@ -12,7 +13,7 @@ type StatusConfig = {
   label?: string
 }
 
-export function StatusBadge({ status, className = "", showPing }: StatusBadgeProps) {
+export function StatusBadge({ status, className = "", showPing, label }: StatusBadgeProps) {
   const normalizedStatus = status.toUpperCase()
 
   const map: Record<string, StatusConfig> = {
@@ -64,7 +65,7 @@ export function StatusBadge({ status, className = "", showPing }: StatusBadgePro
           <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500" />
         </span>
       )}
-      {cfg.label || status}
+      {label || cfg.label || status}
     </Badge>
   )
 }
