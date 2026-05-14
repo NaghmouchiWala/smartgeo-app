@@ -40,6 +40,11 @@ function shortId(id: string) {
   return id.length > 8 ? id.slice(0, 8) : id
 }
 
+function statNumber(value: unknown): number {
+  const parsed = Number(value ?? 0)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
 // ── Stats KPI grid ───────────────────────────────────────────────
 
 const STAT_LABELS: { key: keyof CrawlJobStats; label: string }[] = [
@@ -59,9 +64,9 @@ const STAT_LABELS: { key: keyof CrawlJobStats; label: string }[] = [
   { key: "sitemap_audited", label: "Sitemap Pages Audited" },
   { key: "crawl_audited", label: "Crawl Pages Audited" },
   { key: "both_sources_audited", label: "Audited from Both" },
-  { key: "sitemap_noise_rejected", label: "Sitemap Media Rejected" },
-  { key: "unreliable_snapshots", label: "Unreliable Snapshots" },
-  { key: "error_snapshots", label: "Error Snapshots" },
+  { key: "sitemap_noise_rejected", label: "Low-Value Sitemap URLs" },
+  { key: "unreliable_snapshots", label: "Pages Needing Better Evidence" },
+  { key: "error_snapshots", label: "Error-Like Pages" },
   { key: "missing_from_sitemap_count", label: "Found Outside Sitemap" },
   { key: "not_crawlable_from_sitemap_count", label: "Blocked from Sitemap" },
   { key: "noise_ratio", label: "Low-Value URL Share" },
@@ -95,6 +100,65 @@ function StatsGrid({ stats }: { stats: CrawlJobStats }) {
           </Card>
         )
       })}
+    </div>
+  )
+}
+
+function RenderCoverageSummary({ stats }: { stats: CrawlJobStats }) {
+  const attempted = statNumber(stats.render_attempted)
+  const succeeded = statNumber(stats.render_succeeded)
+  const stillNeedsRender = statNumber(stats.render_required)
+  const capacityBusy = statNumber(stats.render_budget_exhausted)
+  const highPriority = statNumber(stats.render_priority_high)
+  const normalPriority = statNumber(stats.render_priority_normal)
+  const lowPriority = statNumber(stats.render_priority_low)
+  const hasRenderStats = attempted + stillNeedsRender + capacityBusy + highPriority + normalPriority + lowPriority > 0
+
+  if (!hasRenderStats) {
+    return null
+  }
+
+  const renderRate = attempted > 0 ? Math.round((succeeded / attempted) * 100) : 0
+
+  return (
+    <Card className="shadow-none border-blue-100 bg-blue-50/40">
+      <CardHeader className="p-4 pb-2">
+        <CardTitle className="text-sm font-semibold text-slate-950">Browser render coverage</CardTitle>
+        <p className="text-xs text-muted-foreground">
+          Pages whose content appears after JavaScript runs are loaded in a browser before review.
+        </p>
+      </CardHeader>
+      <CardContent className="p-4 pt-2 space-y-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <RenderMetric label="Needed browser render" value={attempted} />
+          <RenderMetric label="Rendered successfully" value={succeeded} helper={attempted ? `${renderRate}%` : undefined} />
+          <RenderMetric label="Still needs browser render" value={stillNeedsRender} />
+          <RenderMetric label="Waited for browser capacity" value={capacityBusy} />
+        </div>
+        <div className="flex flex-wrap gap-2 text-xs">
+          <span className="rounded-full border border-blue-200 bg-white px-3 py-1 text-blue-800">
+            High priority: <strong>{highPriority}</strong>
+          </span>
+          <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-slate-700">
+            Standard: <strong>{normalPriority}</strong>
+          </span>
+          <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-slate-700">
+            Low priority: <strong>{lowPriority}</strong>
+          </span>
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function RenderMetric({ label, value, helper }: { label: string; value: number; helper?: string }) {
+  return (
+    <div className="rounded-lg border border-white bg-white/80 p-3">
+      <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+      <div className="mt-1 flex items-end gap-2">
+        <p className="text-lg font-bold text-slate-950">{value}</p>
+        {helper ? <p className="pb-0.5 text-xs text-muted-foreground">{helper}</p> : null}
+      </div>
     </div>
   )
 }
@@ -364,6 +428,9 @@ export function CrawlJobDrawer({
                   &quot;URLs Handled&quot; includes pages that were loaded and pages the crawler skipped on purpose.
                   &quot;Pages Loaded&quot; counts only pages whose content was actually fetched.
                 </p>
+                <div className="mb-3">
+                  <RenderCoverageSummary stats={job.stats} />
+                </div>
                 <StatsGrid stats={job.stats} />
               </div>
 

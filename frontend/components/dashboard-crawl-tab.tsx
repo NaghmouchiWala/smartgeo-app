@@ -181,6 +181,24 @@ function pct(part: number, total: number): string {
   return `${Math.round((part / total) * 100)}%`
 }
 
+const QUALITY_REASON_LABELS: Record<string, string> = {
+  snapshot_untrusted: "Page evidence was not reliable enough",
+  render_required: "Page still needs browser rendering",
+  render_budget_exhausted: "Browser render capacity was busy",
+  quality_gate_failed: "Hidden by safety checks",
+  payload_unsafe: "Hidden by safety checks",
+  manual_review_required: "Manual review required",
+  stale_data: "Needs a fresh audit",
+  search_console_not_connected: "Search Console not connected",
+  search_console_sync_pending: "Waiting for Search Console data",
+  no_search_console_data_for_page: "No Search Console data for this page yet",
+  low_impressions: "Not enough search data to measure",
+}
+
+function qualityReasonLabel(reason: string): string {
+  return QUALITY_REASON_LABELS[reason] ?? reason.replaceAll("_", " ")
+}
+
 function CrawlQualityPanel({
   job,
   actionQuality,
@@ -200,6 +218,10 @@ function CrawlQualityPanel({
   const unreliableSnapshots = statNumber(stats.unreliable_snapshots)
   const errorSnapshots = statNumber(stats.error_snapshots)
   const mediaRejected = statNumber(stats.sitemap_noise_rejected)
+  const renderAttempted = statNumber(stats.render_attempted)
+  const renderSucceeded = statNumber(stats.render_succeeded)
+  const renderRequired = statNumber(stats.render_required)
+  const renderCapacityBusy = statNumber(stats.render_budget_exhausted)
   const hasJobActionStats = stats.action_surfaced_total !== undefined || stats.actions_created !== undefined
   const jobVisibleActions = Math.max(statNumber(stats.action_surfaced_total), statNumber(stats.actions_created))
   const visibleActions = hasJobActionStats ? jobVisibleActions : (actionQuality?.visibleTotal ?? 0)
@@ -219,12 +241,12 @@ function CrawlQualityPanel({
     <div className="rounded-xl border border-blue-100 bg-gradient-to-r from-blue-50 via-white to-slate-50 p-5 shadow-sm">
       <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-700">Crawl quality debug</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-700">Crawl quality</p>
           <h3 className="mt-2 text-lg font-semibold text-slate-950">
             {job.status === "DONE" ? "Latest completed crawl quality" : "Active crawl quality"}
           </h3>
           <p className="mt-1 text-sm text-slate-600">
-            Validates source mix, rejected noise, unreliable snapshots, and recommendation visibility.
+            Shows page coverage, browser rendering, evidence quality, and which fixes are ready to review.
           </p>
         </div>
         <span className="rounded-full border border-blue-200 bg-white px-3 py-1 text-xs font-semibold text-blue-700">
@@ -232,26 +254,31 @@ function CrawlQualityPanel({
         </span>
       </div>
 
-      <div className="mt-5 grid gap-3 md:grid-cols-4">
+      <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-5">
         <QualityMetric
           label="Audited source mix"
           value={`${sitemapAudited} sitemap / ${crawlAudited} crawl`}
           detail={`${pct(crawlAudited, auditedTotal)} real-crawl coverage`}
         />
         <QualityMetric
-          label="Sitemap noise rejected"
+          label="Low-value URLs filtered"
           value={String(mediaRejected)}
-          detail="Media/assets filtered before queue budget"
+          detail="Media and utility URLs kept out of the review queue"
         />
         <QualityMetric
-          label="Unreliable snapshots"
+          label="Browser-rendered pages"
+          value={`${renderSucceeded} / ${renderAttempted}`}
+          detail={renderCapacityBusy > 0 ? `${renderCapacityBusy} waited for capacity` : `${renderRequired} still need rendering`}
+        />
+        <QualityMetric
+          label="Pages needing better evidence"
           value={String(unreliableSnapshots)}
-          detail={`${errorSnapshots} detected as error/protected pages`}
+          detail={`${errorSnapshots} looked like error or protected pages`}
         />
         <QualityMetric
-          label="Visible vs suppressed actions"
+          label="Ready vs hidden fixes"
           value={`${visibleActions} / ${suppressedTotal}`}
-          detail={`${pct(suppressedTotal, actionTotal)} suppressed by quality gates`}
+          detail={`${pct(suppressedTotal, actionTotal)} hidden by safety checks`}
         />
       </div>
 
@@ -259,7 +286,7 @@ function CrawlQualityPanel({
         <div className="mt-4 flex flex-wrap gap-2">
           {topSuppressionReasons.map(([reason, count]) => (
             <span key={reason} className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-700">
-              {reason.replaceAll("_", " ")}: <strong>{count}</strong>
+              {qualityReasonLabel(reason)}: <strong>{count}</strong>
             </span>
           ))}
         </div>

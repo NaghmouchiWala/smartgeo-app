@@ -171,6 +171,39 @@ def test_demo_readiness_exposes_gsc_sync_counts(test_env):
     assert "sc-domain" not in str(report["gsc_sync_summary"])
 
 
+def test_demo_readiness_exposes_browser_render_coverage(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "project_id": project_id,
+            "status": "DONE",
+            "created_at": datetime(2026, 5, 2, tzinfo=timezone.utc),
+            "stats": {
+                "render_attempted": 12,
+                "render_succeeded": 9,
+                "render_required": 2,
+                "render_budget_exhausted": 1,
+                "render_priority_high": 4,
+                "render_priority_normal": 6,
+                "render_priority_low": 2,
+            },
+        }
+    )
+
+    report = get_project_demo_readiness(project_id, db=db)
+
+    assert report["render_coverage_summary"] == {
+        "attempted": 12,
+        "succeeded": 9,
+        "still_needs_render": 2,
+        "capacity_busy": 1,
+        "success_rate": 0.75,
+        "priority": {"high": 4, "normal": 6, "low": 2},
+    }
+    assert report["last_crawl_reliability_summary"]["browser_render"]["capacity_busy"] == 1
+
+
 def test_worker_heartbeat_status_is_not_unknown(test_env):
     db = get_db()
     mark_worker_heartbeat("gsc_sync", status="running", db=db)

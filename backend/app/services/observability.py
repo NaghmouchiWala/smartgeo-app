@@ -61,6 +61,34 @@ def _count(col, query: dict[str, Any]) -> int:
     return int(col.count_documents(query))
 
 
+def _safe_int(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _render_coverage_summary(stats: dict[str, Any] | None) -> dict[str, Any]:
+    stats = stats or {}
+    attempted = _safe_int(stats.get("render_attempted"))
+    succeeded = _safe_int(stats.get("render_succeeded"))
+    still_needs_render = _safe_int(stats.get("render_required"))
+    capacity_busy = _safe_int(stats.get("render_budget_exhausted"))
+    success_rate = round(succeeded / attempted, 4) if attempted > 0 else None
+    return {
+        "attempted": attempted,
+        "succeeded": succeeded,
+        "still_needs_render": still_needs_render,
+        "capacity_busy": capacity_busy,
+        "success_rate": success_rate,
+        "priority": {
+            "high": _safe_int(stats.get("render_priority_high")),
+            "normal": _safe_int(stats.get("render_priority_normal")),
+            "low": _safe_int(stats.get("render_priority_low")),
+        },
+    }
+
+
 def _as_aware_datetime(value: Any) -> datetime | None:
     parsed = parse_datetime_optional(value)
     if not isinstance(parsed, datetime):
@@ -319,6 +347,8 @@ def get_project_demo_readiness(project_id: str, *, db: Database | None = None) -
         elif gsc_connection.get("gsc_property_url"):
             gsc_status = "connected"
     gsc_funnel = funnel.get("gsc") if isinstance(funnel.get("gsc"), dict) else {}
+    crawl_stats = ((crawl or {}).get("stats") or {})
+    render_coverage = _render_coverage_summary(crawl_stats)
 
     return {
         "project_id": project_id,
@@ -335,14 +365,16 @@ def get_project_demo_readiness(project_id: str, *, db: Database | None = None) -
         "gsc_sync_summary": gsc_connection.get("last_sync_summary") if gsc_connection else {},
         "pages_with_gsc_metrics": int(gsc_funnel.get("pages_with_metrics") or 0),
         "recommendations_with_gsc_metrics": int(gsc_funnel.get("recommendations_with_metrics") or 0),
+        "render_coverage_summary": render_coverage,
         "visible_recommendations_count": funnel["funnel"]["visible_recommendation"],
         "publishable_recommendations_count": funnel["funnel"]["publishable_recommendation"],
         "measurement_ready_recommendations_count": int(measurement_ready),
         "last_crawl_reliability_summary": {
             "job_id": str((crawl or {}).get("_id") or "") or None,
             "status": (crawl or {}).get("status"),
-            "failure_streak": ((crawl or {}).get("stats") or {}).get("failure_streak"),
-            "unreliable_snapshots": ((crawl or {}).get("stats") or {}).get("unreliable_snapshots"),
+            "failure_streak": crawl_stats.get("failure_streak"),
+            "unreliable_snapshots": crawl_stats.get("unreliable_snapshots"),
+            "browser_render": render_coverage,
         },
         "top_block_reasons": sorted(block_reasons.items(), key=lambda item: item[1], reverse=True)[:5],
         "funnel": funnel["funnel"],

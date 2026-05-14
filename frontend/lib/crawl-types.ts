@@ -59,6 +59,13 @@ export interface CrawlJobStats {
   pending_collector_count?: number
   needs_collector?: boolean
   collector_fetched?: number
+  render_attempted?: number
+  render_succeeded?: number
+  render_required?: number
+  render_budget_exhausted?: number
+  render_priority_high?: number
+  render_priority_normal?: number
+  render_priority_low?: number
 }
 
 export interface CrawlJobConfig {
