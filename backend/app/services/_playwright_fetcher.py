@@ -32,6 +32,7 @@ logger = get_logger(__name__)
 # ── Configuration ───────────────────────────────────────────────
 MAX_CONCURRENT_BROWSERS = int(os.getenv("PW_MAX_CONCURRENT", "3"))
 PW_TIMEOUT_MS = int(os.getenv("PW_TIMEOUT_MS", "15000"))
+PW_QUEUE_TIMEOUT_MS = int(os.getenv("PW_QUEUE_TIMEOUT_MS", "3000"))
 
 # ── RAM guard: limit concurrent Chromium contexts ───────────────
 _semaphore = asyncio.Semaphore(MAX_CONCURRENT_BROWSERS)
@@ -56,6 +57,16 @@ def is_available() -> bool:
     return _playwright_available and not _chromium_broken
 
 
+async def _acquire_render_slot(timeout_ms: int) -> bool:
+    """Wait briefly for a Chromium slot without creating an unbounded queue."""
+    timeout_seconds = max(timeout_ms, 0) / 1000
+    try:
+        await asyncio.wait_for(_semaphore.acquire(), timeout=timeout_seconds)
+        return True
+    except asyncio.TimeoutError:
+        return False
+
+
 async def fetch(
     url: str,
     *,
@@ -65,8 +76,8 @@ async def fetch(
 ) -> tuple[int, str]:
     """Render *url* in headless Chromium and return ``(status_code, html)``.
 
-    Returns ``(0, "")`` when Playwright is unavailable or the semaphore is
-    full (all browser slots occupied), so the caller can fall back gracefully.
+    Returns ``(0, "")`` when Playwright is unavailable or no browser slot becomes
+    available within ``PW_QUEUE_TIMEOUT_MS``, so the caller can fall back gracefully.
 
     Parameters
     ----------
@@ -79,10 +90,11 @@ async def fetch(
         logger.warning("playwright not available — returning empty result")
         return 0, ""
 
-    if _semaphore.locked():
+    if not await _acquire_render_slot(PW_QUEUE_TIMEOUT_MS):
         logger.warning(
-            "All %d Playwright slots busy — skipping JS render for %s",
+            "All %d Playwright slots busy after %dms wait — skipping JS render for %s",
             MAX_CONCURRENT_BROWSERS,
+            PW_QUEUE_TIMEOUT_MS,
             url,
         )
         return 0, ""
@@ -103,7 +115,7 @@ async def fetch(
             return False, f"out_of_scope host={host}"
         return True, ""
 
-    async with _semaphore:
+    try:
         pw = None
         browser = None
         context = None
@@ -195,3 +207,5 @@ async def fetch(
                     await pw.stop()
                 except Exception:  # noqa: BLE001
                     pass
+    finally:
+        _semaphore.release()
