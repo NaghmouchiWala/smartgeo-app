@@ -24,7 +24,7 @@ from app.services.business_context import (
     generate_business_opportunity_actions,
     get_anchor_page_for_site_recommendation,
 )
-from app.services.crawl_fetcher import JS_RENDER_REQUIRED, CrawlFetcher, parse_sitemap_xml
+from app.services.crawl_fetcher import JS_RENDER_BUDGET_EXHAUSTED, JS_RENDER_REQUIRED, CrawlFetcher, parse_sitemap_xml
 from app.services.crawl_jobs import (
     JOB_HEARTBEAT_SECONDS,
     STATUS_CANCELLED,
@@ -105,7 +105,9 @@ RETRYABLE_ERROR_CODES = {
     "HTTP_502",
     "HTTP_503",
     "HTTP_504",
+    JS_RENDER_BUDGET_EXHAUSTED,
     JS_RENDER_REQUIRED,
+    "RENDER_BUDGET_EXHAUSTED",
     "RENDER_REQUIRED",
 }
 
@@ -1014,13 +1016,23 @@ async def _url_worker_loop(
                         return
             continue
 
-        if result.error_code == JS_RENDER_REQUIRED:
+        if result.error_code in {JS_RENDER_REQUIRED, JS_RENDER_BUDGET_EXHAUSTED}:
+            render_error_code = (
+                "RENDER_BUDGET_EXHAUSTED"
+                if result.error_code == JS_RENDER_BUDGET_EXHAUSTED
+                else "RENDER_REQUIRED"
+            )
+            render_error_detail = (
+                "Browser render capacity was busy; this page needs another render attempt"
+                if result.error_code == JS_RENDER_BUDGET_EXHAUSTED
+                else "Rendered HTML is required before SEO audit can run"
+            )
             final_state = mark_retry_or_fail(
                 job_id=job_id,
                 url_key=url_key,
                 attempts=int(doc.get("attempts", 1)),
-                error_code="RENDER_REQUIRED",
-                error_detail=result.error_detail or "Rendered HTML is required before SEO audit can run",
+                error_code=render_error_code,
+                error_detail=result.error_detail or render_error_detail,
                 retryable=True,
                 worker_id=worker_id,
             )
@@ -1033,8 +1045,8 @@ async def _url_worker_loop(
                         "url_normalized": doc["url_normalized"],
                         "url_key": doc["url_key"],
                         "state": URL_STATE_FAILED,
-                        "error_code": "RENDER_REQUIRED",
-                        "error_detail": result.error_detail or "Rendered HTML is required before SEO audit can run",
+                        "error_code": render_error_code,
+                        "error_detail": result.error_detail or render_error_detail,
                         "updated_at": _utc_now(),
                     },
                 )

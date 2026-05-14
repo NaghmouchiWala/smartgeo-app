@@ -17,6 +17,7 @@ from app.services.worker_heartbeat import get_worker_heartbeats
 BLOCK_REASONS = {
     "snapshot_untrusted",
     "render_required",
+    "render_budget_exhausted",
     "quality_gate_failed",
     "cms_mapping_missing",
     "manual_review_required",
@@ -34,6 +35,7 @@ BLOCK_REASONS = {
 BLOCK_REASON_LABELS = {
     "snapshot_untrusted": "Page evidence is not reliable enough",
     "render_required": "Page needs browser rendering before review",
+    "render_budget_exhausted": "Browser render capacity was busy",
     "quality_gate_failed": "Hidden by safety checks",
     "cms_mapping_missing": "CMS connection or page mapping is missing",
     "manual_review_required": "Manual review required",

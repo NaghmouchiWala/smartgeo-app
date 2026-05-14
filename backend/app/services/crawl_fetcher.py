@@ -70,6 +70,7 @@ _THIN_HTML_MARKERS = {"<title", "<main", "<article", "<h1"}
 # ── Explicit error codes for hybrid fetch ───────────────────────
 BLOCKED_BY_WAF = "BLOCKED_BY_WAF"
 JS_RENDER_REQUIRED = "JS_RENDER_REQUIRED"
+JS_RENDER_BUDGET_EXHAUSTED = "JS_RENDER_BUDGET_EXHAUSTED"
 
 
 def _is_thin_html(html: str) -> bool:
@@ -410,12 +411,17 @@ class CrawlFetcher:
                         )
                         logger.info("L3 Playwright succeeded for %s", result.url_fetched)
                     elif pw_status == 0 and not pw_html:
-                        # Playwright unavailable or all slots busy — keep original thin HTML
+                        # Keep original thin HTML, but preserve why render did not happen.
+                        skip_reason = _playwright_fetcher.get_last_render_skip_reason()
                         logger.info(
-                            "L3 Playwright skipped for %s (slots full or unavailable)",
+                            "L3 Playwright skipped for %s (reason=%s)",
                             result.url_fetched,
+                            skip_reason or "unknown",
                         )
-                        result.error_code = JS_RENDER_REQUIRED
+                        if skip_reason == _playwright_fetcher.RENDER_SKIP_QUEUE_TIMEOUT:
+                            result.error_code = JS_RENDER_BUDGET_EXHAUSTED
+                        else:
+                            result.error_code = JS_RENDER_REQUIRED
                     else:
                         logger.info("L3 Playwright still thin for %s", result.url_fetched)
                         result.error_code = JS_RENDER_REQUIRED

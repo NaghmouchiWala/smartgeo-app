@@ -27,6 +27,24 @@ def test_snapshot_quality_marks_render_required_as_unreliable():
     assert "render_required" in quality["reasons"]
 
 
+def test_snapshot_quality_treats_render_budget_exhausted_as_render_required():
+    quality = evaluate_snapshot_quality(
+        {
+            "url": "https://example.com/spa/",
+            "word_count": 0,
+            "title": "",
+            "h1": "",
+        },
+        html="<html><body><div id='app'></div></body></html>",
+        fetch_backend="httpx",
+        error_code="JS_RENDER_BUDGET_EXHAUSTED",
+    )
+
+    assert quality["reliable"] is False
+    assert quality["render_required"] is True
+    assert "render_required" in quality["reasons"]
+
+
 def test_snapshot_quality_marks_core_signals_present_as_reliable():
     quality = evaluate_snapshot_quality(
         {

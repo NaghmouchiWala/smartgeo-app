@@ -20,6 +20,7 @@ Guard-rails
 from __future__ import annotations
 
 import asyncio
+from contextvars import ContextVar
 import os
 from urllib.parse import urlparse
 
@@ -33,6 +34,8 @@ logger = get_logger(__name__)
 MAX_CONCURRENT_BROWSERS = int(os.getenv("PW_MAX_CONCURRENT", "3"))
 PW_TIMEOUT_MS = int(os.getenv("PW_TIMEOUT_MS", "15000"))
 PW_QUEUE_TIMEOUT_MS = int(os.getenv("PW_QUEUE_TIMEOUT_MS", "3000"))
+RENDER_SKIP_QUEUE_TIMEOUT = "queue_timeout"
+RENDER_SKIP_UNAVAILABLE = "unavailable"
 
 # ── RAM guard: limit concurrent Chromium contexts ───────────────
 _semaphore = asyncio.Semaphore(MAX_CONCURRENT_BROWSERS)
@@ -50,11 +53,16 @@ except ImportError:
 # Once-failed flag: if Chromium launch fails once (binary missing, env issue),
 # stop retrying for the lifetime of the process to avoid log noise + overhead.
 _chromium_broken = False
+_last_render_skip_reason: ContextVar[str | None] = ContextVar("last_render_skip_reason", default=None)
 
 
 def is_available() -> bool:
     """Return *True* when the playwright package is importable and Chromium hasn't failed."""
     return _playwright_available and not _chromium_broken
+
+
+def get_last_render_skip_reason() -> str | None:
+    return _last_render_skip_reason.get()
 
 
 async def _acquire_render_slot(timeout_ms: int) -> bool:
@@ -87,10 +95,12 @@ async def fetch(
         Navigation timeout in milliseconds (default ``PW_TIMEOUT_MS``).
     """
     if not is_available():
+        _last_render_skip_reason.set(RENDER_SKIP_UNAVAILABLE)
         logger.warning("playwright not available — returning empty result")
         return 0, ""
 
     if not await _acquire_render_slot(PW_QUEUE_TIMEOUT_MS):
+        _last_render_skip_reason.set(RENDER_SKIP_QUEUE_TIMEOUT)
         logger.warning(
             "All %d Playwright slots busy after %dms wait — skipping JS render for %s",
             MAX_CONCURRENT_BROWSERS,
@@ -100,6 +110,7 @@ async def fetch(
         return 0, ""
 
     effective_timeout = timeout_ms if timeout_ms is not None else PW_TIMEOUT_MS
+    _last_render_skip_reason.set(None)
 
     def _is_request_allowed(request_url: str) -> tuple[bool, str]:
         parsed = urlparse(request_url)

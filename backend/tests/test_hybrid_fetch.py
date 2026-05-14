@@ -19,6 +19,7 @@ from app.services.crawl_fetcher import (
     _is_thin_html,
     THIN_HTML_MIN_BYTES,
     BLOCKED_BY_WAF,
+    JS_RENDER_BUDGET_EXHAUSTED,
     JS_RENDER_REQUIRED,
 )
 
@@ -452,6 +453,49 @@ async def test_playwright_unavailable_keeps_thin_html(monkeypatch):
     assert result.fetch_backend == "httpx"
     assert result.html == thin_html
     assert result.error_code == JS_RENDER_REQUIRED
+
+
+@pytest.mark.anyio
+async def test_playwright_queue_timeout_uses_render_budget_error(monkeypatch):
+    """When render slots stay busy, the crawler exposes a distinct retry reason."""
+    thin_html = "<html><body><div id='app'></div></body></html>"
+
+    class StubClient:
+        def stream(self, method, url, **kw):
+            return _StaticResponseContextManager(
+                httpx.Response(
+                    200,
+                    request=httpx.Request(method, url),
+                    headers={"content-type": "text/html; charset=utf-8"},
+                    content=thin_html.encode(),
+                )
+            )
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(crawl_fetcher, "ENABLE_HYBRID_FETCH", True)
+    monkeypatch.setattr(_pw_fetcher_mod, "is_available", lambda: True)
+
+    async def pw_queue_timeout(url, *, timeout_ms=None, allowed_hosts=None, allow_subdomains=False):
+        _pw_fetcher_mod._last_render_skip_reason.set(_pw_fetcher_mod.RENDER_SKIP_QUEUE_TIMEOUT)
+        return (0, "")
+
+    monkeypatch.setattr(_pw_fetcher_mod, "fetch", pw_queue_timeout)
+
+    fetcher = _build_fetcher(monkeypatch, StubClient())
+
+    result = await fetcher.fetch_page(
+        url="https://busy-spa.com/",
+        allowed_hosts={"busy-spa.com"},
+        allow_subdomains=False,
+        respect_robots=False,
+    )
+
+    assert result.state == "FETCHED"
+    assert result.fetch_backend == "httpx"
+    assert result.html == thin_html
+    assert result.error_code == JS_RENDER_BUDGET_EXHAUSTED
 
 
 @pytest.mark.anyio

@@ -159,7 +159,9 @@ def evaluate_snapshot_quality(
 
     backend = fetch_backend or features.get("fetch_backend")
     render_required = bool(features.get("render_required")) or str(error_code or features.get("error_code") or "") in {
+        "JS_RENDER_BUDGET_EXHAUSTED",
         "JS_RENDER_REQUIRED",
+        "RENDER_BUDGET_EXHAUSTED",
         "RENDER_REQUIRED",
     }
     if render_required:
