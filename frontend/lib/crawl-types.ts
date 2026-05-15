@@ -107,8 +107,7 @@ export interface CancelJobResponse {
 
 // ── URL types ────────────────────────────────────────────────────
 
-export interface RenderCoverageBucket {
-  priority: "high" | "normal" | "low"
+export interface RenderCoverageCounts {
   total_urls: number
   render_attempted: number
   recovered_by_browser: number
@@ -117,6 +116,14 @@ export interface RenderCoverageBucket {
   loaded_without_browser: number
   unreliable_after_browser: number
   not_loaded_for_other_reasons: number
+}
+
+export interface RenderCoverageBucket extends RenderCoverageCounts {
+  priority: "high" | "normal" | "low"
+}
+
+export interface RenderCoveragePageTypeBucket extends RenderCoverageCounts {
+  page_type: string
 }
 
 export interface RenderCoverageReport {
@@ -142,6 +149,7 @@ export interface RenderCoverageReport {
     normal: RenderCoverageBucket
     low: RenderCoverageBucket
   }
+  by_page_type: Record<string, RenderCoveragePageTypeBucket>
   metadata: {
     per_url_render_outcomes_known: number
     expected_render_attempts_from_job_stats: number

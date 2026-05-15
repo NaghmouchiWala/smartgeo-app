@@ -138,6 +138,62 @@ def _empty_render_priority_bucket(priority: str) -> dict[str, Any]:
     }
 
 
+def _empty_render_page_type_bucket(page_type: str) -> dict[str, Any]:
+    return {
+        "page_type": page_type,
+        "total_urls": 0,
+        "render_attempted": 0,
+        "recovered_by_browser": 0,
+        "still_needs_browser": 0,
+        "capacity_busy": 0,
+        "loaded_without_browser": 0,
+        "unreliable_after_browser": 0,
+        "not_loaded_for_other_reasons": 0,
+    }
+
+
+def _render_page_type_for_url_doc(doc: dict[str, Any]) -> str:
+    url = str(doc.get("url_normalized") or doc.get("url") or "")
+    parsed = urlparse(url)
+    path = (parsed.path or "/").lower()
+    if path in {"", "/"}:
+        return "home"
+    if any(marker in path for marker in ("/product", "/produit", "/products", "/shop/")):
+        return "product"
+    if any(marker in path for marker in ("/category", "/categorie", "/categorie-produit", "/collections")):
+        return "category"
+    if any(marker in path for marker in ("/blog", "/guide", "/article", "/support")):
+        return "guide"
+    return "other"
+
+
+def _record_render_outcome(
+    bucket: dict[str, Any],
+    *,
+    state: str,
+    error_code: str,
+    fetch_backend: str,
+    render_attempted: bool,
+    page_id: str,
+    unreliable_rendered_page_ids: set[str],
+) -> None:
+    bucket["total_urls"] += 1
+    if render_attempted:
+        bucket["render_attempted"] += 1
+    if fetch_backend == "playwright" and state not in {"FAILED", "SKIPPED"}:
+        bucket["recovered_by_browser"] += 1
+        if page_id in unreliable_rendered_page_ids:
+            bucket["unreliable_after_browser"] += 1
+    elif error_code in {"RENDER_REQUIRED", "JS_RENDER_REQUIRED"}:
+        bucket["still_needs_browser"] += 1
+    elif error_code in {"RENDER_BUDGET_EXHAUSTED", "JS_RENDER_BUDGET_EXHAUSTED"}:
+        bucket["capacity_busy"] += 1
+    elif state in {"FAILED", "SKIPPED"}:
+        bucket["not_loaded_for_other_reasons"] += 1
+    elif state not in {"FAILED", "SKIPPED"} and fetch_backend in {"httpx", "curl_cffi"}:
+        bucket["loaded_without_browser"] += 1
+
+
 def _render_readiness_status(*, high_total: int, high_problem_count: int, capacity_busy: int) -> str:
     if high_total <= 0:
         return "no_high_priority_pages"
@@ -397,6 +453,7 @@ def get_project_render_coverage_report(
                 "normal": _empty_render_priority_bucket("normal"),
                 "low": _empty_render_priority_bucket("low"),
             },
+            "by_page_type": {},
             "acceptance": {
                 "status": "no_crawl_job",
                 "ready_for_bloc_b_qa": False,
@@ -410,20 +467,23 @@ def get_project_render_coverage_report(
         for page_id in crawl_urls.distinct("page_id", {"job_id": resolved_job_id})
         if page_id
     ]
+    feature_by_page_id: dict[str, dict[str, Any]] = {}
     unreliable_rendered_page_ids: set[str] = set()
     if page_ids:
-        unreliable_rendered_page_ids = {
-            str(row.get("page_id"))
+        feature_by_page_id = {
+            str(row.get("page_id")): row
             for row in features.find(
-                {
-                    "project_id": project_id,
-                    "page_id": {"$in": page_ids},
-                    "fetch_backend": "playwright",
-                    "snapshot_quality.reliable": False,
-                },
-                {"_id": 0, "page_id": 1},
+                {"project_id": project_id, "page_id": {"$in": page_ids}},
+                {"_id": 0, "page_id": 1, "page_type": 1, "fetch_backend": 1, "snapshot_quality": 1},
             )
             if row.get("page_id")
+        }
+        unreliable_rendered_page_ids = {
+            page_id
+            for page_id, row in feature_by_page_id.items()
+            if row.get("fetch_backend") == "playwright"
+            and isinstance(row.get("snapshot_quality"), dict)
+            and row["snapshot_quality"].get("reliable") is False
         }
 
     by_priority = {
@@ -431,6 +491,7 @@ def get_project_render_coverage_report(
         "normal": _empty_render_priority_bucket("normal"),
         "low": _empty_render_priority_bucket("low"),
     }
+    by_page_type: dict[str, dict[str, Any]] = {}
     for doc in crawl_urls.find(
         {"job_id": resolved_job_id},
         {
@@ -451,7 +512,6 @@ def get_project_render_coverage_report(
         if priority not in by_priority:
             priority = "normal"
         bucket = by_priority[priority]
-        bucket["total_urls"] += 1
         error_code = str(doc.get("error_code") or "").upper()
         state = str(doc.get("state") or "")
         fetch_backend = str(doc.get("fetch_backend") or "")
@@ -463,20 +523,27 @@ def get_project_render_coverage_report(
             "JS_RENDER_BUDGET_EXHAUSTED",
         }
 
-        if render_attempted:
-            bucket["render_attempted"] += 1
-        if fetch_backend == "playwright" and state not in {"FAILED", "SKIPPED"}:
-            bucket["recovered_by_browser"] += 1
-            if page_id in unreliable_rendered_page_ids:
-                bucket["unreliable_after_browser"] += 1
-        elif error_code in {"RENDER_REQUIRED", "JS_RENDER_REQUIRED"}:
-            bucket["still_needs_browser"] += 1
-        elif error_code in {"RENDER_BUDGET_EXHAUSTED", "JS_RENDER_BUDGET_EXHAUSTED"}:
-            bucket["capacity_busy"] += 1
-        elif state in {"FAILED", "SKIPPED"}:
-            bucket["not_loaded_for_other_reasons"] += 1
-        elif state not in {"FAILED", "SKIPPED"} and fetch_backend in {"httpx", "curl_cffi"}:
-            bucket["loaded_without_browser"] += 1
+        _record_render_outcome(
+            bucket,
+            state=state,
+            error_code=error_code,
+            fetch_backend=fetch_backend,
+            render_attempted=render_attempted,
+            page_id=page_id,
+            unreliable_rendered_page_ids=unreliable_rendered_page_ids,
+        )
+        page_type = str(feature_by_page_id.get(page_id, {}).get("page_type") or _render_page_type_for_url_doc(doc))
+        if page_type not in by_page_type:
+            by_page_type[page_type] = _empty_render_page_type_bucket(page_type)
+        _record_render_outcome(
+            by_page_type[page_type],
+            state=state,
+            error_code=error_code,
+            fetch_backend=fetch_backend,
+            render_attempted=render_attempted,
+            page_id=page_id,
+            unreliable_rendered_page_ids=unreliable_rendered_page_ids,
+        )
 
     stats = job.get("stats") if isinstance(job.get("stats"), dict) else {}
     summary = _render_coverage_summary(stats)
@@ -525,6 +592,7 @@ def get_project_render_coverage_report(
         "finished_at": job.get("finished_at"),
         "summary": summary,
         "by_priority": by_priority,
+        "by_page_type": dict(sorted(by_page_type.items())),
         "metadata": {
             "per_url_render_outcomes_known": known_render_outcomes,
             "expected_render_attempts_from_job_stats": expected_render_attempts,

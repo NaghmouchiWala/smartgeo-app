@@ -77,6 +77,7 @@ Already implemented:
 - render coverage report endpoint: `/projects/{project_id}/observability/render-coverage`
 - per-URL render metadata for new crawls: backend used, render attempted, priority, timeout and skip reason
 - render reports now separate pages not loaded for non-render reasons, such as HTTP errors or crawl rules, so priority totals reconcile cleanly
+- render reports now expose outcomes by page type, so product/category/support/utility render coverage can be QAed separately from generic priority buckets
 - Crawl Job Details now uses the render coverage report to distinguish current browser-capacity blockers from capacity waits recovered by retry
 - tests for render priority and render stats
 
@@ -98,13 +99,13 @@ Latest Bloc B QA evidence:
 - Tdiscount large run `6a071f352928b6098d69c3d6` on 2026-05-15 was launched with `max_urls_total=1000` and produced 900 discovered URLs
 - Tdiscount large render coverage: 742 browser render attempts including retries, 741 succeeded, 0 still needing render, 1 capacity-busy attempt recovered by retry, and report acceptance was `ready`
 - Tdiscount large high-priority coverage: 677 pages recovered by browser rendering, 15 loaded without browser rendering, 142 not loaded for non-render reasons, 0 final capacity-busy pages, 0 unreliable after browser rendering
+- Tdiscount large page-type coverage: 517 product pages, 103 category pages, 21 landing pages, 15 article pages, 83 utility pages and 2 support pages recovered by browser rendering; 0 page-type buckets had final capacity blockers or unreliable rendered snapshots
 - Tdiscount large demo readiness: GSC synced, 1116 visible recommendations, 184 publishable draft recommendations, 90 recommendations with Search Console metrics
 
 Bloc B is not yet complete because the current implementation proves the mechanics and exposes a backend report, but not the full product loop:
 
 - no dedicated render budget dashboard yet
 - no before/after crawl comparison showing fewer important pages lost to render capacity
-- no large-crawl pass that checks render outcomes by page type, priority and business value
 - no full UI surface yet beyond Crawl Job Details for comparing render outcomes by page type, priority and business value
 
 Bloc B acceptance criteria:

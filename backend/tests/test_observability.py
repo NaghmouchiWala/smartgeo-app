@@ -292,6 +292,9 @@ def test_render_coverage_report_groups_by_priority_without_raw_urls(test_env):
     assert report["by_priority"]["high"]["capacity_busy"] == 1
     assert report["by_priority"]["high"]["not_loaded_for_other_reasons"] == 1
     assert report["by_priority"]["low"]["still_needs_browser"] == 1
+    assert report["by_page_type"]["product"]["total_urls"] == 2
+    assert report["by_page_type"]["category"]["capacity_busy"] == 1
+    assert report["by_page_type"]["other"]["still_needs_browser"] == 1
     assert report["metadata"]["per_url_render_outcomes_complete"] is True
     assert report["acceptance"]["status"] == "needs_render_capacity"
     assert "shop.test" not in str(report)
