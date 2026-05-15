@@ -61,6 +61,25 @@ def test_build_action_quality_contract_populates_expected_fields():
     assert contract["engine_version"] == "2.4"
 
 
+def test_build_action_quality_contract_humanizes_page_language_fix():
+    contract = build_action_quality_contract(
+        action={
+            "type": "SET_HTML_LANG",
+            "payload": {"current": "", "proposed": "fr"},
+        },
+        page_type_details={"page_type": "product", "source": "url", "confirmed": False},
+        engine_version="2.4",
+        features={"word_count": 710},
+    )
+
+    assert contract["problem_summary"] == "This product page (710 words) is missing a page language value."
+    assert contract["value_summary"] == (
+        "Set the page language so browsers, search engines and assistive tools interpret the content correctly. "
+        "Proposed language: fr."
+    )
+    assert contract["field_modified"] == "html_lang"
+
+
 def test_mark_action_needs_reaudit_for_missing_or_old_version():
     assert mark_action_needs_reaudit({}, current_engine_version="2.4") is True
     assert mark_action_needs_reaudit({"engine_version": "2.3"}, current_engine_version="2.4") is True

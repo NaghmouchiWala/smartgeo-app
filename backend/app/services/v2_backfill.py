@@ -12,6 +12,7 @@ from app.services.utils import validate_object_id
 
 
 BACKFILL_VERSION = "v2_recommendations_backfill_2026_05_12"
+_TECHNICAL_FOUNDATION_ACTIONS = {"SET_HTML_LANG", "SET_VIEWPORT", "SET_CANONICAL", "ADD_H1"}
 
 
 def _db(db: Database | None = None) -> Database:
@@ -40,6 +41,8 @@ def _derive_outcome(action: dict[str, Any], features: dict[str, Any] | None) -> 
         return "structured_data_quality"
     if action_type == "INTERNAL_LINKING_OPPORTUNITY":
         return "internal_linking"
+    if action_type in _TECHNICAL_FOUNDATION_ACTIONS:
+        return "technical_foundation"
     if action_type.startswith("ADD_") or action_type.startswith("IMPROVE_"):
         return "ai_citation_readiness"
     return "template_impact"

@@ -30,6 +30,8 @@ _VALUE_SUMMARIES = {
     "UPDATE_META_DESCRIPTION": "Improve the meta description so search snippets are clearer and more compelling.",
     "ADD_H1": "Add a clear primary heading that matches the page topic.",
     "SET_CANONICAL": "Set a cleaner canonical URL to reduce ambiguity for search engines.",
+    "SET_HTML_LANG": "Set the page language so browsers, search engines and assistive tools interpret the content correctly.",
+    "SET_VIEWPORT": "Add a mobile viewport tag so the page can render predictably on phones and tablets.",
     "ADD_TLDR_SUMMARY": "Add a short answer-first summary so AI systems can extract the page faster.",
     "ADD_CITATION_SOURCES": "Add external sources that strengthen factual trust and citation potential.",
     "ADD_STATISTICS": "Add sourced quantitative proof points that support the page's claims.",
@@ -48,6 +50,8 @@ _FIELD_MODIFIED = {
     "UPDATE_META_DESCRIPTION": "meta_description",
     "ADD_H1": "h1",
     "SET_CANONICAL": "canonical_url",
+    "SET_HTML_LANG": "html_lang",
+    "SET_VIEWPORT": "viewport",
     "ADD_TLDR_SUMMARY": "page_content",
     "ADD_CITATION_SOURCES": "page_content",
     "ADD_STATISTICS": "page_content",
@@ -66,6 +70,8 @@ _ACTION_LABELS = {
     "UPDATE_META_DESCRIPTION": "meta description",
     "ADD_H1": "primary heading",
     "SET_CANONICAL": "canonical URL",
+    "SET_HTML_LANG": "page language",
+    "SET_VIEWPORT": "mobile viewport",
     "ADD_TLDR_SUMMARY": "answer-first summary",
     "ADD_CITATION_SOURCES": "citation sources",
     "ADD_STATISTICS": "supporting statistics",
@@ -123,6 +129,13 @@ def _page_context_bits(*, page_type: str, features: dict[str, Any] | None) -> li
     return bits
 
 
+def _format_page_context(*, page_type: str, features: dict[str, Any] | None) -> str:
+    bits = _page_context_bits(page_type=page_type, features=features)
+    if len(bits) == 1:
+        return bits[0]
+    return f"{bits[0]} ({', '.join(bits[1:])})"
+
+
 def _format_score_percent(value: float | None) -> str | None:
     if value is None:
         return None
@@ -142,7 +155,7 @@ def _build_problem_summary(
     payload = action.get("payload") or {}
     score_context = action.get("geo_score_context") or {}
     rule = action.get("source_rule") or {}
-    page_context = ", ".join(_page_context_bits(page_type=page_type_details["page_type"], features=features))
+    page_context = _format_page_context(page_type=page_type_details["page_type"], features=features)
 
     if action_type in {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"}:
         current = str(payload.get("current") or "").strip()
@@ -153,6 +166,13 @@ def _build_problem_summary(
         return f"This {page_context} is missing a clean primary heading."
     if action_type == "SET_CANONICAL":
         return f"This {page_context} has no clean self-referencing canonical candidate."
+    if action_type == "SET_HTML_LANG":
+        current = str(payload.get("current") or "").strip()
+        if current:
+            return f"This {page_context} has a page language value that should be reviewed."
+        return f"This {page_context} is missing a page language value."
+    if action_type == "SET_VIEWPORT":
+        return f"This {page_context} is missing a mobile viewport tag."
 
     score_key = str(score_context.get("score_key") or rule.get("score_key") or "").strip().replace("_", " ")
     score_value = _format_score_percent(_safe_float(score_context.get("score_value")))
@@ -187,6 +207,14 @@ def _build_value_summary(
         proposed = str(payload.get("proposed") or "").strip()
         if proposed:
             return f"{base} Proposed heading length: {len(proposed)} chars."
+    if action_type == "SET_HTML_LANG":
+        proposed = str(payload.get("proposed") or "").strip()
+        if proposed:
+            return f"{base} Proposed language: {proposed}."
+    if action_type == "SET_VIEWPORT":
+        proposed = str(payload.get("proposed") or "").strip()
+        if proposed:
+            return f"{base} Proposed viewport value is ready for review."
 
     score_key = str(score_context.get("score_key") or "").strip().replace("_", " ")
     score_value = _format_score_percent(_safe_float(score_context.get("score_value")))

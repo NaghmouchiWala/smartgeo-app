@@ -61,3 +61,37 @@ def test_v2_backfill_is_project_scoped_and_idempotent(test_env):
 
     second_apply = run_v2_recommendations_backfill(project_id=project_id, apply=True, db=db)
     assert second_apply["changed"] == 0
+
+
+def test_v2_backfill_derives_technical_foundation_actions(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = ObjectId()
+
+    db.page_features.insert_one(
+        {
+            "project_id": project_id,
+            "page_id": page_id,
+            "url": "https://example.test/produit/demo/",
+            "page_type": "product",
+        }
+    )
+    db.actions.insert_one(
+        {
+            "_id": action_id,
+            "project_id": project_id,
+            "page_id": page_id,
+            "type": "SET_HTML_LANG",
+            "status": "PROPOSED",
+            "url": "https://example.test/produit/demo/",
+            "business_context": {"outcome": "template_impact"},
+        }
+    )
+
+    applied = run_v2_recommendations_backfill(project_id=project_id, apply=True, db=db)
+
+    assert applied["changed"] == 1
+    updated = db.actions.find_one({"_id": action_id})
+    assert updated["business_context"]["outcome"] == "technical_foundation"
+    assert updated["template_group_key"].endswith("::SET_HTML_LANG")
