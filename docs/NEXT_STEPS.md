@@ -74,12 +74,14 @@ Already implemented:
   - `JS_RENDER_BUDGET_EXHAUSTED`
 - crawl stats for render attempted, succeeded, required, budget exhausted and priority buckets
 - observability summary for render coverage and capacity-busy states
+- render coverage report endpoint: `/projects/{project_id}/observability/render-coverage`
+- per-URL render metadata for new crawls: backend used, render attempted, priority, timeout and skip reason
 - tests for render priority and render stats
 
-Bloc B is not yet complete because the current implementation proves the mechanics, but not the full product loop:
+Bloc B is not yet complete because the current implementation proves the mechanics and exposes a backend report, but not the full product loop:
 
-- no dedicated render budget dashboard or QA report yet
-- no acceptance gate that says important product/category pages are recovered when render capacity is available
+- no dedicated render budget dashboard yet
+- no completed 500-URL acceptance run that proves important product/category pages are recovered when render capacity is available
 - no before/after crawl comparison showing fewer important pages lost to render capacity
 - no large-crawl pass that checks render outcomes by page type, priority and business value
 - no UI that clearly separates "page needs browser rendering" from "browser capacity was busy" in every relevant user-facing state

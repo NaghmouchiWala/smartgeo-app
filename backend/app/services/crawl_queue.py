@@ -307,25 +307,31 @@ def mark_retry_or_fail(
     error_detail: str,
     retryable: bool,
     worker_id: str | None = None,
+    extra: dict[str, Any] | None = None,
     db: Optional[Database] = None,
 ) -> str:
     now = _utc_now()
     claim_filter: dict[str, Any] = {"job_id": job_id, "url_key": url_key}
     if worker_id:
         claim_filter["locked_by"] = worker_id
+    payload: dict[str, Any] = {
+        "error_code": error_code,
+        "error_detail": error_detail[:500],
+        "updated_at": now,
+        "locked_by": None,
+        "locked_until": None,
+    }
+    if extra:
+        payload |= extra
     if retryable and attempts < URL_MAX_ATTEMPTS:
         backoff = RETRY_BACKOFF_SECONDS[min(attempts - 1, len(RETRY_BACKOFF_SECONDS) - 1)]
         result = _col(db).update_one(
             claim_filter,
             {
                 "$set": {
+                    **payload,
                     "state": URL_STATE_PENDING,
                     "next_retry_at": now + timedelta(seconds=backoff),
-                    "error_code": error_code,
-                    "error_detail": error_detail[:500],
-                    "updated_at": now,
-                    "locked_by": None,
-                    "locked_until": None,
                 }
             },
         )
@@ -337,12 +343,8 @@ def mark_retry_or_fail(
         claim_filter,
         {
             "$set": {
+                **payload,
                 "state": URL_STATE_FAILED,
-                "error_code": error_code,
-                "error_detail": error_detail[:500],
-                "updated_at": now,
-                "locked_by": None,
-                "locked_until": None,
             }
         },
     )

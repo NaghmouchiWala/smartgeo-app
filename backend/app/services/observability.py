@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
+from urllib.parse import urlparse
 
 from pymongo.database import Database
 
@@ -87,6 +88,63 @@ def _render_coverage_summary(stats: dict[str, Any] | None) -> dict[str, Any]:
             "low": _safe_int(stats.get("render_priority_low")),
         },
     }
+
+
+def _render_priority_for_url_doc(doc: dict[str, Any]) -> str:
+    url = str(doc.get("url_normalized") or doc.get("url") or "")
+    parsed = urlparse(url)
+    path = (parsed.path or "/").lower()
+    try:
+        depth = int(doc.get("depth") or 0)
+    except (TypeError, ValueError):
+        depth = 0
+    try:
+        queue_priority = int(doc.get("priority") or 0)
+    except (TypeError, ValueError):
+        queue_priority = 0
+
+    if depth == 0 or queue_priority >= 100:
+        return "high"
+    commerce_markers = (
+        "/product",
+        "/produit",
+        "/products",
+        "/category",
+        "/categorie",
+        "/categorie-produit",
+        "/collections",
+        "/shop",
+        "/boutique",
+    )
+    if any(marker in path for marker in commerce_markers) and not parsed.query:
+        return "high"
+    low_value_markers = ("/tag/", "/tags/", "/author/", "/feed", "/search")
+    if parsed.query or any(marker in path for marker in low_value_markers):
+        return "low"
+    return "normal"
+
+
+def _empty_render_priority_bucket(priority: str) -> dict[str, Any]:
+    return {
+        "priority": priority,
+        "total_urls": 0,
+        "render_attempted": 0,
+        "recovered_by_browser": 0,
+        "still_needs_browser": 0,
+        "capacity_busy": 0,
+        "loaded_without_browser": 0,
+        "unreliable_after_browser": 0,
+    }
+
+
+def _render_readiness_status(*, high_total: int, high_problem_count: int, capacity_busy: int) -> str:
+    if high_total <= 0:
+        return "no_high_priority_pages"
+    if high_problem_count == 0:
+        return "ready"
+    if capacity_busy > 0:
+        return "needs_render_capacity"
+    return "needs_render_qa"
 
 
 def _as_aware_datetime(value: Any) -> datetime | None:
@@ -311,6 +369,163 @@ def _worker_heartbeats(database: Database) -> dict[str, Any]:
     return get_worker_heartbeats(db=database)
 
 
+def get_project_render_coverage_report(
+    project_id: str,
+    *,
+    job_id: str | None = None,
+    db: Database | None = None,
+) -> dict[str, Any]:
+    validate_object_id(project_id, "project_id")
+    database = _db(db)
+    crawl_jobs = database["crawl_jobs"]
+    crawl_urls = database["crawl_job_urls"]
+    features = database["page_features"]
+
+    job_query: dict[str, Any] = {"project_id": project_id}
+    if job_id:
+        job_query["_id"] = validate_object_id(job_id, "job_id")
+    job = crawl_jobs.find_one(job_query, sort=[("created_at", -1)])
+    if not job:
+        return {
+            "project_id": project_id,
+            "job_id": job_id,
+            "status": "not_started",
+            "summary": _render_coverage_summary({}),
+            "by_priority": {
+                "high": _empty_render_priority_bucket("high"),
+                "normal": _empty_render_priority_bucket("normal"),
+                "low": _empty_render_priority_bucket("low"),
+            },
+            "acceptance": {
+                "status": "no_crawl_job",
+                "ready_for_bloc_b_qa": False,
+                "notes": ["Run a crawl before evaluating browser render coverage."],
+            },
+        }
+
+    resolved_job_id = str(job["_id"])
+    page_ids = [
+        str(page_id)
+        for page_id in crawl_urls.distinct("page_id", {"job_id": resolved_job_id})
+        if page_id
+    ]
+    unreliable_rendered_page_ids: set[str] = set()
+    if page_ids:
+        unreliable_rendered_page_ids = {
+            str(row.get("page_id"))
+            for row in features.find(
+                {
+                    "project_id": project_id,
+                    "page_id": {"$in": page_ids},
+                    "fetch_backend": "playwright",
+                    "snapshot_quality.reliable": False,
+                },
+                {"_id": 0, "page_id": 1},
+            )
+            if row.get("page_id")
+        }
+
+    by_priority = {
+        "high": _empty_render_priority_bucket("high"),
+        "normal": _empty_render_priority_bucket("normal"),
+        "low": _empty_render_priority_bucket("low"),
+    }
+    for doc in crawl_urls.find(
+        {"job_id": resolved_job_id},
+        {
+            "_id": 0,
+            "url": 1,
+            "url_normalized": 1,
+            "depth": 1,
+            "priority": 1,
+            "state": 1,
+            "error_code": 1,
+            "fetch_backend": 1,
+            "render_attempted": 1,
+            "render_priority": 1,
+            "page_id": 1,
+        },
+    ):
+        priority = str(doc.get("render_priority") or _render_priority_for_url_doc(doc)).lower()
+        if priority not in by_priority:
+            priority = "normal"
+        bucket = by_priority[priority]
+        bucket["total_urls"] += 1
+        error_code = str(doc.get("error_code") or "").upper()
+        state = str(doc.get("state") or "")
+        fetch_backend = str(doc.get("fetch_backend") or "")
+        page_id = str(doc.get("page_id") or "")
+        render_attempted = bool(doc.get("render_attempted")) or error_code in {
+            "RENDER_REQUIRED",
+            "JS_RENDER_REQUIRED",
+            "RENDER_BUDGET_EXHAUSTED",
+            "JS_RENDER_BUDGET_EXHAUSTED",
+        }
+
+        if render_attempted:
+            bucket["render_attempted"] += 1
+        if fetch_backend == "playwright" and state not in {"FAILED", "SKIPPED"}:
+            bucket["recovered_by_browser"] += 1
+            if page_id in unreliable_rendered_page_ids:
+                bucket["unreliable_after_browser"] += 1
+        elif error_code in {"RENDER_REQUIRED", "JS_RENDER_REQUIRED"}:
+            bucket["still_needs_browser"] += 1
+        elif error_code in {"RENDER_BUDGET_EXHAUSTED", "JS_RENDER_BUDGET_EXHAUSTED"}:
+            bucket["capacity_busy"] += 1
+        elif state not in {"FAILED", "SKIPPED"} and fetch_backend in {"httpx", "curl_cffi"}:
+            bucket["loaded_without_browser"] += 1
+
+    stats = job.get("stats") if isinstance(job.get("stats"), dict) else {}
+    summary = _render_coverage_summary(stats)
+    known_render_outcomes = sum(int(bucket["render_attempted"]) for bucket in by_priority.values())
+    expected_render_attempts = int(summary["attempted"])
+    per_url_render_outcomes_complete = expected_render_attempts == 0 or known_render_outcomes >= expected_render_attempts
+    high = by_priority["high"]
+    high_problem_count = int(high["still_needs_browser"]) + int(high["capacity_busy"]) + int(high["unreliable_after_browser"])
+    if not per_url_render_outcomes_complete:
+        status = "needs_new_crawl_for_detail"
+    else:
+        status = _render_readiness_status(
+            high_total=int(high["total_urls"]),
+            high_problem_count=high_problem_count,
+            capacity_busy=int(high["capacity_busy"]),
+        )
+    notes: list[str] = []
+    if not per_url_render_outcomes_complete:
+        notes.append("This crawl has global render counts but incomplete per-URL render details. Run a new crawl for full priority-level QA.")
+    if high["recovered_by_browser"]:
+        notes.append("High-priority pages were recovered by browser rendering.")
+    if high["capacity_busy"]:
+        notes.append("Some high-priority pages hit browser capacity and should be retried.")
+    if high["still_needs_browser"]:
+        notes.append("Some high-priority pages still need browser rendering before review.")
+    if high["unreliable_after_browser"]:
+        notes.append("Some rendered high-priority pages remain unreliable and must stay gated.")
+    if not notes:
+        notes.append("No high-priority render blockers were found in this crawl.")
+
+    return {
+        "project_id": project_id,
+        "job_id": resolved_job_id,
+        "status": job.get("status"),
+        "created_at": job.get("created_at"),
+        "finished_at": job.get("finished_at"),
+        "summary": summary,
+        "by_priority": by_priority,
+        "metadata": {
+            "per_url_render_outcomes_known": known_render_outcomes,
+            "expected_render_attempts_from_job_stats": expected_render_attempts,
+            "per_url_render_outcomes_complete": per_url_render_outcomes_complete,
+        },
+        "acceptance": {
+            "status": status,
+            "ready_for_bloc_b_qa": status in {"ready", "needs_render_capacity", "needs_render_qa"},
+            "high_priority_problem_count": high_problem_count,
+            "notes": notes,
+        },
+    }
+
+
 def get_project_demo_readiness(project_id: str, *, db: Database | None = None) -> dict[str, Any]:
     validate_object_id(project_id, "project_id")
     database = _db(db)
@@ -349,6 +564,11 @@ def get_project_demo_readiness(project_id: str, *, db: Database | None = None) -
     gsc_funnel = funnel.get("gsc") if isinstance(funnel.get("gsc"), dict) else {}
     crawl_stats = ((crawl or {}).get("stats") or {})
     render_coverage = _render_coverage_summary(crawl_stats)
+    render_report = get_project_render_coverage_report(
+        project_id,
+        job_id=str(crawl["_id"]) if crawl and crawl.get("_id") else None,
+        db=database,
+    )
 
     return {
         "project_id": project_id,
@@ -366,6 +586,7 @@ def get_project_demo_readiness(project_id: str, *, db: Database | None = None) -
         "pages_with_gsc_metrics": int(gsc_funnel.get("pages_with_metrics") or 0),
         "recommendations_with_gsc_metrics": int(gsc_funnel.get("recommendations_with_metrics") or 0),
         "render_coverage_summary": render_coverage,
+        "render_coverage_report": render_report,
         "visible_recommendations_count": funnel["funnel"]["visible_recommendation"],
         "publishable_recommendations_count": funnel["funnel"]["publishable_recommendation"],
         "measurement_ready_recommendations_count": int(measurement_ready),

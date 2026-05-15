@@ -207,3 +207,48 @@ def test_observability_summary_counts_actions_beyond_old_5000_cap(client):
     assert res.status_code == 200, res.text
     payload = res.json()
     assert payload["action_mode_distribution"]["auto_safe"] == 5001
+
+
+def test_render_coverage_endpoint_is_project_scoped_and_sanitized(client):
+    auth = _signup(client, name="Render User", email="render_user@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="Render Project", base_url="https://example.com")
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    job_id = str(ObjectId())
+    db["crawl_jobs"].insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "created_at": now,
+            "finished_at": now,
+            "stats": {
+                "render_attempted": 1,
+                "render_succeeded": 1,
+                "render_priority_high": 1,
+            },
+        }
+    )
+    db["crawl_job_urls"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "job_id": job_id,
+            "url_normalized": "https://example.com/produit/private-product/",
+            "state": "FETCHED",
+            "fetch_backend": "playwright",
+            "render_attempted": True,
+            "render_priority": "high",
+        }
+    )
+
+    res = client.get(
+        f"/projects/{project_id}/observability/render-coverage?job_id={job_id}",
+        headers=_auth_headers(auth["access_token"]),
+    )
+
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["job_id"] == job_id
+    assert payload["by_priority"]["high"]["recovered_by_browser"] == 1
+    assert "private-product" not in str(payload)

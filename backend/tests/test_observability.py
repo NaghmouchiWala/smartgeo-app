@@ -5,7 +5,11 @@ from datetime import datetime, timezone
 from bson import ObjectId
 
 from app.services.mongo import get_db
-from app.services.observability import get_project_demo_readiness, get_project_observability_funnel
+from app.services.observability import (
+    get_project_demo_readiness,
+    get_project_observability_funnel,
+    get_project_render_coverage_report,
+)
 from app.services.worker_heartbeat import mark_worker_heartbeat
 
 
@@ -202,6 +206,160 @@ def test_demo_readiness_exposes_browser_render_coverage(test_env):
         "priority": {"high": 4, "normal": 6, "low": 2},
     }
     assert report["last_crawl_reliability_summary"]["browser_render"]["capacity_busy"] == 1
+    assert report["render_coverage_report"]["summary"]["capacity_busy"] == 1
+
+
+def test_render_coverage_report_groups_by_priority_without_raw_urls(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    rendered_page_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "created_at": datetime(2026, 5, 2, tzinfo=timezone.utc),
+            "finished_at": datetime(2026, 5, 2, tzinfo=timezone.utc),
+            "stats": {
+                "render_attempted": 3,
+                "render_succeeded": 1,
+                "render_required": 1,
+                "render_budget_exhausted": 1,
+                "render_priority_high": 2,
+                "render_priority_low": 1,
+            },
+        }
+    )
+    db.crawl_job_urls.insert_many(
+        [
+            {
+                "project_id": project_id,
+                "job_id": job_id,
+                "url_normalized": "https://shop.test/produit/laptop/",
+                "url_key": "https://shop.test/produit/laptop/",
+                "state": "FETCHED",
+                "fetch_backend": "playwright",
+                "render_attempted": True,
+                "render_priority": "high",
+                "page_id": rendered_page_id,
+            },
+            {
+                "project_id": project_id,
+                "job_id": job_id,
+                "url_normalized": "https://shop.test/categorie-produit/laptops/",
+                "url_key": "https://shop.test/categorie-produit/laptops/",
+                "state": "PENDING",
+                "error_code": "RENDER_BUDGET_EXHAUSTED",
+                "render_attempted": True,
+                "render_priority": "high",
+            },
+            {
+                "project_id": project_id,
+                "job_id": job_id,
+                "url_normalized": "https://shop.test/search/?q=laptop",
+                "url_key": "https://shop.test/search/",
+                "state": "FAILED",
+                "error_code": "RENDER_REQUIRED",
+                "render_attempted": True,
+                "render_priority": "low",
+            },
+        ]
+    )
+    db.page_features.insert_one(
+        {
+            "project_id": project_id,
+            "page_id": rendered_page_id,
+            "fetch_backend": "playwright",
+            "snapshot_quality": {"reliable": True},
+        }
+    )
+
+    report = get_project_render_coverage_report(project_id, job_id=job_id, db=db)
+
+    assert report["summary"]["attempted"] == 3
+    assert report["by_priority"]["high"]["total_urls"] == 2
+    assert report["by_priority"]["high"]["recovered_by_browser"] == 1
+    assert report["by_priority"]["high"]["capacity_busy"] == 1
+    assert report["by_priority"]["low"]["still_needs_browser"] == 1
+    assert report["metadata"]["per_url_render_outcomes_complete"] is True
+    assert report["acceptance"]["status"] == "needs_render_capacity"
+    assert "shop.test" not in str(report)
+
+
+def test_render_coverage_report_counts_unreliable_rendered_snapshots(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    page_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "created_at": datetime(2026, 5, 2, tzinfo=timezone.utc),
+            "stats": {"render_attempted": 1, "render_succeeded": 1, "render_priority_high": 1},
+        }
+    )
+    db.crawl_job_urls.insert_one(
+        {
+            "project_id": project_id,
+            "job_id": job_id,
+            "url_normalized": "https://shop.test/produit/fragile/",
+            "url_key": "https://shop.test/produit/fragile/",
+            "state": "FETCHED",
+            "fetch_backend": "playwright",
+            "render_attempted": True,
+            "render_priority": "high",
+            "page_id": page_id,
+        }
+    )
+    db.page_features.insert_one(
+        {
+            "project_id": project_id,
+            "page_id": page_id,
+            "fetch_backend": "playwright",
+            "snapshot_quality": {"reliable": False},
+        }
+    )
+
+    report = get_project_render_coverage_report(project_id, job_id=job_id, db=db)
+
+    assert report["by_priority"]["high"]["recovered_by_browser"] == 1
+    assert report["by_priority"]["high"]["unreliable_after_browser"] == 1
+    assert report["acceptance"]["status"] == "needs_render_qa"
+
+
+def test_render_coverage_report_marks_legacy_crawl_detail_incomplete(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "created_at": datetime(2026, 5, 2, tzinfo=timezone.utc),
+            "stats": {"render_attempted": 5, "render_succeeded": 5, "render_priority_high": 5},
+        }
+    )
+    db.crawl_job_urls.insert_one(
+        {
+            "project_id": project_id,
+            "job_id": job_id,
+            "url_normalized": "https://shop.test/produit/legacy/",
+            "url_key": "https://shop.test/produit/legacy/",
+            "state": "FETCHED",
+        }
+    )
+
+    report = get_project_render_coverage_report(project_id, job_id=job_id, db=db)
+
+    assert report["metadata"]["per_url_render_outcomes_known"] == 0
+    assert report["metadata"]["expected_render_attempts_from_job_stats"] == 5
+    assert report["metadata"]["per_url_render_outcomes_complete"] is False
+    assert report["acceptance"]["status"] == "needs_new_crawl_for_detail"
+    assert report["acceptance"]["ready_for_bloc_b_qa"] is False
 
 
 def test_worker_heartbeat_status_is_not_unknown(test_env):

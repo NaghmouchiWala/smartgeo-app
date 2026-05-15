@@ -1092,6 +1092,13 @@ async def _url_worker_loop(
                 error_detail=result.error_detail or render_error_detail,
                 retryable=True,
                 worker_id=worker_id,
+                extra={
+                    "fetch_backend": result.fetch_backend,
+                    "render_attempted": bool(result.render_attempted),
+                    "render_priority": result.render_priority,
+                    "render_queue_timeout_ms": result.render_queue_timeout_ms,
+                    "render_skip_reason": result.render_skip_reason,
+                },
             )
             if final_state == URL_STATE_FAILED:
                 increment_job_stats(job_id=job_id, increments={"failed": 1})
@@ -1136,6 +1143,11 @@ async def _url_worker_loop(
                 "content_type": result.content_type,
                 "content_length": result.content_length,
                 "url_fetched": result.url_fetched,
+                "fetch_backend": result.fetch_backend,
+                "render_attempted": bool(result.render_attempted),
+                "render_priority": result.render_priority,
+                "render_queue_timeout_ms": result.render_queue_timeout_ms,
+                "render_skip_reason": result.render_skip_reason,
             },
             keep_lock=True,
         ):
