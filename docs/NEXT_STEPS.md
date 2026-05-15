@@ -21,12 +21,79 @@ Completed enough for the current stage:
 - template fingerprints and template group keys for grouped recommendation review
 - GSC sync worker and measurement worker foundations
 - confidence signals with `REVIEW_READY`, `AUTO_DRAFT`, `AUTO_PUBLISH_ELIGIBLE` and `DIAGNOSTIC`
+- Bloc A foundation validated on 2026-05-15:
+  - full backend suite: 561 passed
+  - frontend test suite: 64 passed
+  - TypeScript check passed
+  - `git diff --check` passed
+  - Tdiscount GSC QA synced with real Search Console data
+  - recommendations distinguish project-level Search Console connection from page-level no-data states
+  - observability worker heartbeats report explicit statuses instead of unknown after backend startup
 
 Validated in QA:
 
 - blocked/unreliable crawl profile: TDiscount
 - crawlable commerce profile: Books to Scrape
 - 40 sampled commerce recommendations verified against live DOM on Books to Scrape
+- 500-URL crawl QA profiles:
+  - Tdiscount: GSC-connected commerce crawl with mixed pages with/without Search Console metrics
+  - Electro MBH: commerce crawl without GSC, expected to explain qualitative-only impact
+  - Zoom: crawlable commerce site with malformed/404 URLs handled as crawl quality issues
+
+## Bloc A Closure: SaaS-Ready Foundation
+
+Status: validated.
+
+Bloc A is considered complete for the current stage because the product now has a clean, auditable recommendation foundation:
+
+- recommendations use human-facing labels and business context rather than raw template keys
+- grouped/list/outcome recommendation views have bulk confirmation and safer copy
+- Site Issues avoids duplicate issue visuals and avoids technical terms such as raw, suppressed and unknown in user-facing cards
+- golden dataset V0, fact bank V0, auditable V2 backfill, E2E pipeline, observability funnel and demo readiness report exist
+- Tdiscount GSC QA is connected and synced; page-level missing GSC data is explained as no Search Console data for this page yet
+- critical gates are covered by tests: quality gate, write policy, manual-only handling, stale action handling, audit trail, measurement job creation and backfill idempotence
+
+Remaining non-blockers:
+
+- React test warnings about missing `act(...)` wrappers remain in a few frontend tests, but the test suite passes
+- measurement-ready recommendations remain zero until actions are approved/applied and post-apply checks exist for the project
+- real CMS write-path QA is still required before any autopublish or broad execution demo
+
+## Bloc B: Render Coverage and Exploitable Crawl Coverage
+
+Status: partially started, not yet validated as a complete phase.
+
+Already implemented:
+
+- priority-aware browser rendering for thin HTML pages
+- high priority for homepage, product pages and category pages
+- low priority for query/tag/search-like URLs
+- render queue timeout by priority
+- explicit render outcomes:
+  - `JS_RENDER_REQUIRED`
+  - `JS_RENDER_BUDGET_EXHAUSTED`
+- crawl stats for render attempted, succeeded, required, budget exhausted and priority buckets
+- observability summary for render coverage and capacity-busy states
+- tests for render priority and render stats
+
+Bloc B is not yet complete because the current implementation proves the mechanics, but not the full product loop:
+
+- no dedicated render budget dashboard or QA report yet
+- no acceptance gate that says important product/category pages are recovered when render capacity is available
+- no before/after crawl comparison showing fewer important pages lost to render capacity
+- no large-crawl pass that checks render outcomes by page type, priority and business value
+- no UI that clearly separates "page needs browser rendering" from "browser capacity was busy" in every relevant user-facing state
+
+Bloc B acceptance criteria:
+
+- run at least one 500-URL crawl on a JS-heavy or thin-HTML ecommerce site
+- show render coverage counts by priority: high, normal and low
+- show how many high-priority pages were recovered by Playwright
+- show how many high-priority pages still need rendering or hit capacity limits
+- ensure capacity-busy pages are retriable or clearly explained, not treated as bad content evidence
+- ensure unreliable rendered snapshots remain blocked by quality gates
+- keep robots, SSRF, scope and WAF safety unchanged
+- verify Recommendations, Pages, Site Issues and Demo Readiness use user-friendly render explanations
 
 ## P0: Product Correctness
 
