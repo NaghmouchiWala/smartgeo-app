@@ -6,6 +6,7 @@ from typing import Any
 from pymongo.database import Database
 
 from app.models.page_features import utc_now
+from app.services.action_quality import build_action_quality_contract
 from app.services.mongo import get_db
 from app.services.template_detection import build_template_group_key, detect_template_fingerprint
 from app.services.utils import validate_object_id
@@ -75,11 +76,25 @@ def _desired_fields(action: dict[str, Any], features: dict[str, Any] | None) -> 
         features=features,
     )
     merged_context["template_group_key"] = template_group_key
-    return {
+    desired: dict[str, Any] = {
         "template_fingerprint": template_fingerprint,
         "template_group_key": template_group_key,
         "business_context": merged_context,
     }
+    action_type = str(action.get("type") or "")
+    if action_type in _TECHNICAL_FOUNDATION_ACTIONS:
+        quality_contract = build_action_quality_contract(
+            action=action,
+            page_type_details={
+                "page_type": page_type,
+                "source": str(action.get("page_type_source") or "backfill"),
+                "confirmed": bool(action.get("page_type_confirmed")),
+            },
+            engine_version=str(action.get("engine_version") or "2.4"),
+            features=features,
+        )
+        desired.update(quality_contract)
+    return desired
 
 
 def _diff(action: dict[str, Any], desired: dict[str, Any]) -> dict[str, Any]:

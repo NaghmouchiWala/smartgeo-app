@@ -83,8 +83,11 @@ def test_v2_backfill_derives_technical_foundation_actions(test_env):
             "project_id": project_id,
             "page_id": page_id,
             "type": "SET_HTML_LANG",
+            "payload": {"current": "", "proposed": "fr"},
             "status": "PROPOSED",
             "url": "https://example.test/produit/demo/",
+            "problem_summary": "SET_HTML_LANG detected on this page.",
+            "value_summary": "Improve the page with a targeted recommendation. Page length: 710 words.",
             "business_context": {"outcome": "template_impact"},
         }
     )
@@ -95,3 +98,11 @@ def test_v2_backfill_derives_technical_foundation_actions(test_env):
     updated = db.actions.find_one({"_id": action_id})
     assert updated["business_context"]["outcome"] == "technical_foundation"
     assert updated["template_group_key"].endswith("::SET_HTML_LANG")
+    assert updated["problem_summary"] == "This product page is missing a page language value."
+    assert updated["value_summary"] == (
+        "Set the page language so browsers, search engines and assistive tools interpret the content correctly. "
+        "Proposed language: fr."
+    )
+
+    second_apply = run_v2_recommendations_backfill(project_id=project_id, apply=True, db=db)
+    assert second_apply["changed"] == 0
