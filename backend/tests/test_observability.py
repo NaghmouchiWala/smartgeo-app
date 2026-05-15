@@ -406,6 +406,47 @@ def test_render_coverage_report_treats_retry_attempts_as_complete_detail(test_en
     assert report["acceptance"]["status"] == "no_high_priority_pages"
 
 
+def test_render_coverage_report_explains_recovered_capacity_retry(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    page_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "created_at": datetime(2026, 5, 2, tzinfo=timezone.utc),
+            "stats": {
+                "render_attempted": 2,
+                "render_succeeded": 1,
+                "render_budget_exhausted": 1,
+                "render_priority_high": 2,
+            },
+        }
+    )
+    db.crawl_job_urls.insert_one(
+        {
+            "project_id": project_id,
+            "job_id": job_id,
+            "url_normalized": "https://shop.test/produit/recovered/",
+            "url_key": "https://shop.test/produit/recovered/",
+            "state": "FETCHED",
+            "fetch_backend": "playwright",
+            "render_attempted": True,
+            "render_priority": "high",
+            "page_id": page_id,
+        }
+    )
+
+    report = get_project_render_coverage_report(project_id, job_id=job_id, db=db)
+
+    assert report["by_priority"]["high"]["capacity_busy"] == 0
+    assert report["summary"]["capacity_busy"] == 1
+    assert report["acceptance"]["status"] == "ready"
+    assert any("no final URL remains blocked by capacity" in note for note in report["acceptance"]["notes"])
+
+
 def test_worker_heartbeat_status_is_not_unknown(test_env):
     db = get_db()
     mark_worker_heartbeat("gsc_sync", status="running", db=db)

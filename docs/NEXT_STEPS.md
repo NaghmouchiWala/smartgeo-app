@@ -94,11 +94,14 @@ Latest Bloc B QA evidence:
 - Zoom run `6a071c782928b6098d69be91` on 2026-05-15 was launched with `max_urls_total=500`, but the site scope produced 341 discovered URLs for that run
 - Zoom did not require browser rendering: 337 pages loaded without Playwright, 4 pages failed for non-render crawl reasons, and report acceptance was `ready`
 - Zoom is useful as a crawl/error-control profile, but not as a heavy render-coverage profile
+- Tdiscount large run `6a071f352928b6098d69c3d6` on 2026-05-15 was launched with `max_urls_total=1000` and produced 900 discovered URLs
+- Tdiscount large render coverage: 742 browser render attempts including retries, 741 succeeded, 0 still needing render, 1 capacity-busy attempt recovered by retry, and report acceptance was `ready`
+- Tdiscount large high-priority coverage: 677 pages recovered by browser rendering, 15 loaded without browser rendering, 142 not loaded for non-render reasons, 0 final capacity-busy pages, 0 unreliable after browser rendering
+- Tdiscount large demo readiness: GSC synced, 1116 visible recommendations, 184 publishable draft recommendations, 90 recommendations with Search Console metrics
 
 Bloc B is not yet complete because the current implementation proves the mechanics and exposes a backend report, but not the full product loop:
 
 - no dedicated render budget dashboard yet
-- no completed acceptance run on a site that actually exposes 500 or more in-scope URLs to exercise the larger crawl path
 - no before/after crawl comparison showing fewer important pages lost to render capacity
 - no large-crawl pass that checks render outcomes by page type, priority and business value
 - no UI that clearly separates "page needs browser rendering" from "browser capacity was busy" in every relevant user-facing state

@@ -502,6 +502,9 @@ def get_project_render_coverage_report(
         notes.append("High-priority pages were recovered by browser rendering.")
     if high["capacity_busy"]:
         notes.append("Some high-priority pages hit browser capacity and should be retried.")
+    current_capacity_busy = sum(int(bucket["capacity_busy"]) for bucket in by_priority.values())
+    if int(summary["capacity_busy"]) > 0 and current_capacity_busy == 0:
+        notes.append("Browser capacity was hit during retry, but no final URL remains blocked by capacity.")
     if high["still_needs_browser"]:
         notes.append("Some high-priority pages still need browser rendering before review.")
     if high["unreliable_after_browser"]:
