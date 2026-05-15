@@ -505,6 +505,13 @@ def build_business_context(
             )
             validation_method = "Wait for Search Console sync, then compare CTR and clicks after review."
             kpi = "GSC CTR after Search Console sync"
+        elif has_gsc:
+            user_problem = (
+                "This commercial page has a weak or missing search snippet and already has Search Console "
+                "baseline data."
+            )
+            validation_method = "Compare GSC CTR and clicks 28 days after the reviewed snippet change is published."
+            kpi = "GSC CTR and clicks"
         else:
             user_problem = (
                 "This commercial page has a weak or missing search snippet, but Search Console is not connected "
@@ -530,6 +537,10 @@ def build_business_context(
             user_problem = "This page has a weak or missing search snippet, and SmartGEO is waiting for Search Console data to finish syncing."
             validation_method = "Wait for Search Console sync, then compare CTR and clicks after review."
             kpi = "GSC CTR after Search Console sync"
+        elif has_gsc:
+            user_problem = "This page has a weak or missing search snippet and already has Search Console baseline data."
+            validation_method = "Compare GSC CTR and clicks 28 days after the reviewed snippet change is published."
+            kpi = "GSC CTR and clicks"
         else:
             user_problem = "This page has a weak or missing search snippet, but GSC is not connected for measured impact."
             validation_method = "Connect GSC and compare CTR/clicks after the snippet change is reviewed."

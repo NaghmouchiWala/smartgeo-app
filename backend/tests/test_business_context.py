@@ -176,6 +176,42 @@ def test_connected_gsc_page_without_data_uses_page_level_copy():
     assert context["impact"]["kpi"] == "GSC CTR once page data is available"
 
 
+def test_commerce_snippet_with_gsc_baseline_does_not_use_connection_copy():
+    action = {
+        "type": "UPDATE_META_DESCRIPTION",
+        "url": "https://example.com/category/business",
+        "payload": {"current": "", "proposed": "Browse useful business books."},
+        "page_type": "category",
+        "quality_gate": {
+            "visible": True,
+            "snapshot_reliable": True,
+            "page_type_reliable": True,
+            "payload_safe": True,
+            "publish_eligible": True,
+        },
+    }
+
+    enriched = enrich_action_with_business_context(
+        action=action,
+        project_id="project",
+        features=_features(
+            url="https://example.com/category/business",
+            page_type="category",
+            title="Business",
+            h1="Business",
+            word_count=230,
+        ),
+        gsc_metrics={"clicks": 3, "impressions": 120, "position": 14.2},
+        search_console_status="synced_with_data",
+    )
+
+    context = enriched["business_context"]
+    assert "Search Console baseline data" in context["user_problem"]
+    assert "Search Console is not connected" not in context["user_problem"]
+    assert context["impact"]["kpi"] == "GSC CTR and clicks"
+    assert context["no_gsc_mode"] is False
+
+
 def test_alt_text_actions_get_image_accessibility_context():
     action = {
         "type": "ADD_ALT_TEXT",
