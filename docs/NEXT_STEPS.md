@@ -77,6 +77,7 @@ Already implemented:
 - render coverage report endpoint: `/projects/{project_id}/observability/render-coverage`
 - per-URL render metadata for new crawls: backend used, render attempted, priority, timeout and skip reason
 - render reports now separate pages not loaded for non-render reasons, such as HTTP errors or crawl rules, so priority totals reconcile cleanly
+- Crawl Job Details now uses the render coverage report to distinguish current browser-capacity blockers from capacity waits recovered by retry
 - tests for render priority and render stats
 
 Latest Bloc B QA evidence:
@@ -104,7 +105,7 @@ Bloc B is not yet complete because the current implementation proves the mechani
 - no dedicated render budget dashboard yet
 - no before/after crawl comparison showing fewer important pages lost to render capacity
 - no large-crawl pass that checks render outcomes by page type, priority and business value
-- no UI that clearly separates "page needs browser rendering" from "browser capacity was busy" in every relevant user-facing state
+- no full UI surface yet beyond Crawl Job Details for comparing render outcomes by page type, priority and business value
 
 Bloc B acceptance criteria:
 
