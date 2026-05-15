@@ -76,12 +76,22 @@ Already implemented:
 - observability summary for render coverage and capacity-busy states
 - render coverage report endpoint: `/projects/{project_id}/observability/render-coverage`
 - per-URL render metadata for new crawls: backend used, render attempted, priority, timeout and skip reason
+- render reports now separate pages not loaded for non-render reasons, such as HTTP errors or crawl rules, so priority totals reconcile cleanly
 - tests for render priority and render stats
+
+Latest Bloc B QA evidence:
+
+- Tdiscount run `6a07126f7860d11039069e66` on 2026-05-15 was launched with `max_urls_total=500`, but the site scope only produced 150 discovered URLs for that run
+- render coverage report was complete for that crawl: 130 browser renders attempted, 130 succeeded, 0 still needing render, 0 capacity-busy pages
+- high-priority coverage: 120 pages recovered by browser rendering, 3 loaded without browser rendering, 13 not loaded for non-render reasons
+- normal-priority coverage: 10 pages recovered by browser rendering, 1 loaded without browser rendering, 2 not loaded for non-render reasons
+- low-priority coverage: 1 page not loaded for a non-render reason
+- report acceptance was `ready`, with GSC synced and 22 recommendations carrying Search Console metrics
 
 Bloc B is not yet complete because the current implementation proves the mechanics and exposes a backend report, but not the full product loop:
 
 - no dedicated render budget dashboard yet
-- no completed 500-URL acceptance run that proves important product/category pages are recovered when render capacity is available
+- no completed 500-URL acceptance run on a site that actually exposes enough in-scope URLs to exercise the larger crawl path
 - no before/after crawl comparison showing fewer important pages lost to render capacity
 - no large-crawl pass that checks render outcomes by page type, priority and business value
 - no UI that clearly separates "page needs browser rendering" from "browser capacity was busy" in every relevant user-facing state

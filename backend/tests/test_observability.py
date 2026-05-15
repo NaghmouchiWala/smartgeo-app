@@ -264,6 +264,15 @@ def test_render_coverage_report_groups_by_priority_without_raw_urls(test_env):
                 "render_attempted": True,
                 "render_priority": "low",
             },
+            {
+                "project_id": project_id,
+                "job_id": job_id,
+                "url_normalized": "https://shop.test/produit/server-error/",
+                "url_key": "https://shop.test/produit/server-error/",
+                "state": "FAILED",
+                "error_code": "HTTP_500",
+                "render_priority": "high",
+            },
         ]
     )
     db.page_features.insert_one(
@@ -278,9 +287,10 @@ def test_render_coverage_report_groups_by_priority_without_raw_urls(test_env):
     report = get_project_render_coverage_report(project_id, job_id=job_id, db=db)
 
     assert report["summary"]["attempted"] == 3
-    assert report["by_priority"]["high"]["total_urls"] == 2
+    assert report["by_priority"]["high"]["total_urls"] == 3
     assert report["by_priority"]["high"]["recovered_by_browser"] == 1
     assert report["by_priority"]["high"]["capacity_busy"] == 1
+    assert report["by_priority"]["high"]["not_loaded_for_other_reasons"] == 1
     assert report["by_priority"]["low"]["still_needs_browser"] == 1
     assert report["metadata"]["per_url_render_outcomes_complete"] is True
     assert report["acceptance"]["status"] == "needs_render_capacity"

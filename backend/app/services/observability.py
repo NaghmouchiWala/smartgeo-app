@@ -134,6 +134,7 @@ def _empty_render_priority_bucket(priority: str) -> dict[str, Any]:
         "capacity_busy": 0,
         "loaded_without_browser": 0,
         "unreliable_after_browser": 0,
+        "not_loaded_for_other_reasons": 0,
     }
 
 
@@ -472,6 +473,8 @@ def get_project_render_coverage_report(
             bucket["still_needs_browser"] += 1
         elif error_code in {"RENDER_BUDGET_EXHAUSTED", "JS_RENDER_BUDGET_EXHAUSTED"}:
             bucket["capacity_busy"] += 1
+        elif state in {"FAILED", "SKIPPED"}:
+            bucket["not_loaded_for_other_reasons"] += 1
         elif state not in {"FAILED", "SKIPPED"} and fetch_backend in {"httpx", "curl_cffi"}:
             bucket["loaded_without_browser"] += 1
 
@@ -501,6 +504,11 @@ def get_project_render_coverage_report(
         notes.append("Some high-priority pages still need browser rendering before review.")
     if high["unreliable_after_browser"]:
         notes.append("Some rendered high-priority pages remain unreliable and must stay gated.")
+    if high["not_loaded_for_other_reasons"]:
+        notes.append(
+            "Some high-priority pages did not load for reasons outside browser rendering, "
+            "such as HTTP errors or crawl rules."
+        )
     if not notes:
         notes.append("No high-priority render blockers were found in this crawl.")
 
