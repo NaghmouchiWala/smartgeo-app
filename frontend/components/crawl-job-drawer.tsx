@@ -20,11 +20,11 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { X, RefreshCw, Ban, Loader2 } from "lucide-react"
-import { getCrawlJob, cancelCrawlJob } from "@/lib/crawl-api"
+import { getCrawlJob, cancelCrawlJob, getRenderCoverageReport } from "@/lib/crawl-api"
 import { StatusBadge } from "@/components/ui/status-badge"
 import { CrawlUrlsTab } from "@/components/crawl-urls-tab"
 import { CrawlErrorsTab } from "@/components/crawl-errors-tab"
-import type { CrawlJob, CrawlJobStats, CrawlJobConfig } from "@/lib/crawl-types"
+import type { CrawlJob, CrawlJobStats, CrawlJobConfig, RenderCoverageReport } from "@/lib/crawl-types"
 
 interface CrawlJobDrawerProps {
   projectId: string
@@ -46,6 +46,17 @@ function statNumber(value: unknown): number {
 }
 
 // ── Stats KPI grid ───────────────────────────────────────────────
+
+function hasRenderCoverageStats(stats: CrawlJobStats) {
+  return (
+    statNumber(stats.render_attempted) +
+    statNumber(stats.render_required) +
+    statNumber(stats.render_budget_exhausted) +
+    statNumber(stats.render_priority_high) +
+    statNumber(stats.render_priority_normal) +
+    statNumber(stats.render_priority_low)
+  ) > 0
+}
 
 const STAT_LABELS: { key: keyof CrawlJobStats; label: string }[] = [
   { key: "discovered_total", label: "URLs Found" },
@@ -104,7 +115,7 @@ function StatsGrid({ stats }: { stats: CrawlJobStats }) {
   )
 }
 
-function RenderCoverageSummary({ stats }: { stats: CrawlJobStats }) {
+function RenderCoverageSummary({ stats, report }: { stats: CrawlJobStats; report?: RenderCoverageReport | null }) {
   const attempted = statNumber(stats.render_attempted)
   const succeeded = statNumber(stats.render_succeeded)
   const stillNeedsRender = statNumber(stats.render_required)
@@ -112,13 +123,29 @@ function RenderCoverageSummary({ stats }: { stats: CrawlJobStats }) {
   const highPriority = statNumber(stats.render_priority_high)
   const normalPriority = statNumber(stats.render_priority_normal)
   const lowPriority = statNumber(stats.render_priority_low)
-  const hasRenderStats = attempted + stillNeedsRender + capacityBusy + highPriority + normalPriority + lowPriority > 0
+  const hasRenderStats = hasRenderCoverageStats(stats)
 
   if (!hasRenderStats) {
     return null
   }
 
   const renderRate = attempted > 0 ? Math.round((succeeded / attempted) * 100) : 0
+  const currentStillNeedsRender = report
+    ? statNumber(report.by_priority.high.still_needs_browser) +
+      statNumber(report.by_priority.normal.still_needs_browser) +
+      statNumber(report.by_priority.low.still_needs_browser)
+    : stillNeedsRender
+  const currentCapacityBusy = report
+    ? statNumber(report.by_priority.high.capacity_busy) +
+      statNumber(report.by_priority.normal.capacity_busy) +
+      statNumber(report.by_priority.low.capacity_busy)
+    : capacityBusy
+  const notLoadedForOtherReasons = report
+    ? statNumber(report.by_priority.high.not_loaded_for_other_reasons) +
+      statNumber(report.by_priority.normal.not_loaded_for_other_reasons) +
+      statNumber(report.by_priority.low.not_loaded_for_other_reasons)
+    : 0
+  const recoveredCapacity = capacityBusy > 0 && currentCapacityBusy === 0
 
   return (
     <Card className="shadow-none border-blue-100 bg-blue-50/40">
@@ -132,9 +159,26 @@ function RenderCoverageSummary({ stats }: { stats: CrawlJobStats }) {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <RenderMetric label="Needed browser render" value={attempted} />
           <RenderMetric label="Rendered successfully" value={succeeded} helper={attempted ? `${renderRate}%` : undefined} />
-          <RenderMetric label="Still needs browser render" value={stillNeedsRender} />
-          <RenderMetric label="Waited for browser capacity" value={capacityBusy} />
+          <RenderMetric label="Still waiting for browser render" value={currentStillNeedsRender} />
+          <RenderMetric
+            label="Currently blocked by browser capacity"
+            value={currentCapacityBusy}
+            helper={recoveredCapacity ? `${capacityBusy} recovered` : undefined}
+          />
         </div>
+        {notLoadedForOtherReasons > 0 || recoveredCapacity || report?.metadata.per_url_render_outcomes_complete === false ? (
+          <div className="space-y-2 rounded-lg border border-blue-100 bg-white/80 p-3 text-xs text-slate-700">
+            {recoveredCapacity ? (
+              <p>Browser capacity was busy during retry, but no final URL remains blocked by capacity.</p>
+            ) : null}
+            {notLoadedForOtherReasons > 0 ? (
+              <p>{notLoadedForOtherReasons} pages did not load for reasons outside browser rendering, such as HTTP errors or crawl rules.</p>
+            ) : null}
+            {report?.metadata.per_url_render_outcomes_complete === false ? (
+              <p>This older crawl has incomplete per-URL render details. Run a new crawl for full priority-level QA.</p>
+            ) : null}
+          </div>
+        ) : null}
         <div className="flex flex-wrap gap-2 text-xs">
           <span className="rounded-full border border-blue-200 bg-white px-3 py-1 text-blue-800">
             High priority: <strong>{highPriority}</strong>
@@ -210,6 +254,7 @@ export function CrawlJobDrawer({
   onToast,
 }: CrawlJobDrawerProps) {
   const [job, setJob] = useState<CrawlJob | null>(null)
+  const [renderReport, setRenderReport] = useState<RenderCoverageReport | null>(null)
   const [loading, setLoading] = useState(false)
   const [cancelling, setCancelling] = useState(false)
   const [autoRefresh, setAutoRefresh] = useState(true)
@@ -234,6 +279,12 @@ export function CrawlJobDrawer({
     const res = await getCrawlJob(projectId, jobId)
     if (res.data) {
       setJob(res.data)
+      if (hasRenderCoverageStats(res.data.stats)) {
+        const reportRes = await getRenderCoverageReport(projectId, jobId)
+        setRenderReport(reportRes.data ?? null)
+      } else {
+        setRenderReport(null)
+      }
       const nextStatus = res.data.status
       if (lastStatusRef.current !== nextStatus) {
         const previousStatus = lastStatusRef.current
@@ -258,6 +309,7 @@ export function CrawlJobDrawer({
       } else {
         onToastRef.current?.(res.error, "destructive")
       }
+      setRenderReport(null)
     }
     setLoading(false)
     inFlightRef.current = false
@@ -268,6 +320,7 @@ export function CrawlJobDrawer({
     if (isOpen && jobId) {
       setLoading(true)
       setJob(null)
+      setRenderReport(null)
       lastStatusRef.current = null
       fetchJob()
     }
@@ -429,7 +482,7 @@ export function CrawlJobDrawer({
                   &quot;Pages Loaded&quot; counts only pages whose content was actually fetched.
                 </p>
                 <div className="mb-3">
-                  <RenderCoverageSummary stats={job.stats} />
+                  <RenderCoverageSummary stats={job.stats} report={renderReport} />
                 </div>
                 <StatsGrid stats={job.stats} />
               </div>

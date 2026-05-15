@@ -5,6 +5,7 @@ import type {
   CancelJobResponse,
   CrawlUrlsResponse,
   CrawlErrorsResponse,
+  RenderCoverageReport,
 } from "./crawl-types"
 
 // ── Crawl Job CRUD ───────────────────────────────────────────────
@@ -29,6 +30,13 @@ export async function listCrawlJobs(
 
 export async function getCrawlJob(projectId: string, jobId: string) {
   return fetchJSON<CrawlJob>(`/projects/${projectId}/crawl-jobs/${jobId}`)
+}
+
+export async function getRenderCoverageReport(projectId: string, jobId: string) {
+  return fetchJSON<RenderCoverageReport>(
+    `/projects/${projectId}/observability/render-coverage`,
+    { job_id: jobId }
+  )
 }
 
 export async function cancelCrawlJob(projectId: string, jobId: string) {

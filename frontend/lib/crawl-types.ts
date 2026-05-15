@@ -107,6 +107,54 @@ export interface CancelJobResponse {
 
 // ── URL types ────────────────────────────────────────────────────
 
+export interface RenderCoverageBucket {
+  priority: "high" | "normal" | "low"
+  total_urls: number
+  render_attempted: number
+  recovered_by_browser: number
+  still_needs_browser: number
+  capacity_busy: number
+  loaded_without_browser: number
+  unreliable_after_browser: number
+  not_loaded_for_other_reasons: number
+}
+
+export interface RenderCoverageReport {
+  project_id: string
+  job_id: string | null
+  status: string | null
+  created_at?: string | null
+  finished_at?: string | null
+  summary: {
+    attempted: number
+    succeeded: number
+    still_needs_render: number
+    capacity_busy: number
+    success_rate: number | null
+    priority: {
+      high: number
+      normal: number
+      low: number
+    }
+  }
+  by_priority: {
+    high: RenderCoverageBucket
+    normal: RenderCoverageBucket
+    low: RenderCoverageBucket
+  }
+  metadata: {
+    per_url_render_outcomes_known: number
+    expected_render_attempts_from_job_stats: number
+    per_url_render_outcomes_complete: boolean
+  }
+  acceptance: {
+    status: string
+    ready_for_bloc_b_qa: boolean
+    high_priority_problem_count?: number
+    notes: string[]
+  }
+}
+
 export type UrlState =
   | "PENDING"
   | "FETCHING"
