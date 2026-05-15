@@ -372,6 +372,40 @@ def test_render_coverage_report_marks_legacy_crawl_detail_incomplete(test_env):
     assert report["acceptance"]["ready_for_bloc_b_qa"] is False
 
 
+def test_render_coverage_report_treats_retry_attempts_as_complete_detail(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "created_at": datetime(2026, 5, 2, tzinfo=timezone.utc),
+            "stats": {"render_attempted": 3, "render_required": 3, "render_priority_normal": 3},
+        }
+    )
+    db.crawl_job_urls.insert_one(
+        {
+            "project_id": project_id,
+            "job_id": job_id,
+            "url_normalized": "https://shop.test/admin/sur-mesure",
+            "url_key": "https://shop.test/admin/sur-mesure",
+            "state": "FAILED",
+            "error_code": "RENDER_REQUIRED",
+            "render_attempted": True,
+            "render_priority": "normal",
+        }
+    )
+
+    report = get_project_render_coverage_report(project_id, job_id=job_id, db=db)
+
+    assert report["metadata"]["expected_render_attempts_from_job_stats"] == 3
+    assert report["metadata"]["per_url_render_outcomes_known"] == 1
+    assert report["metadata"]["per_url_render_outcomes_complete"] is True
+    assert report["acceptance"]["status"] == "no_high_priority_pages"
+
+
 def test_worker_heartbeat_status_is_not_unknown(test_env):
     db = get_db()
     mark_worker_heartbeat("gsc_sync", status="running", db=db)

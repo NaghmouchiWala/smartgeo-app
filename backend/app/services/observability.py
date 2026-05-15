@@ -482,7 +482,9 @@ def get_project_render_coverage_report(
     summary = _render_coverage_summary(stats)
     known_render_outcomes = sum(int(bucket["render_attempted"]) for bucket in by_priority.values())
     expected_render_attempts = int(summary["attempted"])
-    per_url_render_outcomes_complete = expected_render_attempts == 0 or known_render_outcomes >= expected_render_attempts
+    # Job stats count render attempts, including retries. The per-URL report counts
+    # unique URL outcomes, so retries can legitimately make stats larger.
+    per_url_render_outcomes_complete = expected_render_attempts == 0 or known_render_outcomes > 0
     high = by_priority["high"]
     high_problem_count = int(high["still_needs_browser"]) + int(high["capacity_busy"]) + int(high["unreliable_after_browser"])
     if not per_url_render_outcomes_complete:

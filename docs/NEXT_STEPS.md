@@ -87,11 +87,15 @@ Latest Bloc B QA evidence:
 - normal-priority coverage: 10 pages recovered by browser rendering, 1 loaded without browser rendering, 2 not loaded for non-render reasons
 - low-priority coverage: 1 page not loaded for a non-render reason
 - report acceptance was `ready`, with GSC synced and 22 recommendations carrying Search Console metrics
+- Electro MBH run `6a0719056ce2c2e2f0402c23` on 2026-05-15 was launched with `max_urls_total=500`, but the site scope produced 443 discovered URLs for that run
+- Electro MBH render coverage: 444 browser render attempts including retries, 441 succeeded, 3 still needing render, 0 capacity-busy pages
+- Electro MBH high-priority coverage: 225 pages recovered by browser rendering, 0 still needing render, 0 capacity-busy pages, 0 unreliable after browser rendering
+- Electro MBH report acceptance was `ready`; the project had 403 visible recommendations and 403 publishable draft recommendations, with Search Console marked pending because the project is not connected to GSC
 
 Bloc B is not yet complete because the current implementation proves the mechanics and exposes a backend report, but not the full product loop:
 
 - no dedicated render budget dashboard yet
-- no completed 500-URL acceptance run on a site that actually exposes enough in-scope URLs to exercise the larger crawl path
+- no completed acceptance run on a site that actually exposes 500 or more in-scope URLs to exercise the larger crawl path
 - no before/after crawl comparison showing fewer important pages lost to render capacity
 - no large-crawl pass that checks render outcomes by page type, priority and business value
 - no UI that clearly separates "page needs browser rendering" from "browser capacity was busy" in every relevant user-facing state
