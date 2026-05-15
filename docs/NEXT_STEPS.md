@@ -91,6 +91,9 @@ Latest Bloc B QA evidence:
 - Electro MBH render coverage: 444 browser render attempts including retries, 441 succeeded, 3 still needing render, 0 capacity-busy pages
 - Electro MBH high-priority coverage: 225 pages recovered by browser rendering, 0 still needing render, 0 capacity-busy pages, 0 unreliable after browser rendering
 - Electro MBH report acceptance was `ready`; the project had 403 visible recommendations and 403 publishable draft recommendations, with Search Console marked pending because the project is not connected to GSC
+- Zoom run `6a071c782928b6098d69be91` on 2026-05-15 was launched with `max_urls_total=500`, but the site scope produced 341 discovered URLs for that run
+- Zoom did not require browser rendering: 337 pages loaded without Playwright, 4 pages failed for non-render crawl reasons, and report acceptance was `ready`
+- Zoom is useful as a crawl/error-control profile, but not as a heavy render-coverage profile
 
 Bloc B is not yet complete because the current implementation proves the mechanics and exposes a backend report, but not the full product loop:
 
