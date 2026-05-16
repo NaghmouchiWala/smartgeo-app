@@ -252,3 +252,72 @@ def test_render_coverage_endpoint_is_project_scoped_and_sanitized(client):
     assert payload["job_id"] == job_id
     assert payload["by_priority"]["high"]["recovered_by_browser"] == 1
     assert "private-product" not in str(payload)
+
+
+def test_recommendation_mix_endpoint_reports_latest_scan_without_raw_urls(client):
+    auth = _signup(client, name="Mix User", email="mix_user@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="Mix Project", base_url="https://example.com")
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    job_id = str(ObjectId())
+    page_id = str(ObjectId())
+    db["crawl_jobs"].insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "finished_at": now,
+            "updated_at": now,
+            "stats": {"actions_created": 1},
+        }
+    )
+    db["crawl_job_urls"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "job_id": job_id,
+            "page_id": page_id,
+            "url_key": "private-product-url",
+            "url_normalized": "https://example.com/produit/private-product/",
+        }
+    )
+    db["page_features"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "page_id": page_id,
+            "page_type": "product",
+            "page_type_confirmed": True,
+            "title": "Private Product",
+            "h1": "Private Product",
+            "snapshot_quality": {"reliable": True},
+        }
+    )
+    db["actions"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "source_job_id": job_id,
+            "page_id": page_id,
+            "page_type": "product",
+            "type": "UPDATE_META_DESCRIPTION",
+            "status": "PROPOSED",
+            "quality_gate": {"visible": True, "publish_eligible": True},
+            "business_context": {"outcome": "product_category_growth"},
+        }
+    )
+
+    res = client.get(
+        f"/projects/{project_id}/observability/recommendation-mix",
+        headers=_auth_headers(auth["access_token"]),
+    )
+
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["latest_completed_job_id"] == job_id
+    assert payload["totals"]["visible"] == 1
+    assert payload["totals"]["publishable"] == 1
+    assert {"key": "commerce", "count": 1} in payload["distributions"]["by_family"]
+    serialized = str(payload)
+    assert "private-product" not in serialized
+    assert "https://example.com" not in serialized

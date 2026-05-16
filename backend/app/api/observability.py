@@ -4,7 +4,11 @@ from fastapi import APIRouter, Depends
 
 from app.api.deps import rate_limit_current_user
 from app.services.auth import get_current_user
-from app.services.observability import get_project_observability_summary, get_project_render_coverage_report
+from app.services.observability import (
+    get_project_observability_summary,
+    get_project_recommendation_mix_report,
+    get_project_render_coverage_report,
+)
 from app.services.projects import ensure_user_has_access
 from app.services.serializers import isoify
 
@@ -31,3 +35,13 @@ def render_coverage_report(
 ):
     ensure_user_has_access(current_user["id"], project_id)
     return isoify(get_project_render_coverage_report(project_id=project_id, job_id=job_id))
+
+
+@router.get("/recommendation-mix")
+def recommendation_mix_report(
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    return isoify(get_project_recommendation_mix_report(project_id=project_id))

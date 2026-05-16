@@ -49,9 +49,37 @@ BLOCK_REASON_LABELS = {
     "measurement_pending": "Measurement pending",
     "unsupported_action_type": "This fix type is not supported yet",
     "payload_unsafe": "Hidden by safety checks",
+    "not_publishable_policy": "Not ready to publish yet",
 }
 
 PROJECT_BLOCK_REASONS = {"cms_mapping_missing", "search_console_not_connected", "search_console_sync_pending"}
+_COMMERCE_SNIPPET_ACTIONS = {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"}
+_COMMERCE_ACTION_TYPES = {
+    "UPDATE_TITLE",
+    "UPDATE_META_DESCRIPTION",
+    "PRODUCT_SCHEMA_QUALITY",
+    "INTERNAL_LINKING_OPPORTUNITY",
+    "CATEGORY_BUSINESS_CONTENT_GAP",
+}
+_GENERIC_CLEANUP_ACTION_TYPES = {
+    "SET_HTML_LANG",
+    "SET_VIEWPORT",
+    "ADD_TLDR_SUMMARY",
+    "ADD_TABLE_OF_CONTENTS",
+    "ADD_DEFINITION_LIST",
+}
+_GEO_CONTENT_ACTION_TYPES = {
+    "ADD_TLDR_SUMMARY",
+    "ADD_CITATION_SOURCES",
+    "ADD_STATISTICS",
+    "IMPROVE_ENTITY_COVERAGE",
+    "ADD_ENTITY_DEFINITIONS",
+    "ADD_TABLE_OF_CONTENTS",
+    "ADD_DEFINITION_LIST",
+    "UPDATE_CONTENT_FRESHNESS",
+    "ADD_AUTHOR_EXPERTISE",
+}
+_COMMERCE_PAGE_TYPES = {"product", "category"}
 
 
 def _db(db: Database | None = None) -> Database:
@@ -439,6 +467,318 @@ def _block_reason_details(reasons: Counter[str]) -> list[dict[str, Any]]:
         }
         for code, count in sorted(reasons.items())
     ]
+
+
+def _counter_items(counter: Counter[str], *, limit: int | None = None) -> list[dict[str, Any]]:
+    items = [{"key": key, "count": int(count)} for key, count in counter.most_common(limit)]
+    return items
+
+
+def _is_visible_action(action: dict[str, Any]) -> bool:
+    quality_gate = action.get("quality_gate") if isinstance(action.get("quality_gate"), dict) else {}
+    return quality_gate.get("visible") is not False
+
+
+def _is_publishable_action(action: dict[str, Any]) -> bool:
+    quality_gate = action.get("quality_gate") if isinstance(action.get("quality_gate"), dict) else {}
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+    return (
+        str(action.get("status") or "PROPOSED") == "PROPOSED"
+        and _is_visible_action(action)
+        and quality_gate.get("publish_eligible") is not False
+        and action.get("automation_level") != "manual_only"
+        and payload.get("manual_only") is not True
+        and action.get("needs_reaudit") is not True
+        and action.get("stale_engine") is not True
+    )
+
+
+def _action_business_outcome(action: dict[str, Any]) -> str:
+    context = action.get("business_context") if isinstance(action.get("business_context"), dict) else {}
+    return str(context.get("outcome") or "unknown")
+
+
+def _action_page_type(action: dict[str, Any]) -> str:
+    return str(action.get("page_type") or "unknown").lower()
+
+
+def _recommendation_family(action: dict[str, Any]) -> str:
+    action_type = str(action.get("type") or "unknown")
+    page_type = _action_page_type(action)
+    outcome = _action_business_outcome(action)
+    if (
+        outcome == "product_category_growth"
+        or action_type in {"PRODUCT_SCHEMA_QUALITY", "CATEGORY_BUSINESS_CONTENT_GAP"}
+        or (action_type in _COMMERCE_SNIPPET_ACTIONS and page_type in _COMMERCE_PAGE_TYPES)
+        or (action_type == "INTERNAL_LINKING_OPPORTUNITY" and page_type in _COMMERCE_PAGE_TYPES)
+    ):
+        return "commerce"
+    if outcome == "ai_citation_readiness" or action_type in _GEO_CONTENT_ACTION_TYPES:
+        return "geo_content"
+    if outcome == "image_accessibility" or action_type == "ADD_ALT_TEXT":
+        return "image_accessibility"
+    if outcome == "structured_data_quality" or action_type == "ADD_STRUCTURED_DATA":
+        return "structured_data"
+    if action_type in _COMMERCE_SNIPPET_ACTIONS:
+        return "search_snippets"
+    if outcome in {"technical_foundation", "crawl_indexing"} or action_type in {"SET_HTML_LANG", "SET_VIEWPORT", "SET_CANONICAL", "ADD_H1"}:
+        return "technical"
+    if outcome == "internal_linking":
+        return "internal_linking"
+    return "other"
+
+
+def _is_generic_cleanup_action(action: dict[str, Any]) -> bool:
+    action_type = str(action.get("type") or "")
+    if action_type in _GENERIC_CLEANUP_ACTION_TYPES:
+        return True
+    return _recommendation_family(action) == "technical" and _action_business_outcome(action) == "technical_foundation"
+
+
+def _non_publishable_reason_for_report(action: dict[str, Any]) -> str:
+    quality_gate = action.get("quality_gate") if isinstance(action.get("quality_gate"), dict) else {}
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+    write_policy = action.get("write_policy") if isinstance(action.get("write_policy"), dict) else {}
+    if quality_gate.get("suppression_reason"):
+        reason = str(quality_gate.get("suppression_reason") or "")
+        if reason in BLOCK_REASONS:
+            return reason
+        if "snapshot" in reason:
+            return "snapshot_untrusted"
+        if "payload" in reason:
+            return "payload_unsafe"
+        return "quality_gate_failed"
+    if quality_gate.get("visible") is False:
+        return "quality_gate_failed"
+    if action.get("needs_reaudit") or action.get("stale_engine"):
+        return "stale_data"
+    if action.get("automation_level") == "manual_only" or payload.get("manual_only") is True:
+        return "manual_review_required"
+    if write_policy and write_policy.get("safe") is False:
+        return "cms_mapping_missing"
+    if action.get("type") in {None, ""}:
+        return "unsupported_action_type"
+    if quality_gate.get("publish_eligible") is False:
+        return "not_publishable_policy"
+    return "not_publishable_policy"
+
+
+def _has_commerce_recommendation(action: dict[str, Any]) -> bool:
+    action_type = str(action.get("type") or "")
+    page_type = _action_page_type(action)
+    return _recommendation_family(action) == "commerce" and (
+        action_type in _COMMERCE_ACTION_TYPES or page_type in _COMMERCE_PAGE_TYPES
+    )
+
+
+def _commerce_page_gap_reason(
+    features_doc: dict[str, Any],
+    visible_page_actions: list[dict[str, Any]],
+    all_page_actions: list[dict[str, Any]],
+) -> str:
+    snapshot = features_doc.get("snapshot_quality") if isinstance(features_doc.get("snapshot_quality"), dict) else {}
+    if snapshot.get("reliable") is False:
+        return "snapshot_untrusted"
+    if features_doc.get("page_type_confirmed") is False:
+        return "page_type_unconfirmed"
+    if not str(features_doc.get("title") or features_doc.get("h1") or "").strip():
+        return "missing_primary_page_facts"
+    has_hidden_commerce = any(_has_commerce_recommendation(action) and not _is_visible_action(action) for action in all_page_actions)
+    if has_hidden_commerce:
+        return "commerce_recommendation_hidden_by_safety"
+    if not visible_page_actions:
+        return "no_recommendation_generated"
+    return "only_non_commerce_recommendations"
+
+
+def get_project_recommendation_mix_report(project_id: str, *, db: Database | None = None) -> dict[str, Any]:
+    validate_object_id(project_id, "project_id")
+    database = _db(db)
+    actions = database["actions"]
+    features = database["page_features"]
+    crawl_urls = database["crawl_job_urls"]
+
+    action_scope_filter, latest_completed_job = _build_scan_scope_filter(
+        project_id=project_id,
+        scan_scope=SCAN_SCOPE_LATEST_COMPLETED,
+        db=database,
+    )
+    action_query = {"project_id": project_id, **action_scope_filter}
+    latest_job_id = latest_completed_job.get("id") if latest_completed_job else None
+    gsc_context = _gsc_connection_context(project_id, db=database)
+
+    action_projection = {
+        "_id": 0,
+        "type": 1,
+        "page_id": 1,
+        "page_type": 1,
+        "status": 1,
+        "quality_gate": 1,
+        "business_context": 1,
+        "payload": 1,
+        "write_policy": 1,
+        "automation_level": 1,
+        "needs_reaudit": 1,
+        "stale_engine": 1,
+        "render_required": 1,
+    }
+    action_docs = list(actions.find(action_query, action_projection))
+    visible_actions = [action for action in action_docs if _is_visible_action(action)]
+    publishable_actions = [action for action in visible_actions if _is_publishable_action(action)]
+
+    action_type_counts: Counter[str] = Counter()
+    page_type_counts: Counter[str] = Counter()
+    outcome_counts: Counter[str] = Counter()
+    family_counts: Counter[str] = Counter()
+    publishable_family_counts: Counter[str] = Counter()
+    non_publishable_reasons: Counter[str] = Counter()
+    generic_counts: Counter[str] = Counter()
+    actions_by_page_id: dict[str, list[dict[str, Any]]] = {}
+    all_actions_by_page_id: dict[str, list[dict[str, Any]]] = {}
+    gsc_backed_visible = 0
+    gsc_backed_publishable = 0
+
+    for action in action_docs:
+        page_id = str(action.get("page_id") or "")
+        if page_id:
+            all_actions_by_page_id.setdefault(page_id, []).append(action)
+
+    for action in visible_actions:
+        action_type = str(action.get("type") or "unknown")
+        page_type = _action_page_type(action)
+        outcome = _action_business_outcome(action)
+        family = _recommendation_family(action)
+        page_id = str(action.get("page_id") or "")
+        if page_id:
+            actions_by_page_id.setdefault(page_id, []).append(action)
+        action_type_counts[action_type] += 1
+        page_type_counts[page_type] += 1
+        outcome_counts[outcome] += 1
+        family_counts[family] += 1
+        if page_id and page_id in gsc_context["page_ids"]:
+            gsc_backed_visible += 1
+        if _is_generic_cleanup_action(action):
+            generic_counts[action_type] += 1
+        if action in publishable_actions:
+            publishable_family_counts[family] += 1
+            if page_id and page_id in gsc_context["page_ids"]:
+                gsc_backed_publishable += 1
+            continue
+        non_publishable_reasons[_non_publishable_reason_for_report(action)] += 1
+
+    latest_page_ids: set[str] = set()
+    if latest_job_id:
+        latest_page_ids = {
+            str(page_id)
+            for page_id in crawl_urls.distinct("page_id", {"job_id": latest_job_id})
+            if page_id
+        }
+    commerce_feature_query: dict[str, Any] = {"project_id": project_id, "page_type": {"$in": sorted(_COMMERCE_PAGE_TYPES)}}
+    if latest_page_ids:
+        commerce_feature_query["page_id"] = {"$in": sorted(latest_page_ids)}
+    commerce_page_count = 0
+    commerce_pages_with_any_action = 0
+    commerce_pages_with_commerce_action = 0
+    commerce_gap_reasons: Counter[str] = Counter()
+    for feature in features.find(
+        commerce_feature_query,
+        {
+            "_id": 0,
+            "page_id": 1,
+            "page_type": 1,
+            "page_type_confirmed": 1,
+            "title": 1,
+            "h1": 1,
+            "snapshot_quality": 1,
+        },
+    ):
+        page_id = str(feature.get("page_id") or "")
+        if not page_id:
+            continue
+        commerce_page_count += 1
+        visible_page_actions = actions_by_page_id.get(page_id, [])
+        if visible_page_actions:
+            commerce_pages_with_any_action += 1
+        if any(_has_commerce_recommendation(action) for action in visible_page_actions):
+            commerce_pages_with_commerce_action += 1
+            continue
+        gap_reason = _commerce_page_gap_reason(
+            feature,
+            visible_page_actions,
+            all_actions_by_page_id.get(page_id, []),
+        )
+        commerce_gap_reasons[gap_reason] += 1
+
+    total_visible = len(visible_actions)
+    generic_total = int(sum(generic_counts.values()))
+    generic_share = round(generic_total / total_visible, 4) if total_visible else 0.0
+    dominant_generic_types = [
+        {
+            "action_type": action_type,
+            "count": int(count),
+            "share": round(count / total_visible, 4) if total_visible else 0.0,
+            "recommendation": "Group this as a batch before showing page-by-page items.",
+        }
+        for action_type, count in generic_counts.most_common()
+        if total_visible and (count / total_visible) >= 0.20
+    ]
+
+    reason_details = _block_reason_details(non_publishable_reasons)
+    return {
+        "project_id": project_id,
+        "scan_scope": SCAN_SCOPE_LATEST_COMPLETED,
+        "latest_completed_job_id": latest_job_id,
+        "totals": {
+            "recommendations": len(action_docs),
+            "visible": total_visible,
+            "publishable": len(publishable_actions),
+            "not_publishable": max(0, total_visible - len(publishable_actions)),
+            "gsc_backed_visible": gsc_backed_visible,
+            "gsc_backed_publishable": gsc_backed_publishable,
+            "generic_cleanup_visible": generic_total,
+            "generic_cleanup_share": generic_share,
+        },
+        "distributions": {
+            "by_action_type": _counter_items(action_type_counts, limit=20),
+            "by_page_type": _counter_items(page_type_counts, limit=20),
+            "by_business_outcome": _counter_items(outcome_counts, limit=20),
+            "by_family": _counter_items(family_counts, limit=20),
+            "publishable_by_family": _counter_items(publishable_family_counts, limit=20),
+        },
+        "publishability_gap": {
+            "top_reasons": [
+                {
+                    "code": item["code"],
+                    "label": item["label"],
+                    "scope": item["scope"],
+                    "count": item["count"],
+                }
+                for item in sorted(reason_details, key=lambda item: item["count"], reverse=True)[:10]
+            ],
+        },
+        "generic_dominance": {
+            "visible_count": generic_total,
+            "share": generic_share,
+            "dominant_types": dominant_generic_types,
+        },
+        "commerce_opportunity_audit": {
+            "commerce_pages": commerce_page_count,
+            "commerce_pages_with_any_recommendation": commerce_pages_with_any_action,
+            "commerce_pages_with_commerce_recommendation": commerce_pages_with_commerce_action,
+            "commerce_pages_without_commerce_recommendation": max(0, commerce_page_count - commerce_pages_with_commerce_action),
+            "gap_reasons": _counter_items(commerce_gap_reasons, limit=10),
+        },
+        "gsc": {
+            "connected": bool(gsc_context["connected"]),
+            "synced": bool(gsc_context["synced"]),
+            "pages_with_metrics": len(gsc_context["page_ids"]),
+        },
+        "recommendations": [
+            "Use this report before tuning scoring again.",
+            "Investigate commerce gap reasons before adding generation volume.",
+            "If generic cleanup dominates, group it as a batch cleanup instead of letting it lead the review queue.",
+        ],
+    }
 
 
 def get_project_observability_funnel(project_id: str, *, db: Database | None = None) -> dict[str, Any]:

@@ -8,6 +8,7 @@ from app.services.mongo import get_db
 from app.services.observability import (
     get_project_demo_readiness,
     get_project_observability_funnel,
+    get_project_recommendation_mix_report,
     get_project_render_coverage_report,
 )
 from app.services.worker_heartbeat import mark_worker_heartbeat
@@ -173,6 +174,173 @@ def test_demo_readiness_exposes_gsc_sync_counts(test_env):
     assert report["recommendations_with_gsc_metrics"] == 1
     assert report["gsc_sync_summary"]["rows_fetched"] == 20
     assert "sc-domain" not in str(report["gsc_sync_summary"])
+
+
+def test_recommendation_mix_report_explains_distribution_and_commerce_gaps(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    product_page_id = str(ObjectId())
+    category_page_id = str(ObjectId())
+    empty_category_page_id = str(ObjectId())
+    hidden_category_page_id = str(ObjectId())
+    support_page_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "finished_at": datetime(2026, 5, 1, tzinfo=timezone.utc),
+            "stats": {"actions_created": 5},
+        }
+    )
+    db.crawl_job_urls.insert_many(
+        [
+            {"project_id": project_id, "job_id": job_id, "url_key": "product", "page_id": product_page_id},
+            {"project_id": project_id, "job_id": job_id, "url_key": "category", "page_id": category_page_id},
+            {"project_id": project_id, "job_id": job_id, "url_key": "empty-category", "page_id": empty_category_page_id},
+            {"project_id": project_id, "job_id": job_id, "url_key": "hidden-category", "page_id": hidden_category_page_id},
+            {"project_id": project_id, "job_id": job_id, "url_key": "support", "page_id": support_page_id},
+        ]
+    )
+    db.page_features.insert_many(
+        [
+            {
+                "project_id": project_id,
+                "page_id": product_page_id,
+                "page_type": "product",
+                "page_type_confirmed": True,
+                "title": "Product A",
+                "h1": "Product A",
+                "snapshot_quality": {"reliable": True},
+            },
+            {
+                "project_id": project_id,
+                "page_id": category_page_id,
+                "page_type": "category",
+                "page_type_confirmed": True,
+                "title": "Category A",
+                "h1": "Category A",
+                "snapshot_quality": {"reliable": True},
+            },
+            {
+                "project_id": project_id,
+                "page_id": empty_category_page_id,
+                "page_type": "category",
+                "page_type_confirmed": True,
+                "title": "Category B",
+                "h1": "Category B",
+                "snapshot_quality": {"reliable": True},
+            },
+            {
+                "project_id": project_id,
+                "page_id": hidden_category_page_id,
+                "page_type": "category",
+                "page_type_confirmed": True,
+                "title": "Category C",
+                "h1": "Category C",
+                "snapshot_quality": {"reliable": True},
+            },
+            {
+                "project_id": project_id,
+                "page_id": support_page_id,
+                "page_type": "support",
+                "page_type_confirmed": True,
+                "title": "Support",
+                "h1": "Support",
+                "snapshot_quality": {"reliable": True},
+            },
+        ]
+    )
+    db.google_connections.insert_one(
+        {
+            "project_id": project_id,
+            "status": "CONNECTED",
+            "gsc_property_url": "sc-domain:example.test",
+            "last_sync_at": datetime(2026, 5, 1, tzinfo=timezone.utc),
+        }
+    )
+    db.gsc_metrics_latest.insert_one(
+        {"project_id": project_id, "page_id": product_page_id, "clicks": 4, "impressions": 100, "position": 8}
+    )
+    db.actions.insert_many(
+        [
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": product_page_id,
+                "page_type": "product",
+                "type": "UPDATE_META_DESCRIPTION",
+                "status": "PROPOSED",
+                "quality_gate": {"visible": True, "publish_eligible": True},
+                "business_context": {"outcome": "product_category_growth"},
+            },
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": product_page_id,
+                "page_type": "product",
+                "type": "PRODUCT_SCHEMA_QUALITY",
+                "status": "PROPOSED",
+                "payload": {"manual_only": True},
+                "quality_gate": {"visible": True, "publish_eligible": True},
+                "business_context": {"outcome": "structured_data_quality"},
+            },
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": category_page_id,
+                "page_type": "category",
+                "type": "SET_HTML_LANG",
+                "status": "PROPOSED",
+                "quality_gate": {"visible": True, "publish_eligible": True},
+                "business_context": {"outcome": "technical_foundation"},
+            },
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": support_page_id,
+                "page_type": "support",
+                "type": "ADD_TLDR_SUMMARY",
+                "status": "PROPOSED",
+                "quality_gate": {"visible": True, "publish_eligible": True},
+                "business_context": {"outcome": "ai_citation_readiness"},
+            },
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": hidden_category_page_id,
+                "page_type": "category",
+                "type": "UPDATE_META_DESCRIPTION",
+                "status": "PROPOSED",
+                "quality_gate": {
+                    "visible": False,
+                    "publish_eligible": False,
+                    "suppression_reason": "snapshot_untrusted",
+                },
+                "business_context": {"outcome": "product_category_growth"},
+            },
+        ]
+    )
+
+    report = get_project_recommendation_mix_report(project_id, db=db)
+
+    assert report["latest_completed_job_id"] == job_id
+    assert report["totals"]["visible"] == 4
+    assert report["totals"]["publishable"] == 3
+    assert report["totals"]["gsc_backed_visible"] == 2
+    assert report["totals"]["generic_cleanup_visible"] == 2
+    assert report["generic_dominance"]["dominant_types"]
+    assert {"key": "commerce", "count": 2} in report["distributions"]["by_family"]
+    assert report["publishability_gap"]["top_reasons"][0]["code"] == "manual_review_required"
+    assert report["commerce_opportunity_audit"]["commerce_pages"] == 4
+    assert report["commerce_opportunity_audit"]["commerce_pages_with_commerce_recommendation"] == 1
+    assert {"key": "only_non_commerce_recommendations", "count": 1} in report["commerce_opportunity_audit"]["gap_reasons"]
+    assert {"key": "no_recommendation_generated", "count": 1} in report["commerce_opportunity_audit"]["gap_reasons"]
+    assert {"key": "commerce_recommendation_hidden_by_safety", "count": 1} in report["commerce_opportunity_audit"]["gap_reasons"]
+    serialized = str(report).lower()
+    assert "https://" not in serialized
+    assert "sc-domain" not in serialized
 
 
 def test_demo_readiness_exposes_browser_render_coverage(test_env):
