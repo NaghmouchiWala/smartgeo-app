@@ -480,6 +480,20 @@ function renderRecoveredTotal(report: RenderCoverageReport | null, fallbackStats
   )
 }
 
+function renderAttentionTotal(report: RenderCoverageReport | null, fallbackStats?: CrawlJob["stats"]): number {
+  if (!report) {
+    return statNumber(fallbackStats?.render_required) + statNumber(fallbackStats?.render_budget_exhausted)
+  }
+  return (
+    statNumber(report.by_priority.high.still_needs_browser) +
+    statNumber(report.by_priority.normal.still_needs_browser) +
+    statNumber(report.by_priority.low.still_needs_browser) +
+    statNumber(report.by_priority.high.capacity_busy) +
+    statNumber(report.by_priority.normal.capacity_busy) +
+    statNumber(report.by_priority.low.capacity_busy)
+  )
+}
+
 function actionCountForJob(job: CrawlJob): number {
   const stats = job.stats ?? {}
   return Math.max(statNumber(stats.action_surfaced_total), statNumber(stats.actions_created))
@@ -498,6 +512,69 @@ function deltaText(delta: number, lowerIsBetter = false): { text: string; tone: 
   return {
     text: `${absolute} ${direction}`,
     tone: isGood ? "good" : "bad",
+  }
+}
+
+function crawlComparisonDiagnosis({
+  currentLimit,
+  previousLimit,
+  currentRecovered,
+  previousRecovered,
+  currentAttention,
+  currentFailed,
+  previousFailed,
+}: {
+  currentLimit: number | null
+  previousLimit: number | null
+  currentRecovered: number
+  previousRecovered: number
+  currentAttention: number
+  currentFailed: number
+  previousFailed: number
+}): { title: string; detail: string; tone: "good" | "warning" | "neutral" } {
+  const scopeChanged = currentLimit !== previousLimit
+  const largerCrawl = currentLimit !== null && previousLimit !== null && currentLimit > previousLimit
+  const recoveredDelta = currentRecovered - previousRecovered
+  const failedDelta = currentFailed - previousFailed
+
+  if (currentAttention > 0) {
+    return {
+      title: "Some JavaScript pages still need loading",
+      detail: `${currentAttention} pages are still waiting for JavaScript loading before the crawl can be trusted fully.`,
+      tone: "warning",
+    }
+  }
+
+  if (largerCrawl && recoveredDelta > 0) {
+    return {
+      title: "Coverage held up on a larger crawl",
+      detail: `The latest crawl loaded ${recoveredDelta} more JavaScript pages with no pages left waiting.`,
+      tone: "good",
+    }
+  }
+
+  if (!scopeChanged && recoveredDelta > 0 && failedDelta <= 0) {
+    return {
+      title: "Render coverage improved",
+      detail: `The latest crawl recovered ${recoveredDelta} more JavaScript pages without adding failed pages.`,
+      tone: "good",
+    }
+  }
+
+  if (!scopeChanged && failedDelta > 0) {
+    return {
+      title: "More pages failed this run",
+      detail: `${failedDelta} more pages failed than the previous crawl. Review crawl errors before trusting the comparison.`,
+      tone: "warning",
+    }
+  }
+
+  return {
+    title: "Coverage is stable",
+    detail: scopeChanged
+      ? "No JavaScript pages are waiting. Because crawl size changed, use the deltas as directional signals."
+      : "No JavaScript pages are waiting and the main crawl health signals are unchanged.",
+    tone: "neutral",
   }
 }
 
@@ -526,9 +603,25 @@ function CrawlRunComparison({
   const previousActions = actionCountForJob(previousJob)
   const currentRecovered = renderRecoveredTotal(currentRenderCoverage, currentStats)
   const previousRecovered = renderRecoveredTotal(previousRenderCoverage, previousStats)
+  const currentAttention = renderAttentionTotal(currentRenderCoverage, currentStats)
   const currentLimit = crawlLimit(currentJob)
   const previousLimit = crawlLimit(previousJob)
   const scopeChanged = currentLimit !== previousLimit
+  const diagnosis = crawlComparisonDiagnosis({
+    currentLimit,
+    previousLimit,
+    currentRecovered,
+    previousRecovered,
+    currentAttention,
+    currentFailed,
+    previousFailed,
+  })
+  const diagnosisClass =
+    diagnosis.tone === "good"
+      ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+      : diagnosis.tone === "warning"
+        ? "border-amber-200 bg-amber-50 text-amber-900"
+        : "border-slate-200 bg-slate-50 text-slate-800"
 
   return (
     <div className="mt-4 rounded-lg border border-slate-200 bg-white/80 p-4">
@@ -554,6 +647,10 @@ function CrawlRunComparison({
         <ComparisonMetric label="Pages failed" current={currentFailed} delta={currentFailed - previousFailed} lowerIsBetter />
         <ComparisonMetric label="JavaScript pages loaded" current={currentRecovered} delta={currentRecovered - previousRecovered} />
         <ComparisonMetric label="Fixes found" current={currentActions} delta={currentActions - previousActions} />
+      </div>
+      <div className={`mt-3 rounded-lg border p-3 ${diagnosisClass}`}>
+        <p className="text-sm font-semibold">{diagnosis.title}</p>
+        <p className="mt-1 text-xs">{diagnosis.detail}</p>
       </div>
       {scopeChanged ? (
         <p className="mt-3 text-xs text-slate-500">
