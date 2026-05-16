@@ -4,10 +4,10 @@ import { useState, useEffect, useCallback, useRef } from "react"
 import { StartScanForm } from "@/components/crawl-start-scan-form"
 import { CrawlJobTable } from "@/components/crawl-job-table"
 import { CrawlJobDrawer } from "@/components/crawl-job-drawer"
-import { createCrawlJob, listCrawlJobs } from "@/lib/crawl-api"
+import { createCrawlJob, getRenderCoverageReport, listCrawlJobs } from "@/lib/crawl-api"
 import { fetchJSON } from "@/lib/api-client"
 import { useToast } from "@/hooks/use-toast"
-import type { CrawlJob, CreateCrawlJobPayload } from "@/lib/crawl-types"
+import type { CrawlJob, CreateCrawlJobPayload, RenderCoveragePageTypeBucket, RenderCoverageReport } from "@/lib/crawl-types"
 
 interface DashboardCrawlTabProps {
   projectId: string
@@ -17,6 +17,7 @@ interface DashboardCrawlTabProps {
 export function DashboardCrawlTab({ projectId, onDataChanged }: DashboardCrawlTabProps) {
   const [jobs, setJobs] = useState<CrawlJob[]>([])
   const [actionQuality, setActionQuality] = useState<ActionQualitySummary | null>(null)
+  const [renderCoverage, setRenderCoverage] = useState<RenderCoverageReport | null>(null)
   const [loadingJobs, setLoadingJobs] = useState(true)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
@@ -96,6 +97,8 @@ export function DashboardCrawlTab({ projectId, onDataChanged }: DashboardCrawlTa
 
   const activeJob = jobs.find((job) => job.status === "RUNNING" || job.status === "QUEUED")
   const latestCompletedJob = jobs.find((job) => job.status === "DONE")
+  const qualityJob = latestCompletedJob ?? activeJob ?? null
+  const qualityJobId = qualityJob?.id ?? null
   const hasActiveJob = !!activeJob
   const hasCancellingJob = !!(activeJob && activeJob.cancel_requested_at)
 
@@ -128,6 +131,24 @@ export function DashboardCrawlTab({ projectId, onDataChanged }: DashboardCrawlTa
     }
   }, [latestCompletedJob, projectId])
 
+  useEffect(() => {
+    if (!qualityJobId) {
+      setRenderCoverage(null)
+      return
+    }
+    const jobId = qualityJobId
+    let cancelled = false
+    async function fetchRenderCoverage() {
+      const res = await getRenderCoverageReport(projectId, jobId)
+      if (cancelled) return
+      setRenderCoverage(res.data ?? null)
+    }
+    void fetchRenderCoverage()
+    return () => {
+      cancelled = true
+    }
+  }, [projectId, qualityJobId])
+
   return (
     <div className="p-6 space-y-6">
       <div ref={formRef}>
@@ -139,7 +160,7 @@ export function DashboardCrawlTab({ projectId, onDataChanged }: DashboardCrawlTa
         />
       </div>
 
-      <CrawlQualityPanel job={latestCompletedJob ?? activeJob ?? null} actionQuality={actionQuality} />
+      <CrawlQualityPanel job={qualityJob} actionQuality={actionQuality} renderCoverage={renderCoverage} />
 
       <CrawlJobTable jobs={jobs} loading={loadingJobs} onViewJob={handleViewJob} onStartScanClick={scrollToForm} />
 
@@ -207,9 +228,11 @@ function qualityReasonLabel(reason: string): string {
 function CrawlQualityPanel({
   job,
   actionQuality,
+  renderCoverage,
 }: {
   job: CrawlJob | null
   actionQuality: ActionQualitySummary | null
+  renderCoverage: RenderCoverageReport | null
 }) {
   if (!job) {
     return null
@@ -227,6 +250,22 @@ function CrawlQualityPanel({
   const renderSucceeded = statNumber(stats.render_succeeded)
   const renderRequired = statNumber(stats.render_required)
   const renderCapacityBusy = statNumber(stats.render_budget_exhausted)
+  const liveRenderStillWaiting = renderCoverage
+    ? statNumber(renderCoverage.by_priority.high.still_needs_browser) +
+      statNumber(renderCoverage.by_priority.normal.still_needs_browser) +
+      statNumber(renderCoverage.by_priority.low.still_needs_browser)
+    : renderRequired
+  const liveRenderCapacityBusy = renderCoverage
+    ? statNumber(renderCoverage.by_priority.high.capacity_busy) +
+      statNumber(renderCoverage.by_priority.normal.capacity_busy) +
+      statNumber(renderCoverage.by_priority.low.capacity_busy)
+    : renderCapacityBusy
+  const recoveredByBrowser = renderCoverage
+    ? statNumber(renderCoverage.by_priority.high.recovered_by_browser) +
+      statNumber(renderCoverage.by_priority.normal.recovered_by_browser) +
+      statNumber(renderCoverage.by_priority.low.recovered_by_browser)
+    : renderSucceeded
+  const recoveredCapacityWaits = renderCapacityBusy > 0 && liveRenderCapacityBusy === 0
   const hasJobActionStats = stats.action_surfaced_total !== undefined || stats.actions_created !== undefined
   const jobVisibleActions = Math.max(statNumber(stats.action_surfaced_total), statNumber(stats.actions_created))
   const visibleActions = hasJobActionStats ? jobVisibleActions : (actionQuality?.visibleTotal ?? 0)
@@ -271,9 +310,15 @@ function CrawlQualityPanel({
           detail="Media and utility URLs kept out of the review queue"
         />
         <QualityMetric
-          label="Browser-rendered pages"
-          value={`${renderSucceeded} / ${renderAttempted}`}
-          detail={renderCapacityBusy > 0 ? `${renderCapacityBusy} waited for capacity` : `${renderRequired} still need rendering`}
+          label="JavaScript page recovery"
+          value={renderAttempted > 0 ? `${recoveredByBrowser} loaded` : "Not needed"}
+          detail={
+            liveRenderStillWaiting + liveRenderCapacityBusy > 0
+              ? `${liveRenderStillWaiting + liveRenderCapacityBusy} pages still waiting`
+              : recoveredCapacityWaits
+                ? `${renderCapacityBusy} capacity wait resolved`
+                : "No pages currently waiting"
+          }
         />
         <QualityMetric
           label="Pages needing better evidence"
@@ -296,6 +341,8 @@ function CrawlQualityPanel({
           ))}
         </div>
       ) : null}
+
+      <RenderRecoveryByPageType report={renderCoverage} />
     </div>
   )
 }
@@ -306,6 +353,81 @@ function QualityMetric({ label, value, detail }: { label: string; value: string;
       <p className="text-xs font-medium uppercase tracking-[0.16em] text-slate-500">{label}</p>
       <p className="mt-2 text-xl font-semibold text-slate-950">{value}</p>
       <p className="mt-1 text-xs text-slate-500">{detail}</p>
+    </div>
+  )
+}
+
+const PAGE_TYPE_LABELS: Record<string, string> = {
+  product: "Product pages",
+  category: "Category pages",
+  landing: "Landing pages",
+  article: "Articles",
+  guide: "Guides",
+  support: "Support pages",
+  home: "Homepage",
+  utility: "Utility pages",
+  other: "Other pages",
+}
+
+const PAGE_TYPE_ORDER = ["product", "category", "landing", "article", "guide", "support", "home", "utility", "other"]
+
+function pageTypeLabel(pageType: string): string {
+  return PAGE_TYPE_LABELS[pageType] ?? `${pageType.replaceAll("_", " ")} pages`
+}
+
+function sortedPageTypeBuckets(report: RenderCoverageReport): RenderCoveragePageTypeBucket[] {
+  const buckets = Object.values(report.by_page_type ?? {})
+  return buckets.sort((a, b) => {
+    const orderDelta = PAGE_TYPE_ORDER.indexOf(a.page_type) - PAGE_TYPE_ORDER.indexOf(b.page_type)
+    if (PAGE_TYPE_ORDER.includes(a.page_type) && PAGE_TYPE_ORDER.includes(b.page_type) && orderDelta !== 0) {
+      return orderDelta
+    }
+    if (PAGE_TYPE_ORDER.includes(a.page_type)) return -1
+    if (PAGE_TYPE_ORDER.includes(b.page_type)) return 1
+    return b.total_urls - a.total_urls
+  })
+}
+
+function RenderRecoveryByPageType({ report }: { report: RenderCoverageReport | null }) {
+  if (!report || Object.keys(report.by_page_type ?? {}).length === 0) {
+    return null
+  }
+
+  const buckets = sortedPageTypeBuckets(report).slice(0, 5)
+  const remainingAttention = buckets.reduce(
+    (sum, bucket) => sum + statNumber(bucket.still_needs_browser) + statNumber(bucket.capacity_busy),
+    0,
+  )
+
+  return (
+    <div className="mt-4 rounded-lg border border-blue-100 bg-white/75 p-4">
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <p className="text-sm font-semibold text-slate-950">Recovered pages by type</p>
+          <p className="text-xs text-slate-600">
+            Latest crawl coverage for pages that needed JavaScript to load.
+          </p>
+        </div>
+        <span className="rounded-full border border-blue-100 bg-blue-50 px-3 py-1 text-xs font-medium text-blue-800">
+          {remainingAttention > 0 ? `${remainingAttention} still waiting` : "No pages waiting"}
+        </span>
+      </div>
+      <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-5">
+        {buckets.map((bucket) => {
+          const needsAttention = statNumber(bucket.still_needs_browser) + statNumber(bucket.capacity_busy)
+          return (
+            <div key={bucket.page_type} className="rounded-lg border border-slate-200 bg-white p-3">
+              <p className="text-xs font-medium text-slate-500">{pageTypeLabel(bucket.page_type)}</p>
+              <p className="mt-1 text-lg font-semibold text-slate-950">{bucket.recovered_by_browser}</p>
+              <p className="text-xs text-slate-500">
+                {needsAttention > 0
+                  ? `${needsAttention} still waiting`
+                  : `${bucket.total_urls} checked, none waiting`}
+              </p>
+            </div>
+          )
+        })}
+      </div>
     </div>
   )
 }
