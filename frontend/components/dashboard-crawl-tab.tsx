@@ -18,6 +18,7 @@ export function DashboardCrawlTab({ projectId, onDataChanged }: DashboardCrawlTa
   const [jobs, setJobs] = useState<CrawlJob[]>([])
   const [actionQuality, setActionQuality] = useState<ActionQualitySummary | null>(null)
   const [renderCoverage, setRenderCoverage] = useState<RenderCoverageReport | null>(null)
+  const [previousRenderCoverage, setPreviousRenderCoverage] = useState<RenderCoverageReport | null>(null)
   const [loadingJobs, setLoadingJobs] = useState(true)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
@@ -95,10 +96,13 @@ export function DashboardCrawlTab({ projectId, onDataChanged }: DashboardCrawlTa
     formRef.current?.scrollIntoView({ behavior: "smooth" })
   }
 
+  const completedJobs = jobs.filter((job) => job.status === "DONE")
   const activeJob = jobs.find((job) => job.status === "RUNNING" || job.status === "QUEUED")
-  const latestCompletedJob = jobs.find((job) => job.status === "DONE")
+  const latestCompletedJob = completedJobs[0]
+  const previousCompletedJob = completedJobs[1] ?? null
   const qualityJob = latestCompletedJob ?? activeJob ?? null
   const qualityJobId = qualityJob?.id ?? null
+  const previousCompletedJobId = previousCompletedJob?.id ?? null
   const hasActiveJob = !!activeJob
   const hasCancellingJob = !!(activeJob && activeJob.cancel_requested_at)
 
@@ -149,6 +153,24 @@ export function DashboardCrawlTab({ projectId, onDataChanged }: DashboardCrawlTa
     }
   }, [projectId, qualityJobId])
 
+  useEffect(() => {
+    if (!previousCompletedJobId) {
+      setPreviousRenderCoverage(null)
+      return
+    }
+    const jobId = previousCompletedJobId
+    let cancelled = false
+    async function fetchPreviousRenderCoverage() {
+      const res = await getRenderCoverageReport(projectId, jobId)
+      if (cancelled) return
+      setPreviousRenderCoverage(res.data ?? null)
+    }
+    void fetchPreviousRenderCoverage()
+    return () => {
+      cancelled = true
+    }
+  }, [projectId, previousCompletedJobId])
+
   return (
     <div className="p-6 space-y-6">
       <div ref={formRef}>
@@ -160,7 +182,13 @@ export function DashboardCrawlTab({ projectId, onDataChanged }: DashboardCrawlTa
         />
       </div>
 
-      <CrawlQualityPanel job={qualityJob} actionQuality={actionQuality} renderCoverage={renderCoverage} />
+      <CrawlQualityPanel
+        job={qualityJob}
+        previousJob={previousCompletedJob}
+        actionQuality={actionQuality}
+        renderCoverage={renderCoverage}
+        previousRenderCoverage={previousRenderCoverage}
+      />
 
       <CrawlJobTable jobs={jobs} loading={loadingJobs} onViewJob={handleViewJob} onStartScanClick={scrollToForm} />
 
@@ -227,12 +255,16 @@ function qualityReasonLabel(reason: string): string {
 
 function CrawlQualityPanel({
   job,
+  previousJob,
   actionQuality,
   renderCoverage,
+  previousRenderCoverage,
 }: {
   job: CrawlJob | null
+  previousJob: CrawlJob | null
   actionQuality: ActionQualitySummary | null
   renderCoverage: RenderCoverageReport | null
+  previousRenderCoverage: RenderCoverageReport | null
 }) {
   if (!job) {
     return null
@@ -343,6 +375,13 @@ function CrawlQualityPanel({
       ) : null}
 
       <RenderRecoveryByPageType report={renderCoverage} />
+
+      <CrawlRunComparison
+        currentJob={job}
+        previousJob={previousJob}
+        currentRenderCoverage={renderCoverage}
+        previousRenderCoverage={previousRenderCoverage}
+      />
     </div>
   )
 }
@@ -428,6 +467,127 @@ function RenderRecoveryByPageType({ report }: { report: RenderCoverageReport | n
           )
         })}
       </div>
+    </div>
+  )
+}
+
+function renderRecoveredTotal(report: RenderCoverageReport | null, fallbackStats?: CrawlJob["stats"]): number {
+  if (!report) return statNumber(fallbackStats?.render_succeeded)
+  return (
+    statNumber(report.by_priority.high.recovered_by_browser) +
+    statNumber(report.by_priority.normal.recovered_by_browser) +
+    statNumber(report.by_priority.low.recovered_by_browser)
+  )
+}
+
+function actionCountForJob(job: CrawlJob): number {
+  const stats = job.stats ?? {}
+  return Math.max(statNumber(stats.action_surfaced_total), statNumber(stats.actions_created))
+}
+
+function crawlLimit(job: CrawlJob): number | null {
+  const value = job.config?.max_urls_total
+  return typeof value === "number" && Number.isFinite(value) ? value : null
+}
+
+function deltaText(delta: number, lowerIsBetter = false): { text: string; tone: "good" | "bad" | "neutral" } {
+  if (delta === 0) return { text: "No change", tone: "neutral" }
+  const absolute = Math.abs(delta)
+  const direction = delta > 0 ? "more" : "fewer"
+  const isGood = lowerIsBetter ? delta < 0 : delta > 0
+  return {
+    text: `${absolute} ${direction}`,
+    tone: isGood ? "good" : "bad",
+  }
+}
+
+function CrawlRunComparison({
+  currentJob,
+  previousJob,
+  currentRenderCoverage,
+  previousRenderCoverage,
+}: {
+  currentJob: CrawlJob
+  previousJob: CrawlJob | null
+  currentRenderCoverage: RenderCoverageReport | null
+  previousRenderCoverage: RenderCoverageReport | null
+}) {
+  if (!previousJob || currentJob.status !== "DONE") {
+    return null
+  }
+
+  const currentStats = currentJob.stats ?? {}
+  const previousStats = previousJob.stats ?? {}
+  const currentLoaded = statNumber(currentStats.pages_loaded)
+  const previousLoaded = statNumber(previousStats.pages_loaded)
+  const currentFailed = statNumber(currentStats.failed)
+  const previousFailed = statNumber(previousStats.failed)
+  const currentActions = actionCountForJob(currentJob)
+  const previousActions = actionCountForJob(previousJob)
+  const currentRecovered = renderRecoveredTotal(currentRenderCoverage, currentStats)
+  const previousRecovered = renderRecoveredTotal(previousRenderCoverage, previousStats)
+  const currentLimit = crawlLimit(currentJob)
+  const previousLimit = crawlLimit(previousJob)
+  const scopeChanged = currentLimit !== previousLimit
+
+  return (
+    <div className="mt-4 rounded-lg border border-slate-200 bg-white/80 p-4">
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <p className="text-sm font-semibold text-slate-950">Compared with previous crawl</p>
+          <p className="text-xs text-slate-600">
+            Latest completed crawl compared with job {previousJob.id.slice(0, 8)}.
+          </p>
+        </div>
+        {scopeChanged ? (
+          <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800">
+            Crawl size changed
+          </span>
+        ) : (
+          <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">
+            Same crawl size
+          </span>
+        )}
+      </div>
+      <div className="mt-3 grid gap-2 md:grid-cols-2 xl:grid-cols-4">
+        <ComparisonMetric label="Pages loaded" current={currentLoaded} delta={currentLoaded - previousLoaded} />
+        <ComparisonMetric label="Pages failed" current={currentFailed} delta={currentFailed - previousFailed} lowerIsBetter />
+        <ComparisonMetric label="JavaScript pages loaded" current={currentRecovered} delta={currentRecovered - previousRecovered} />
+        <ComparisonMetric label="Fixes found" current={currentActions} delta={currentActions - previousActions} />
+      </div>
+      {scopeChanged ? (
+        <p className="mt-3 text-xs text-slate-500">
+          Treat this as directional only because the crawl limit changed between runs.
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
+function ComparisonMetric({
+  label,
+  current,
+  delta,
+  lowerIsBetter = false,
+}: {
+  label: string
+  current: number
+  delta: number
+  lowerIsBetter?: boolean
+}) {
+  const deltaInfo = deltaText(delta, lowerIsBetter)
+  const deltaClass =
+    deltaInfo.tone === "good"
+      ? "text-emerald-700"
+      : deltaInfo.tone === "bad"
+        ? "text-rose-700"
+        : "text-slate-500"
+
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white p-3">
+      <p className="text-xs font-medium text-slate-500">{label}</p>
+      <p className="mt-1 text-lg font-semibold text-slate-950">{current}</p>
+      <p className={`text-xs font-medium ${deltaClass}`}>{deltaInfo.text}</p>
     </div>
   )
 }
