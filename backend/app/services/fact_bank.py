@@ -30,6 +30,16 @@ def _confidence_from_score(score: Any, *, default: str = "medium") -> str:
     return "low"
 
 
+def _looks_like_price(value: Any) -> bool:
+    text = str(value or "").strip()
+    return bool(re.fullmatch(r"\d+(?:[.,]\d{1,4})?", text))
+
+
+def _looks_like_currency(value: Any) -> bool:
+    text = str(value or "").strip().upper()
+    return bool(re.fullmatch(r"[A-Z]{3}", text))
+
+
 def _add_fact(
     facts: dict[str, dict[str, str]],
     field: str,
@@ -85,8 +95,9 @@ def _category_from_url(url: str | None) -> str | None:
 def build_fact_bank(features: dict[str, Any] | None) -> FactBank:
     """Build a conservative, explainable fact bank from persisted page features.
 
-    The V0 bank only records facts that can be tied to explicit crawl signals.
-    Ambiguous commercial fields are blocked instead of inferred.
+    The V1 bank only records facts that can be tied to explicit crawl signals
+    or read-only CMS product data. Ambiguous commercial fields are blocked
+    instead of inferred.
     """
     source = features if isinstance(features, dict) else {}
     facts: dict[str, dict[str, Any]] = {}
@@ -126,6 +137,14 @@ def build_fact_bank(features: dict[str, Any] | None) -> FactBank:
 
     _add_fact(facts, "brand", source.get("brand"), source="structured_or_cms_field", confidence="high")
 
+    price_value = source.get("price_value") or source.get("price")
+    price_currency = source.get("price_currency") or source.get("currency")
+    if _looks_like_price(price_value):
+        _add_fact(facts, "price", price_value, source="cms_or_visible_offer", confidence="high", max_len=40)
+    if _looks_like_currency(price_currency):
+        _add_fact(facts, "price_currency", str(price_currency).upper(), source="cms_or_visible_offer", confidence="high", max_len=3)
+    _add_fact(facts, "availability", source.get("availability"), source="cms_or_visible_offer", confidence="medium", max_len=80)
+
     snapshot_quality = source.get("snapshot_quality") if isinstance(source.get("snapshot_quality"), dict) else {}
     if snapshot_quality:
         facts["snapshot_quality"] = {
@@ -135,10 +154,14 @@ def build_fact_bank(features: dict[str, Any] | None) -> FactBank:
         }
 
     for field in ("price", "stock", "delivery", "promo"):
+        if field == "price" and "price" in facts and "price_currency" in facts:
+            continue
         if not source.get(field):
             blocked_facts.append({"field": field, "reason": "not_visible_or_conflicting"})
+    if "price" in facts and "price_currency" not in facts:
+        blocked_facts.append({"field": "price_currency", "reason": "not_visible_or_conflicting"})
 
-    return {"facts": facts, "blocked_facts": blocked_facts, "version": "fact_bank_v0"}
+    return {"facts": facts, "blocked_facts": blocked_facts, "version": "fact_bank_v1"}
 
 
 def strong_fact_values(fact_bank: FactBank, *, exclude_low_confidence: bool = True) -> dict[str, Any]:

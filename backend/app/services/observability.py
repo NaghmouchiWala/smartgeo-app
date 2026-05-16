@@ -639,8 +639,8 @@ def _product_schema_block_reason(action: dict[str, Any]) -> str | None:
     preview = payload.get("schema_preview") if isinstance(payload.get("schema_preview"), dict) else {}
     blockers = {str(item or "").strip() for item in preview.get("blockers") or [] if str(item or "").strip()}
     missing_fields = {str(item or "").strip() for item in payload.get("missing_schema_fields") or [] if str(item or "").strip()}
-    if blockers.intersection({"missing_visible_price", "missing_visible_currency"}) or missing_fields.intersection(
-        {"Offer.price", "Offer.priceCurrency", "price", "priceCurrency"}
+    if blockers.intersection({"missing_visible_price", "missing_visible_currency"}) or (
+        not preview and missing_fields.intersection({"Offer.price", "Offer.priceCurrency", "price", "priceCurrency"})
     ):
         return "product_schema_needs_verified_offer_data"
     return "product_schema_review_required"

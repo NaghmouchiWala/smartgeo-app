@@ -375,11 +375,18 @@ class WordPressClient:
                 "status": "publish",
                 "page": page,
                 "per_page": per_page,
-                "_fields": "id,slug,date_modified,date_modified_gmt,permalink,name",
+                "_fields": "id,slug,date_modified,date_modified_gmt,permalink,name,price,regular_price,sale_price,stock_status",
             },
         )
         total_pages = int(response.headers.get("X-WP-TotalPages", "1") or 1)
         return [item for item in payload if isinstance(item, dict)], total_pages
+
+    async def get_store_currency(self) -> str | None:
+        payload, _ = await self._wc_get("/data/currencies/current")
+        if not isinstance(payload, dict):
+            return None
+        code = str(payload.get("code") or payload.get("currency") or "").strip().upper()
+        return code or None
 
     async def get_post(self, post_id: int) -> dict[str, Any]:
         payload, _ = await self._get(f"/posts/{post_id}")
@@ -478,6 +485,7 @@ class WordPressClient:
         if resource_type == "product":
             title_text = str(resource.get("name") or resource.get("title") or "")
             modified = parse_datetime_optional(resource.get("date_modified_gmt") or resource.get("date_modified"))
+            offer = _extract_woocommerce_offer(resource)
             return {
                 "cms_type": "wordpress",
                 "cms_resource_type": resource_type,
@@ -486,6 +494,7 @@ class WordPressClient:
                 "cms_title": title_text,
                 "cms_updated_at": modified,
                 "url": str(resource.get("permalink") or resource.get("link") or ""),
+                "cms_offer": offer,
             }
 
         title = resource.get("title")
@@ -504,6 +513,7 @@ class WordPressClient:
             "url": str(resource.get("link") or ""),
         }
 
+
     @staticmethod
     def _normalize_product_resource(resource: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -513,6 +523,11 @@ class WordPressClient:
             "name": str(resource.get("name") or ""),
             "description": str(resource.get("description") or ""),
             "short_description": str(resource.get("short_description") or ""),
+            "price": str(resource.get("price") or ""),
+            "regular_price": str(resource.get("regular_price") or ""),
+            "sale_price": str(resource.get("sale_price") or ""),
+            "currency": str(resource.get("currency") or resource.get("price_currency") or ""),
+            "stock_status": str(resource.get("stock_status") or ""),
             "title": {"rendered": str(resource.get("name") or "")},
             "content": {"rendered": str(resource.get("description") or "")},
             "excerpt": {"rendered": str(resource.get("short_description") or "")},
@@ -521,6 +536,34 @@ class WordPressClient:
             # _extract_current_field_value() and CMS preview can read them.
             "meta": resource.get("meta") or {},
         }
+
+
+def _extract_woocommerce_offer(resource: dict[str, Any]) -> dict[str, Any]:
+    price = str(resource.get("price") or "").strip()
+    regular_price = str(resource.get("regular_price") or "").strip()
+    sale_price = str(resource.get("sale_price") or "").strip()
+    currency = str(resource.get("currency") or resource.get("price_currency") or "").strip().upper()
+    stock_status = str(resource.get("stock_status") or "").strip().lower()
+    availability_map = {
+        "instock": "InStock",
+        "outofstock": "OutOfStock",
+        "onbackorder": "BackOrder",
+        "backorder": "BackOrder",
+        "preorder": "PreOrder",
+    }
+    offer: dict[str, Any] = {"source": "woocommerce_rest_readonly"}
+    if price:
+        offer["price"] = price
+    if regular_price:
+        offer["regular_price"] = regular_price
+    if sale_price:
+        offer["sale_price"] = sale_price
+    if currency:
+        offer["currency"] = currency
+    if stock_status:
+        offer["stock_status"] = stock_status
+        offer["availability"] = availability_map.get(stock_status, stock_status)
+    return {key: value for key, value in offer.items() if value not in (None, "")}
 
 
 class WordPressComClient:

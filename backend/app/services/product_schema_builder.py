@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from app.services.fact_bank import strong_fact_values
+
 
 def _first_text(features: dict[str, Any], *keys: str) -> str | None:
     for key in keys:
@@ -14,12 +16,13 @@ def _first_text(features: dict[str, Any], *keys: str) -> str | None:
 
 
 def build_product_jsonld_preview(*, features: dict[str, Any]) -> dict[str, Any]:
-    """Build a conservative Product/Offer JSON-LD preview from visible crawl data only."""
+    """Build a conservative Product/Offer JSON-LD preview from verified page and read-only CMS facts."""
+    facts = strong_fact_values(features.get("fact_bank") if isinstance(features.get("fact_bank"), dict) else {})
     name = _first_text(features, "title", "h1")
     image = _first_text(features, "primary_image_url", "og_image", "twitter_image")
-    price = _first_text(features, "price_value", "price")
-    currency = _first_text(features, "price_currency", "currency")
-    availability = _first_text(features, "availability")
+    price = _first_text(features, "price_value", "price") or _first_text(facts, "price")
+    currency = _first_text(features, "price_currency", "currency") or _first_text(facts, "price_currency")
+    availability = _first_text(features, "availability") or _first_text(facts, "availability")
     brand = _first_text(features, "brand")
     sku = _first_text(features, "sku")
     url = _first_text(features, "url")
@@ -62,5 +65,5 @@ def build_product_jsonld_preview(*, features: dict[str, Any]) -> dict[str, Any]:
         "publishable": False,
         "preview_only": True,
         "blockers": blockers,
-        "source": "visible_product_signals",
+        "source": "verified_product_signals",
     }

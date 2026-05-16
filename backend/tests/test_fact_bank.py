@@ -15,15 +15,22 @@ def test_fact_bank_extracts_traceable_product_facts():
             "h1": "Lenovo ThinkPad X1 Carbon",
             "jsonld_types": ["Product", "Offer"],
             "snapshot_quality": {"reliable": True},
+            "price_value": "1299.900",
+            "price_currency": "TND",
+            "availability": "InStock",
         }
     )
 
     facts = bank["facts"]
+    assert bank["version"] == "fact_bank_v1"
     assert facts["page_type"] == {"value": "product", "source": "url_schema", "confidence": "high"}
     assert facts["product_name"]["value"] == "Lenovo ThinkPad X1 Carbon"
     assert facts["product_name"]["source"] == "h1"
     assert facts["schema_types"]["value"] == ["Product", "Offer"]
-    assert {"field": "price", "reason": "not_visible_or_conflicting"} in bank["blocked_facts"]
+    assert facts["price"] == {"value": "1299.900", "source": "cms_or_visible_offer", "confidence": "high"}
+    assert facts["price_currency"] == {"value": "TND", "source": "cms_or_visible_offer", "confidence": "high"}
+    assert facts["availability"]["value"] == "InStock"
+    assert {"field": "price", "reason": "not_visible_or_conflicting"} not in bank["blocked_facts"]
 
 
 def test_low_confidence_facts_are_not_strong_values():
@@ -40,3 +47,18 @@ def test_low_confidence_facts_are_not_strong_values():
     values = strong_fact_values(bank)
     assert "page_type" not in values
     assert values["title"] == "Accessoires informatique"
+
+
+def test_fact_bank_blocks_price_without_currency():
+    bank = build_fact_bank(
+        {
+            "page_type": "product",
+            "page_type_confidence": 0.9,
+            "title": "Product",
+            "price_value": "199.000",
+        }
+    )
+
+    assert bank["facts"]["price"]["value"] == "199.000"
+    assert "price_currency" not in bank["facts"]
+    assert {"field": "price_currency", "reason": "not_visible_or_conflicting"} in bank["blocked_facts"]

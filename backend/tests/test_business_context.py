@@ -370,6 +370,33 @@ def test_product_schema_quality_never_invents_hidden_product_data():
     assert schema_action["business_context"]["category"] == "product_schema_quality"
 
 
+def test_product_schema_quality_uses_trusted_offer_facts_for_preview():
+    actions = generate_business_opportunity_actions(
+        project_id="project",
+        features=_features(
+            jsonld_objects=[],
+            jsonld_types=[],
+            fact_bank={
+                "facts": {
+                    "price": {"value": "1299.900", "source": "cms_or_visible_offer", "confidence": "high"},
+                    "price_currency": {"value": "TND", "source": "cms_or_visible_offer", "confidence": "high"},
+                    "availability": {"value": "InStock", "source": "cms_or_visible_offer", "confidence": "medium"},
+                },
+                "blocked_facts": [],
+            },
+        ),
+    )
+    schema_action = next(item for item in actions if item["type"] == ACTION_PRODUCT_SCHEMA_QUALITY)
+
+    preview = schema_action["payload"]["schema_preview"]
+    assert preview["publishable"] is False
+    assert preview["preview_only"] is True
+    assert "missing_visible_price" not in preview["blockers"]
+    assert "missing_visible_currency" not in preview["blockers"]
+    assert preview["jsonld"]["offers"]["price"] == "1299.900"
+    assert preview["jsonld"]["offers"]["priceCurrency"] == "TND"
+
+
 def test_product_schema_quality_runs_for_reliable_url_inferred_product_pages():
     actions = generate_business_opportunity_actions(
         project_id="project",

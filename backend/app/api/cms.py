@@ -37,6 +37,7 @@ from app.services.cms_factory import build_cms_client, build_cms_client_from_cre
 from app.services.cms_preview import generate_preview
 from app.services.cms_write_policy import resolve_action_write_policy
 from app.services.cms_wordpress import WordPressClient, WordPressComClient, is_wordpress_com_host
+from app.services.fact_bank import build_fact_bank
 from app.services.mongo import get_db
 from app.services.projects import ensure_user_has_access, normalize_base_url
 from app.services.ssrf import assert_safe_public_http_url
@@ -180,6 +181,53 @@ def _extract_mapping_fields(
     return WordPressClient.extract_mapping_fields(resource, resource_type)
 
 
+def _attach_store_currency(resource: dict[str, Any], currency: str | None) -> dict[str, Any]:
+    if not currency or resource.get("currency") or resource.get("price_currency"):
+        return resource
+    enriched = dict(resource)
+    enriched["currency"] = currency
+    return enriched
+
+
+def _cms_offer_feature_updates(mapping_fields: dict[str, Any]) -> dict[str, Any]:
+    offer = mapping_fields.get("cms_offer") if isinstance(mapping_fields.get("cms_offer"), dict) else {}
+    updates: dict[str, Any] = {}
+    if not offer:
+        return updates
+    price = str(offer.get("price") or "").strip()
+    currency = str(offer.get("currency") or "").strip().upper()
+    availability = str(offer.get("availability") or "").strip()
+    if price:
+        updates["price_value"] = price
+        updates["price"] = price
+    if currency:
+        updates["price_currency"] = currency
+        updates["currency"] = currency
+    if availability:
+        updates["availability"] = availability
+    updates["cms_offer"] = offer
+    return updates
+
+
+def _update_page_features_with_cms_offer(*, project_id: str, page_id: str, mapping_fields: dict[str, Any]) -> None:
+    updates = _cms_offer_feature_updates(mapping_fields)
+    if not updates:
+        return
+    db = get_db()
+    current = db["page_features"].find_one({"project_id": project_id, "page_id": page_id}) or {}
+    merged = dict(current)
+    merged.update(updates)
+    updates["fact_bank"] = build_fact_bank(merged)
+    updates["cms_offer_updated_at"] = datetime.now(timezone.utc)
+    updates["project_id"] = project_id
+    updates["page_id"] = page_id
+    db["page_features"].update_one(
+        {"project_id": project_id, "page_id": page_id},
+        {"$set": updates, "$setOnInsert": {"created_at": datetime.now(timezone.utc)}},
+        upsert=True,
+    )
+
+
 async def _sync_resources(
     client: Any,
     *,
@@ -243,10 +291,17 @@ async def _sync_resources(
         pages_page += 1
 
     if cms_type == "wordpress" and "products" in (connection_capabilities or []):
+        store_currency: str | None = None
+        get_store_currency = getattr(client, "get_store_currency", None)
+        if callable(get_store_currency):
+            try:
+                store_currency = await get_store_currency()
+            except Exception:
+                store_currency = None
         products_page = 1
         while True:
             products, total_pages = await client.list_products(page=products_page)
-            resources.extend(("product", row) for row in products)
+            resources.extend(("product", _attach_store_currency(row, store_currency)) for row in products)
             if products_page >= total_pages:
                 break
             products_page += 1
@@ -540,6 +595,12 @@ async def cms_sync(
                 page_id=page_id,
                 mapping=mapping_fields,
                 sync_status="SYNCED",
+            )
+            await asyncio.to_thread(
+                _update_page_features_with_cms_offer,
+                project_id=project_id,
+                page_id=page_id,
+                mapping_fields=mapping_fields,
             )
             updated += 1
 

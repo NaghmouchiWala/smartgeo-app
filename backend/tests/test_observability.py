@@ -985,6 +985,47 @@ def test_publishability_diagnostic_explains_alt_text_blockers(test_env):
     assert {"code": "media_target_not_resolved", "label": "Image is not matched to a site media item yet", "scope": "page_action", "count": 1} in reasons
 
 
+def test_publishability_diagnostic_uses_schema_preview_over_legacy_missing_fields(test_env):
+    from app.services.observability import get_project_publishability_diagnostic
+
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    page_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "finished_at": datetime(2026, 5, 1, tzinfo=timezone.utc),
+        }
+    )
+    db.actions.insert_one(
+        {
+            "project_id": project_id,
+            "source_job_id": job_id,
+            "page_id": page_id,
+            "page_type": "product",
+            "type": "PRODUCT_SCHEMA_QUALITY",
+            "status": "PROPOSED",
+            "payload": {
+                "manual_only": True,
+                "missing_schema_fields": ["Offer.price", "Offer.priceCurrency"],
+                "schema_preview": {
+                    "blockers": [],
+                    "jsonld": {"offers": {"price": "1299.900", "priceCurrency": "TND"}},
+                },
+            },
+            "quality_gate": {"visible": True, "publish_eligible": True},
+            "business_context": {"outcome": "structured_data_quality"},
+        }
+    )
+
+    report = get_project_publishability_diagnostic(project_id, db=db)
+
+    assert report["publishability_gap"]["top_reasons"][0]["code"] == "product_schema_review_required"
+
+
 def test_observability_funnel_uses_latest_completed_scan_scope(test_env):
     db = get_db()
     project_id = str(ObjectId())

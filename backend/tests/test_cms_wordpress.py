@@ -32,6 +32,11 @@ def test_extract_mapping_fields_parses_woocommerce_product_resource():
         "name": "Galaxy S25",
         "date_modified_gmt": "2026-02-01T10:20:30Z",
         "permalink": "https://example.com/product/galaxy-s25",
+        "price": "1299.900",
+        "regular_price": "1399.900",
+        "sale_price": "1299.900",
+        "currency": "TND",
+        "stock_status": "instock",
     }
 
     mapping = WordPressClient.extract_mapping_fields(resource, "product")
@@ -41,6 +46,15 @@ def test_extract_mapping_fields_parses_woocommerce_product_resource():
     assert mapping["cms_title"] == "Galaxy S25"
     assert mapping["url"] == "https://example.com/product/galaxy-s25"
     assert isinstance(mapping["cms_updated_at"], datetime)
+    assert mapping["cms_offer"] == {
+        "source": "woocommerce_rest_readonly",
+        "price": "1299.900",
+        "regular_price": "1399.900",
+        "sale_price": "1299.900",
+        "currency": "TND",
+        "stock_status": "instock",
+        "availability": "InStock",
+    }
 
 
 @pytest.mark.anyio

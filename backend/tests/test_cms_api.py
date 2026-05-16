@@ -86,6 +86,9 @@ class _FakeWooWordPressClient(_FakeWordPressClient):
     async def test_connection(self):
         return {"connected": True, "user": "wp-user", "capabilities": ["posts", "pages", "products"]}
 
+    async def get_store_currency(self):
+        return "TND"
+
     async def list_products(self, *, page: int = 1, per_page: int = 100):
         if page > 1:
             return [], 1
@@ -96,6 +99,10 @@ class _FakeWooWordPressClient(_FakeWordPressClient):
                 "name": "Galaxy S25",
                 "date_modified_gmt": "2026-02-01T10:20:30Z",
                 "permalink": "https://example.com/product/galaxy-s25",
+                "price": "1299.900",
+                "regular_price": "1399.900",
+                "sale_price": "1299.900",
+                "stock_status": "instock",
             }
         ], 1
 
@@ -120,6 +127,15 @@ class _FakeWooWordPressClient(_FakeWordPressClient):
                 "cms_title": str(resource.get("name") or ""),
                 "cms_updated_at": datetime.now(timezone.utc),
                 "url": str(resource.get("permalink") or ""),
+                "cms_offer": {
+                    "source": "woocommerce_rest_readonly",
+                    "price": str(resource.get("price") or ""),
+                    "regular_price": str(resource.get("regular_price") or ""),
+                    "sale_price": str(resource.get("sale_price") or ""),
+                    "currency": str(resource.get("currency") or ""),
+                    "stock_status": str(resource.get("stock_status") or ""),
+                    "availability": "InStock",
+                },
             }
         return _FakeWordPressClient.extract_mapping_fields(resource, resource_type)
 
@@ -549,6 +565,15 @@ def test_cms_connect_sync_preview_wordpress_woocommerce_products_flow(client, mo
     assert payload["total"] == 2
     product_mapping = next(item for item in payload["items"] if item["page_id"] == page_id)
     assert product_mapping["cms_resource_type"] == "product"
+    assert product_mapping["cms_offer"]["price"] == "1299.900"
+    assert product_mapping["cms_offer"]["currency"] == "TND"
+
+    features = db["page_features"].find_one({"project_id": project_id, "page_id": page_id})
+    assert features["price_value"] == "1299.900"
+    assert features["price_currency"] == "TND"
+    assert features["availability"] == "InStock"
+    assert features["fact_bank"]["facts"]["price"]["value"] == "1299.900"
+    assert features["fact_bank"]["facts"]["price_currency"]["value"] == "TND"
 
     preview_res = client.get(
         f"/projects/{project_id}/cms/preview/{page_id}",
