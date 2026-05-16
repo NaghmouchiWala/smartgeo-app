@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from bson import ObjectId
+import httpx
 
 from app.services.mongo import get_db
 
@@ -176,6 +177,16 @@ class _FakeAliasedWooWordPressClient(_FakeWooWordPressClient):
                 "permalink": "https://www.example.com/product/galaxy-s25/?utm_source=google&utm_campaign=spring",
             }
         ], 1
+
+
+class _FakePartialWooWordPressClient(_FakeWooWordPressClient):
+    async def list_products(self, *, page: int = 1, per_page: int = 100):
+        if page == 1:
+            products, _ = await super().list_products(page=page, per_page=per_page)
+            return products, 2
+        request = httpx.Request("GET", "https://example.com/wp-json/wc/v3/products?page=2")
+        response = httpx.Response(500, request=request)
+        raise httpx.HTTPStatusError("WooCommerce page failed", request=request, response=response)
 
 
 class _FakeShopifyClient:
@@ -713,6 +724,60 @@ def test_cms_sync_matches_www_and_utm_variants_safely(client, monkeypatch):
     assert payload["total"] == 1
     assert payload["items"][0]["page_id"] == page_id
     assert payload["items"][0]["cms_resource_type"] == "product"
+
+
+def test_cms_sync_keeps_partial_woocommerce_results_when_later_product_page_fails(client, monkeypatch):
+    monkeypatch.setattr("app.services.cms_factory.WordPressClient", _FakePartialWooWordPressClient)
+
+    auth = _signup(client, name="CMS Partial", email="cms_partial@example.com", password="password123")
+    project_id = _create_project(
+        client,
+        token=auth["access_token"],
+        name="CMS Partial Project",
+        base_url="https://example.com",
+    )
+
+    page_id = str(ObjectId())
+    now = datetime.now(timezone.utc)
+    db = get_db()
+    db["pages"].insert_one(
+        {
+            "_id": ObjectId(page_id),
+            "project_id": project_id,
+            "url": "https://example.com/product/galaxy-s25",
+            "title": "Galaxy S25",
+            "html": "<html><body>Galaxy S25</body></html>",
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+
+    connect_res = client.post(
+        f"/projects/{project_id}/cms/connect",
+        headers=_auth_headers(auth["access_token"]),
+        json={
+            "cms_type": "wordpress",
+            "base_url": "https://example.com",
+            "username": "admin",
+            "app_password": "app-pass",
+        },
+    )
+    assert connect_res.status_code == 200, connect_res.text
+
+    sync_res = client.post(f"/projects/{project_id}/cms/sync", headers=_auth_headers(auth["access_token"]))
+    assert sync_res.status_code == 200, sync_res.text
+    payload = sync_res.json()
+    assert payload["matched"] == 1
+    assert payload["updated"] == 1
+    assert payload["warnings"] == [
+        "WordPress could not return one product batch during sync. "
+        "The rest of the site was still checked, but that batch will need another sync attempt later."
+    ]
+
+    status_res = client.get(f"/projects/{project_id}/cms/status", headers=_auth_headers(auth["access_token"]))
+    assert status_res.status_code == 200, status_res.text
+    assert status_res.json()["status"] == "CONNECTED"
+    assert status_res.json()["sync_error"] is None
 
 
 def test_cms_connect_sync_preview_shopify_flow(client, monkeypatch):

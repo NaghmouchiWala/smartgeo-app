@@ -97,6 +97,7 @@ export interface CmsSyncResponse {
   matched: number
   updated: number
   unmatched: number
+  warnings?: string[]
 }
 
 export interface CmsMapping {

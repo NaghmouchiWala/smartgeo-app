@@ -209,13 +209,15 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
       })
     } else {
       const { total_wp, matched, updated, unmatched } = response.data
+      const warnings = response.data.warnings || []
+      const warningCopy = warnings.length > 0 ? ` ${warnings[0]}` : ""
       setSyncError(undefined)
       toast({
-        title: "Sync completed",
+        title: warnings.length > 0 ? "Sync completed with a warning" : "Sync completed",
         description:
           updated > 0
-            ? `We checked ${total_wp} items in your site and linked ${updated} page${updated !== 1 ? "s" : ""} to your project. ${unmatched} item${unmatched !== 1 ? "s were" : " was"} not linked because no matching page was found in this project yet.`
-            : `We checked ${total_wp} items in your site, but none could be linked to this project yet. ${unmatched} item${unmatched !== 1 ? "s were" : " was"} found without a matching page in this project.`,
+            ? `We checked ${total_wp} items in your site and linked ${updated} page${updated !== 1 ? "s" : ""} to your project. ${unmatched} item${unmatched !== 1 ? "s were" : " was"} not linked because no matching page was found in this project yet.${warningCopy}`
+            : `We checked ${total_wp} items in your site, but none could be linked to this project yet. ${unmatched} item${unmatched !== 1 ? "s were" : " was"} found without a matching page in this project.${warningCopy}`,
       })
       setMappingsRefreshKey((prev) => prev + 1)
       await loadStatus()

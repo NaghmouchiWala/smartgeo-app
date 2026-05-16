@@ -594,7 +594,11 @@ def _is_generic_cleanup_action(action: dict[str, Any]) -> bool:
     return _recommendation_family(action) == "technical" and _action_business_outcome(action) == "technical_foundation"
 
 
-def _non_publishable_reason_for_report(action: dict[str, Any]) -> str:
+def _non_publishable_reason_for_report(
+    action: dict[str, Any],
+    *,
+    verified_offer_page_ids: set[str] | None = None,
+) -> str:
     quality_gate = action.get("quality_gate") if isinstance(action.get("quality_gate"), dict) else {}
     payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
     write_policy = action.get("write_policy") if isinstance(action.get("write_policy"), dict) else {}
@@ -612,7 +616,7 @@ def _non_publishable_reason_for_report(action: dict[str, Any]) -> str:
         return "quality_gate_failed"
     if action.get("needs_reaudit") or action.get("stale_engine"):
         return "stale_data"
-    schema_reason = _product_schema_block_reason(action)
+    schema_reason = _product_schema_block_reason(action, verified_offer_page_ids=verified_offer_page_ids)
     if schema_reason:
         return schema_reason
     if action.get("automation_level") == "manual_only" or payload.get("manual_only") is True:
@@ -632,9 +636,16 @@ def _non_publishable_reason_for_report(action: dict[str, Any]) -> str:
     return "not_publishable_policy"
 
 
-def _product_schema_block_reason(action: dict[str, Any]) -> str | None:
+def _product_schema_block_reason(
+    action: dict[str, Any],
+    *,
+    verified_offer_page_ids: set[str] | None = None,
+) -> str | None:
     if str(action.get("type") or "") != "PRODUCT_SCHEMA_QUALITY":
         return None
+    page_id = str(action.get("page_id") or "")
+    if page_id and page_id in (verified_offer_page_ids or set()):
+        return "product_schema_review_required"
     payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
     preview = payload.get("schema_preview") if isinstance(payload.get("schema_preview"), dict) else {}
     blockers = {str(item or "").strip() for item in preview.get("blockers") or [] if str(item or "").strip()}
@@ -644,6 +655,41 @@ def _product_schema_block_reason(action: dict[str, Any]) -> str | None:
     ):
         return "product_schema_needs_verified_offer_data"
     return "product_schema_review_required"
+
+
+def _fact_bank_value(features_doc: dict[str, Any], field: str) -> str:
+    fact_bank = features_doc.get("fact_bank") if isinstance(features_doc.get("fact_bank"), dict) else {}
+    facts = fact_bank.get("facts") if isinstance(fact_bank.get("facts"), dict) else {}
+    item = facts.get(field) if isinstance(facts.get(field), dict) else {}
+    return str(item.get("value") or "").strip()
+
+
+def _verified_product_offer_page_ids(
+    *,
+    project_id: str,
+    actions: list[dict[str, Any]],
+    db: Database,
+) -> set[str]:
+    page_ids = {
+        str(action.get("page_id") or "")
+        for action in actions
+        if str(action.get("type") or "") == "PRODUCT_SCHEMA_QUALITY" and str(action.get("page_id") or "")
+    }
+    if not page_ids:
+        return set()
+    verified: set[str] = set()
+    for features_doc in db["page_features"].find(
+        {"project_id": project_id, "page_id": {"$in": sorted(page_ids)}},
+        {"_id": 0, "page_id": 1, "fact_bank": 1, "cms_offer": 1},
+    ):
+        price = _fact_bank_value(features_doc, "price")
+        currency = _fact_bank_value(features_doc, "price_currency")
+        if not currency:
+            offer = features_doc.get("cms_offer") if isinstance(features_doc.get("cms_offer"), dict) else {}
+            currency = str(offer.get("currency") or "").strip()
+        if price and currency:
+            verified.add(str(features_doc.get("page_id") or ""))
+    return verified
 
 
 def _has_commerce_recommendation(action: dict[str, Any]) -> bool:
@@ -724,6 +770,11 @@ def get_project_recommendation_mix_report(project_id: str, *, db: Database | Non
     action_docs = list(actions.find(action_query, action_projection))
     visible_actions = [action for action in action_docs if _is_visible_action(action)]
     publishable_actions = [action for action in visible_actions if _is_publishable_action(action)]
+    verified_offer_page_ids = _verified_product_offer_page_ids(
+        project_id=project_id,
+        actions=visible_actions,
+        db=database,
+    )
 
     action_type_counts: Counter[str] = Counter()
     page_type_counts: Counter[str] = Counter()
@@ -763,7 +814,7 @@ def get_project_recommendation_mix_report(project_id: str, *, db: Database | Non
             if page_id and page_id in gsc_context["page_ids"]:
                 gsc_backed_publishable += 1
             continue
-        non_publishable_reasons[_non_publishable_reason_for_report(action)] += 1
+        non_publishable_reasons[_non_publishable_reason_for_report(action, verified_offer_page_ids=verified_offer_page_ids)] += 1
 
     latest_page_ids: set[str] = set()
     if latest_job_id:
@@ -915,6 +966,11 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
         )
     )
     visible_actions = [action for action in action_docs if _is_visible_action(action)]
+    verified_offer_page_ids = _verified_product_offer_page_ids(
+        project_id=project_id,
+        actions=visible_actions,
+        db=database,
+    )
 
     totals = {
         "recommendations": len(action_docs),
@@ -970,7 +1026,7 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
             totals["not_publishable_but_measurable"] += 1
         else:
             totals["not_publishable_not_measurable"] += 1
-        reason = _non_publishable_reason_for_report(action)
+        reason = _non_publishable_reason_for_report(action, verified_offer_page_ids=verified_offer_page_ids)
         non_publishable_reasons[reason] += 1
         non_publishable_by_type[(action_type, reason)] += 1
         non_publishable_by_family[(family, reason)] += 1

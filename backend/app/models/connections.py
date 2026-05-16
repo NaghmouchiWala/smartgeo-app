@@ -94,6 +94,7 @@ class CmsSyncResponse(BaseModel):
     matched: int = 0
     updated: int = 0
     unmatched: int = 0
+    warnings: list[str] = Field(default_factory=list)
 
 
 class CmsMappingItem(BaseModel):

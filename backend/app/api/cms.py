@@ -247,7 +247,8 @@ async def _sync_resources(
     *,
     cms_type: str,
     connection_capabilities: list[str] | None = None,
-) -> list[tuple[str, dict[str, Any]]]:
+) -> tuple[list[tuple[str, dict[str, Any]]], list[str]]:
+    warnings: list[str] = []
     if cms_type == "shopify":
         resources: list[tuple[str, dict[str, Any]]] = []
 
@@ -265,7 +266,7 @@ async def _sync_resources(
             if not next_page:
                 break
 
-        return resources
+        return resources, warnings
 
     if cms_type == "prestashop":
         resources: list[tuple[str, dict[str, Any]]] = []
@@ -285,7 +286,7 @@ async def _sync_resources(
                 break
             page += 1
 
-        return resources
+        return resources, warnings
 
     resources = []
     posts_page = 1
@@ -313,14 +314,58 @@ async def _sync_resources(
             except Exception:
                 store_currency = None
         products_page = 1
+        total_product_pages = 1
         while True:
-            products, total_pages = await client.list_products(page=products_page)
+            try:
+                products, total_pages = await client.list_products(page=products_page)
+                total_product_pages = total_pages
+            except httpx.HTTPStatusError as exc:
+                if products_page == 1:
+                    raise
+                products, recovery_warnings = await _recover_wordpress_product_page(
+                    client,
+                    failed_page=products_page,
+                )
+                warnings.extend(recovery_warnings)
             resources.extend(("product", _attach_store_currency(row, store_currency)) for row in products)
-            if products_page >= total_pages:
+            if products_page >= total_product_pages:
                 break
             products_page += 1
 
-    return resources
+    return resources, warnings
+
+
+async def _recover_wordpress_product_page(
+    client: Any,
+    *,
+    failed_page: int,
+) -> tuple[list[dict[str, Any]], list[str]]:
+    small_per_page = 20
+    large_per_page = 100
+    chunks_per_page = large_per_page // small_per_page
+    start_page = ((failed_page - 1) * chunks_per_page) + 1
+    end_page = failed_page * chunks_per_page
+    recovered: list[dict[str, Any]] = []
+    failed_chunks = 0
+
+    for chunk_page in range(start_page, end_page + 1):
+        try:
+            products, _ = await client.list_products(page=chunk_page, per_page=small_per_page)
+        except httpx.HTTPStatusError:
+            failed_chunks += 1
+            continue
+        recovered.extend(products)
+
+    if recovered:
+        suffix = "es" if failed_chunks != 1 else ""
+        return recovered, [
+            "WordPress could not return one large product batch, so SmartGEO retried it in smaller parts. "
+            f"{len(recovered)} products were linked from that batch and {failed_chunks} smaller batch{suffix} could not be read."
+        ]
+    return [], [
+        "WordPress could not return one product batch during sync. "
+        "The rest of the site was still checked, but that batch will need another sync attempt later."
+    ]
 
 
 def _to_status_response(project_id: str) -> CmsStatusResponse:
@@ -586,7 +631,7 @@ async def cms_sync(
 
     try:
         cms_type = str(connection.get("cms_type") or "wordpress")
-        resources = await _sync_resources(
+        resources, warnings = await _sync_resources(
             client,
             cms_type=cms_type,
             connection_capabilities=list(connection.get("capabilities") or []),
@@ -645,7 +690,7 @@ async def cms_sync(
             seo_provider=seo_provider_info.get("seo_provider"),
             seo_provider_details=seo_provider_info.get("seo_provider_details") or {},
         )
-        return CmsSyncResponse(total_wp=total_wp, matched=matched, updated=updated, unmatched=unmatched)
+        return CmsSyncResponse(total_wp=total_wp, matched=matched, updated=updated, unmatched=unmatched, warnings=warnings)
     except Exception as exc:  # noqa: BLE001
         sync_error = str(exc).strip() or type(exc).__name__
         await asyncio.to_thread(set_cms_sync_result, project_id=project_id, success=False, sync_error=sync_error)
