@@ -123,6 +123,22 @@ def _payload_is_safe(action: dict[str, Any]) -> bool:
             return False
         if not jsonld.get("@context") or not jsonld.get("@type") or not jsonld.get("url"):
             return False
+    if action_type == "ADD_ALT_TEXT":
+        support_mode = str(payload.get("support_mode") or "").strip().lower()
+        items = payload.get("items")
+        targets = payload.get("targets")
+        if not isinstance(items, list) or not items:
+            return False
+        if support_mode == "auto_supported":
+            if not isinstance(targets, list) or not targets:
+                return False
+            for target in targets:
+                if not isinstance(target, dict):
+                    return False
+                if not str(target.get("proposed_alt") or "").strip():
+                    return False
+                if not (target.get("media_id") or target.get("img_src")):
+                    return False
 
     for text in _walk_strings(payload):
         if len(text) > 20 and text_gibberish_score(text) >= 0.25:
@@ -222,7 +238,7 @@ def build_quality_gate(
         and snapshot_reliable
         and (not page_type_required or page_type_reliable)
         and not manual_only_payload
-        and action_type not in {"ADD_STRUCTURED_DATA", "ADD_FAQ_SCHEMA", "ADD_ALT_TEXT"}
+        and action_type not in {"ADD_STRUCTURED_DATA", "ADD_FAQ_SCHEMA"}
     )
 
     return {

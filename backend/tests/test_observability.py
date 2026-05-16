@@ -925,6 +925,62 @@ def test_publishability_diagnostic_separates_publishable_from_measurable(test_en
     assert "example.test" not in serialized
 
 
+def test_publishability_diagnostic_explains_alt_text_blockers(test_env):
+    from app.services.observability import get_project_publishability_diagnostic
+
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    stale_gate_page_id = str(ObjectId())
+    unresolved_media_page_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "finished_at": datetime(2026, 5, 1, tzinfo=timezone.utc),
+            "stats": {"actions_created": 2},
+        }
+    )
+    db.actions.insert_many(
+        [
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": stale_gate_page_id,
+                "page_type": "product",
+                "type": "ADD_ALT_TEXT",
+                "status": "PROPOSED",
+                "payload": {
+                    "manual_only": False,
+                    "support_mode": "auto_supported",
+                    "items": [{"suggested_alt": "Product"}],
+                    "targets": [{"media_id": "123", "proposed_alt": "Product"}],
+                },
+                "quality_gate": {"visible": True, "publish_eligible": False},
+                "business_context": {"outcome": "image_accessibility"},
+            },
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": unresolved_media_page_id,
+                "page_type": "product",
+                "type": "ADD_ALT_TEXT",
+                "status": "PROPOSED",
+                "payload": {},
+                "quality_gate": {"visible": True, "publish_eligible": False},
+                "business_context": {"outcome": "image_accessibility"},
+            },
+        ]
+    )
+
+    report = get_project_publishability_diagnostic(project_id, db=db)
+
+    reasons = report["publishability_gap"]["top_reasons"]
+    assert {"code": "quality_gate_needs_refresh", "label": "Needs a fresh audit before it can be published", "scope": "page_action", "count": 1} in reasons
+    assert {"code": "media_target_not_resolved", "label": "Image is not matched to a site media item yet", "scope": "page_action", "count": 1} in reasons
+
+
 def test_observability_funnel_uses_latest_completed_scan_scope(test_env):
     db = get_db()
     project_id = str(ObjectId())

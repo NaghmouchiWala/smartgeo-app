@@ -31,6 +31,8 @@ BLOCK_REASONS = {
     "measurement_pending",
     "unsupported_action_type",
     "payload_unsafe",
+    "media_target_not_resolved",
+    "quality_gate_needs_refresh",
 }
 
 BLOCK_REASON_LABELS = {
@@ -49,6 +51,8 @@ BLOCK_REASON_LABELS = {
     "measurement_pending": "Measurement pending",
     "unsupported_action_type": "This fix type is not supported yet",
     "payload_unsafe": "Hidden by safety checks",
+    "media_target_not_resolved": "Image is not matched to a site media item yet",
+    "quality_gate_needs_refresh": "Needs a fresh audit before it can be published",
     "not_publishable_policy": "Not ready to publish yet",
 }
 
@@ -587,6 +591,7 @@ def _non_publishable_reason_for_report(action: dict[str, Any]) -> str:
     quality_gate = action.get("quality_gate") if isinstance(action.get("quality_gate"), dict) else {}
     payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
     write_policy = action.get("write_policy") if isinstance(action.get("write_policy"), dict) else {}
+    action_type = str(action.get("type") or "")
     if quality_gate.get("suppression_reason"):
         reason = str(quality_gate.get("suppression_reason") or "")
         if reason in BLOCK_REASONS:
@@ -602,9 +607,15 @@ def _non_publishable_reason_for_report(action: dict[str, Any]) -> str:
         return "stale_data"
     if action.get("automation_level") == "manual_only" or payload.get("manual_only") is True:
         return "manual_review_required"
+    if action_type == "ADD_ALT_TEXT":
+        support_mode = str(payload.get("support_mode") or "").strip().lower()
+        has_targets = bool(isinstance(payload.get("targets"), list) and payload.get("targets"))
+        if support_mode == "auto_supported" and has_targets and quality_gate.get("publish_eligible") is False:
+            return "quality_gate_needs_refresh"
+        return "media_target_not_resolved"
     if write_policy and write_policy.get("safe") is False:
         return "cms_mapping_missing"
-    if action.get("type") in {None, ""}:
+    if action_type in {""}:
         return "unsupported_action_type"
     if quality_gate.get("publish_eligible") is False:
         return "not_publishable_policy"
