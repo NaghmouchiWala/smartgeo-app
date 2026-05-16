@@ -33,6 +33,8 @@ BLOCK_REASONS = {
     "payload_unsafe",
     "media_target_not_resolved",
     "quality_gate_needs_refresh",
+    "product_schema_needs_verified_offer_data",
+    "product_schema_review_required",
 }
 
 BLOCK_REASON_LABELS = {
@@ -53,6 +55,8 @@ BLOCK_REASON_LABELS = {
     "payload_unsafe": "Hidden by safety checks",
     "media_target_not_resolved": "Image is not matched to a site media item yet",
     "quality_gate_needs_refresh": "Needs a fresh audit before it can be published",
+    "product_schema_needs_verified_offer_data": "Needs verified price and currency before publishing product schema",
+    "product_schema_review_required": "Product schema needs manual review before publishing",
     "not_publishable_policy": "Not ready to publish yet",
 }
 
@@ -444,6 +448,9 @@ def _block_reason_for_action(
         return "render_required"
     if action.get("needs_reaudit") or action.get("stale_engine"):
         return "stale_data"
+    schema_reason = _product_schema_block_reason(action)
+    if schema_reason:
+        return schema_reason
     if action.get("automation_level") == "manual_only" or payload.get("manual_only") is True:
         return "manual_review_required"
     if safety.get("risk_level") == "unsupported" or action.get("type") in {None, ""}:
@@ -605,6 +612,9 @@ def _non_publishable_reason_for_report(action: dict[str, Any]) -> str:
         return "quality_gate_failed"
     if action.get("needs_reaudit") or action.get("stale_engine"):
         return "stale_data"
+    schema_reason = _product_schema_block_reason(action)
+    if schema_reason:
+        return schema_reason
     if action.get("automation_level") == "manual_only" or payload.get("manual_only") is True:
         return "manual_review_required"
     if action_type == "ADD_ALT_TEXT":
@@ -620,6 +630,20 @@ def _non_publishable_reason_for_report(action: dict[str, Any]) -> str:
     if quality_gate.get("publish_eligible") is False:
         return "not_publishable_policy"
     return "not_publishable_policy"
+
+
+def _product_schema_block_reason(action: dict[str, Any]) -> str | None:
+    if str(action.get("type") or "") != "PRODUCT_SCHEMA_QUALITY":
+        return None
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+    preview = payload.get("schema_preview") if isinstance(payload.get("schema_preview"), dict) else {}
+    blockers = {str(item or "").strip() for item in preview.get("blockers") or [] if str(item or "").strip()}
+    missing_fields = {str(item or "").strip() for item in payload.get("missing_schema_fields") or [] if str(item or "").strip()}
+    if blockers.intersection({"missing_visible_price", "missing_visible_currency"}) or missing_fields.intersection(
+        {"Offer.price", "Offer.priceCurrency", "price", "priceCurrency"}
+    ):
+        return "product_schema_needs_verified_offer_data"
+    return "product_schema_review_required"
 
 
 def _has_commerce_recommendation(action: dict[str, Any]) -> bool:

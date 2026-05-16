@@ -302,7 +302,11 @@ def test_recommendation_mix_report_explains_distribution_and_commerce_gaps(test_
                 "page_type": "product",
                 "type": "PRODUCT_SCHEMA_QUALITY",
                 "status": "PROPOSED",
-                "payload": {"manual_only": True},
+                "payload": {
+                    "manual_only": True,
+                    "missing_schema_fields": ["Offer.price", "Offer.priceCurrency"],
+                    "schema_preview": {"blockers": ["missing_visible_price", "missing_visible_currency"]},
+                },
                 "quality_gate": {"visible": True, "publish_eligible": True},
                 "business_context": {"outcome": "structured_data_quality"},
             },
@@ -352,7 +356,7 @@ def test_recommendation_mix_report_explains_distribution_and_commerce_gaps(test_
     assert report["totals"]["generic_cleanup_visible"] == 2
     assert report["generic_dominance"]["dominant_types"]
     assert {"key": "commerce", "count": 2} in report["distributions"]["by_family"]
-    assert report["publishability_gap"]["top_reasons"][0]["code"] == "manual_review_required"
+    assert report["publishability_gap"]["top_reasons"][0]["code"] == "product_schema_needs_verified_offer_data"
     assert report["commerce_opportunity_audit"]["commerce_pages"] == 5
     assert report["commerce_opportunity_audit"]["commerce_pages_with_commerce_recommendation"] == 1
     assert {"key": "only_non_commerce_recommendations", "count": 1} in report["commerce_opportunity_audit"]["gap_reasons"]
@@ -919,7 +923,7 @@ def test_publishability_diagnostic_separates_publishable_from_measurable(test_en
     assert report["totals"]["not_publishable_not_measurable"] == 1
     assert {"key": "measurable", "count": 1} in report["gsc"]["measurement_state_counts"]
     assert {"key": "no_search_console_data_for_page", "count": 2} in report["gsc"]["measurement_state_counts"]
-    assert report["publishability_gap"]["top_reasons"][0]["code"] == "manual_review_required"
+    assert report["publishability_gap"]["top_reasons"][0]["code"] == "product_schema_review_required"
     serialized = str(report).lower()
     assert "sc-domain" not in serialized
     assert "example.test" not in serialized
