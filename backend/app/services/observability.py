@@ -204,6 +204,70 @@ def _render_readiness_status(*, high_total: int, high_problem_count: int, capaci
     return "needs_render_qa"
 
 
+def _render_demo_readiness(render_report: dict[str, Any]) -> dict[str, Any]:
+    acceptance = render_report.get("acceptance") if isinstance(render_report.get("acceptance"), dict) else {}
+    by_priority = render_report.get("by_priority") if isinstance(render_report.get("by_priority"), dict) else {}
+    summary = render_report.get("summary") if isinstance(render_report.get("summary"), dict) else {}
+    buckets = [bucket for bucket in by_priority.values() if isinstance(bucket, dict)]
+    pages_waiting = sum(_safe_int(bucket.get("still_needs_browser")) for bucket in buckets)
+    capacity_busy = sum(_safe_int(bucket.get("capacity_busy")) for bucket in buckets)
+    unreliable_after_browser = sum(_safe_int(bucket.get("unreliable_after_browser")) for bucket in buckets)
+    recovered_by_browser = sum(_safe_int(bucket.get("recovered_by_browser")) for bucket in buckets)
+    status = str(acceptance.get("status") or "unknown")
+
+    label = "JavaScript coverage needs review"
+    detail = "Review the latest crawl before relying on JavaScript-loaded pages."
+    ready = False
+    if status == "ready":
+        label = "JavaScript coverage ready"
+        detail = "Important JavaScript-loaded pages were recovered and no important pages are still waiting."
+        ready = True
+    elif status == "no_high_priority_pages":
+        label = "No important JavaScript pages waiting"
+        detail = "No high-priority pages require JavaScript loading in the latest crawl."
+        ready = True
+    elif status == "needs_render_capacity":
+        label = "JavaScript loading needs more capacity"
+        detail = "Some important pages hit browser capacity and should be retried before product QA."
+    elif status == "needs_render_qa":
+        label = "JavaScript-loaded pages need QA"
+        detail = "Some important pages still need JavaScript loading or remained unreliable after loading."
+    elif status == "needs_new_crawl_for_detail":
+        label = "Run a fresh crawl for JavaScript detail"
+        detail = "This crawl has global JavaScript loading counts but not enough per-page detail for QA."
+    elif status == "no_crawl_job":
+        label = "No crawl available yet"
+        detail = "Run a crawl before evaluating JavaScript-loaded page coverage."
+
+    notes: list[str] = []
+    if recovered_by_browser:
+        notes.append("Important pages that need JavaScript were loaded successfully.")
+    if capacity_busy:
+        notes.append("Some pages are still waiting for browser capacity.")
+    if pages_waiting:
+        notes.append("Some pages still need JavaScript loading before review.")
+    if unreliable_after_browser:
+        notes.append("Some JavaScript-loaded pages still need better evidence.")
+    if not notes:
+        notes.append("No important JavaScript loading issues remain in the latest crawl.")
+
+    return {
+        "status": status,
+        "ready": ready,
+        "label": label,
+        "detail": detail,
+        "job_id": render_report.get("job_id"),
+        "attempted": _safe_int(summary.get("attempted")),
+        "succeeded": _safe_int(summary.get("succeeded")),
+        "recovered_by_browser": recovered_by_browser,
+        "pages_waiting_for_javascript": pages_waiting,
+        "capacity_busy": capacity_busy,
+        "unreliable_after_javascript": unreliable_after_browser,
+        "high_priority_problem_count": _safe_int(acceptance.get("high_priority_problem_count")),
+        "notes": notes,
+    }
+
+
 def _as_aware_datetime(value: Any) -> datetime | None:
     parsed = parse_datetime_optional(value)
     if not isinstance(parsed, datetime):
@@ -650,6 +714,7 @@ def get_project_demo_readiness(project_id: str, *, db: Database | None = None) -
         job_id=str(crawl["_id"]) if crawl and crawl.get("_id") else None,
         db=database,
     )
+    render_qa = _render_demo_readiness(render_report)
 
     return {
         "project_id": project_id,
@@ -666,6 +731,7 @@ def get_project_demo_readiness(project_id: str, *, db: Database | None = None) -
         "gsc_sync_summary": gsc_connection.get("last_sync_summary") if gsc_connection else {},
         "pages_with_gsc_metrics": int(gsc_funnel.get("pages_with_metrics") or 0),
         "recommendations_with_gsc_metrics": int(gsc_funnel.get("recommendations_with_metrics") or 0),
+        "render_qa": render_qa,
         "render_coverage_summary": render_coverage,
         "render_coverage_report": render_report,
         "visible_recommendations_count": funnel["funnel"]["visible_recommendation"],

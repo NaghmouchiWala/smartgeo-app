@@ -207,6 +207,56 @@ def test_demo_readiness_exposes_browser_render_coverage(test_env):
     }
     assert report["last_crawl_reliability_summary"]["browser_render"]["capacity_busy"] == 1
     assert report["render_coverage_report"]["summary"]["capacity_busy"] == 1
+    assert report["render_qa"]["status"] == "needs_new_crawl_for_detail"
+    assert report["render_qa"]["ready"] is False
+    assert report["render_qa"]["label"] == "Run a fresh crawl for JavaScript detail"
+    assert report["render_qa"]["attempted"] == 12
+
+
+def test_demo_readiness_marks_render_qa_ready_for_latest_crawl(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    page_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "created_at": datetime(2026, 5, 2, tzinfo=timezone.utc),
+            "stats": {"render_attempted": 1, "render_succeeded": 1, "render_priority_high": 1},
+        }
+    )
+    db.crawl_job_urls.insert_one(
+        {
+            "project_id": project_id,
+            "job_id": job_id,
+            "url_normalized": "https://shop.test/produit/ready/",
+            "url_key": "https://shop.test/produit/ready/",
+            "state": "FETCHED",
+            "fetch_backend": "playwright",
+            "render_attempted": True,
+            "render_priority": "high",
+            "page_id": page_id,
+        }
+    )
+    db.page_features.insert_one(
+        {
+            "project_id": project_id,
+            "page_id": page_id,
+            "fetch_backend": "playwright",
+            "snapshot_quality": {"reliable": True},
+        }
+    )
+
+    report = get_project_demo_readiness(project_id, db=db)
+
+    assert report["render_qa"]["status"] == "ready"
+    assert report["render_qa"]["ready"] is True
+    assert report["render_qa"]["label"] == "JavaScript coverage ready"
+    assert report["render_qa"]["pages_waiting_for_javascript"] == 0
+    assert report["render_qa"]["recovered_by_browser"] == 1
+    assert "shop.test" not in str(report["render_qa"])
 
 
 def test_render_coverage_report_groups_by_priority_without_raw_urls(test_env):
