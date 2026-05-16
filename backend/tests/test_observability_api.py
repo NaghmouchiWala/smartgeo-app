@@ -321,3 +321,66 @@ def test_recommendation_mix_endpoint_reports_latest_scan_without_raw_urls(client
     serialized = str(payload)
     assert "private-product" not in serialized
     assert "https://example.com" not in serialized
+
+
+def test_publishability_endpoint_is_project_scoped_and_sanitized(client):
+    auth = _signup(client, name="Publishability User", email="publishability@example.com", password="password123")
+    project_id = _create_project(
+        client,
+        token=auth["access_token"],
+        name="Publishability Project",
+        base_url="https://example.com",
+    )
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    job_id = str(ObjectId())
+    page_id = str(ObjectId())
+    db["crawl_jobs"].insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "finished_at": now,
+            "updated_at": now,
+            "stats": {"actions_created": 1},
+        }
+    )
+    db["google_connections"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "status": "CONNECTED",
+            "gsc_property_url": "sc-domain:example.com",
+            "last_sync_at": now,
+        }
+    )
+    db["gsc_metrics_latest"].insert_one(
+        {"_id": ObjectId(), "project_id": project_id, "page_id": page_id, "clicks": 1, "impressions": 20}
+    )
+    db["actions"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "source_job_id": job_id,
+            "page_id": page_id,
+            "page_type": "product",
+            "type": "UPDATE_META_DESCRIPTION",
+            "status": "PROPOSED",
+            "quality_gate": {"visible": True, "publish_eligible": True},
+            "business_context": {"outcome": "product_category_growth"},
+        }
+    )
+
+    res = client.get(
+        f"/projects/{project_id}/observability/publishability",
+        headers=_auth_headers(auth["access_token"]),
+    )
+
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["latest_completed_job_id"] == job_id
+    assert payload["totals"]["publishable_and_measurable"] == 1
+    assert payload["gsc"]["connected"] is True
+    serialized = str(payload)
+    assert "sc-domain" not in serialized
+    assert "example.com" not in serialized

@@ -6,6 +6,7 @@ from app.api.deps import rate_limit_current_user
 from app.services.auth import get_current_user
 from app.services.observability import (
     get_project_observability_summary,
+    get_project_publishability_diagnostic,
     get_project_recommendation_mix_report,
     get_project_render_coverage_report,
 )
@@ -45,3 +46,13 @@ def recommendation_mix_report(
 ):
     ensure_user_has_access(current_user["id"], project_id)
     return isoify(get_project_recommendation_mix_report(project_id=project_id))
+
+
+@router.get("/publishability")
+def publishability_diagnostic(
+    project_id: str,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    ensure_user_has_access(current_user["id"], project_id)
+    return isoify(get_project_publishability_diagnostic(project_id=project_id))

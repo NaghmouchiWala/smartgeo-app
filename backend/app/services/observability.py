@@ -474,6 +474,13 @@ def _counter_items(counter: Counter[str], *, limit: int | None = None) -> list[d
     return items
 
 
+def _nested_counter_items(counter: Counter[tuple[str, str]], *, limit: int | None = None) -> list[dict[str, Any]]:
+    return [
+        {"key": key, "reason": reason, "count": int(count)}
+        for (key, reason), count in counter.most_common(limit)
+    ]
+
+
 def _is_visible_action(action: dict[str, Any]) -> bool:
     quality_gate = action.get("quality_gate") if isinstance(action.get("quality_gate"), dict) else {}
     return quality_gate.get("visible") is not False
@@ -491,6 +498,27 @@ def _is_publishable_action(action: dict[str, Any]) -> bool:
         and action.get("needs_reaudit") is not True
         and action.get("stale_engine") is not True
     )
+
+
+def _action_has_search_metrics(action: dict[str, Any], gsc_page_ids: set[str]) -> bool:
+    page_id = str(action.get("page_id") or "")
+    return bool(page_id and page_id in gsc_page_ids)
+
+
+def _measurement_state_for_action(
+    action: dict[str, Any],
+    *,
+    gsc_connected: bool,
+    gsc_synced: bool,
+    gsc_page_ids: set[str],
+) -> str:
+    if not gsc_connected:
+        return "search_console_not_connected"
+    if not gsc_synced:
+        return "search_console_sync_pending"
+    if _action_has_search_metrics(action, gsc_page_ids):
+        return "measurable"
+    return "no_search_console_data_for_page"
 
 
 def _action_business_outcome(action: dict[str, Any]) -> str:
@@ -815,6 +843,139 @@ def get_project_recommendation_mix_report(project_id: str, *, db: Database | Non
             "Use this report before tuning scoring again.",
             "Investigate commerce gap reasons before adding generation volume.",
             "If generic cleanup dominates, group it as a batch cleanup instead of letting it lead the review queue.",
+        ],
+    }
+
+
+def get_project_publishability_diagnostic(project_id: str, *, db: Database | None = None) -> dict[str, Any]:
+    validate_object_id(project_id, "project_id")
+    database = _db(db)
+    actions = database["actions"]
+
+    action_scope_filter, latest_completed_job = _build_scan_scope_filter(
+        project_id=project_id,
+        scan_scope=SCAN_SCOPE_LATEST_COMPLETED,
+        db=database,
+    )
+    latest_job_id = latest_completed_job.get("id") if latest_completed_job else None
+    gsc_context = _gsc_connection_context(project_id, db=database)
+    action_docs = list(
+        actions.find(
+            {"project_id": project_id, **action_scope_filter},
+            {
+                "_id": 0,
+                "type": 1,
+                "page_id": 1,
+                "page_type": 1,
+                "status": 1,
+                "quality_gate": 1,
+                "business_context": 1,
+                "payload": 1,
+                "write_policy": 1,
+                "automation_level": 1,
+                "needs_reaudit": 1,
+                "stale_engine": 1,
+                "render_required": 1,
+            },
+        )
+    )
+    visible_actions = [action for action in action_docs if _is_visible_action(action)]
+
+    totals = {
+        "recommendations": len(action_docs),
+        "visible": len(visible_actions),
+        "publishable": 0,
+        "not_publishable": 0,
+        "measurable": 0,
+        "not_measurable": 0,
+        "publishable_and_measurable": 0,
+        "publishable_not_measurable": 0,
+        "not_publishable_but_measurable": 0,
+        "not_publishable_not_measurable": 0,
+    }
+    non_publishable_reasons: Counter[str] = Counter()
+    measurement_states: Counter[str] = Counter()
+    non_publishable_by_type: Counter[tuple[str, str]] = Counter()
+    non_publishable_by_family: Counter[tuple[str, str]] = Counter()
+    non_publishable_by_outcome: Counter[tuple[str, str]] = Counter()
+    publishable_by_family: Counter[str] = Counter()
+    not_publishable_by_family: Counter[str] = Counter()
+
+    gsc_page_ids = gsc_context["page_ids"]
+    for action in visible_actions:
+        publishable = _is_publishable_action(action)
+        measurement_state = _measurement_state_for_action(
+            action,
+            gsc_connected=bool(gsc_context["connected"]),
+            gsc_synced=bool(gsc_context["synced"]),
+            gsc_page_ids=gsc_page_ids,
+        )
+        measurable = measurement_state == "measurable"
+        family = _recommendation_family(action)
+        action_type = str(action.get("type") or "unknown")
+        outcome = _action_business_outcome(action)
+        measurement_states[measurement_state] += 1
+
+        if measurable:
+            totals["measurable"] += 1
+        else:
+            totals["not_measurable"] += 1
+
+        if publishable:
+            totals["publishable"] += 1
+            publishable_by_family[family] += 1
+            if measurable:
+                totals["publishable_and_measurable"] += 1
+            else:
+                totals["publishable_not_measurable"] += 1
+            continue
+
+        totals["not_publishable"] += 1
+        if measurable:
+            totals["not_publishable_but_measurable"] += 1
+        else:
+            totals["not_publishable_not_measurable"] += 1
+        reason = _non_publishable_reason_for_report(action)
+        non_publishable_reasons[reason] += 1
+        non_publishable_by_type[(action_type, reason)] += 1
+        non_publishable_by_family[(family, reason)] += 1
+        non_publishable_by_outcome[(outcome, reason)] += 1
+        not_publishable_by_family[family] += 1
+
+    reason_details = _block_reason_details(non_publishable_reasons)
+    return {
+        "project_id": project_id,
+        "scan_scope": SCAN_SCOPE_LATEST_COMPLETED,
+        "latest_completed_job_id": latest_job_id,
+        "totals": totals,
+        "gsc": {
+            "connected": bool(gsc_context["connected"]),
+            "synced": bool(gsc_context["synced"]),
+            "pages_with_metrics": len(gsc_page_ids),
+            "measurement_state_counts": _counter_items(measurement_states),
+        },
+        "publishability_gap": {
+            "top_reasons": [
+                {
+                    "code": item["code"],
+                    "label": item["label"],
+                    "scope": item["scope"],
+                    "count": item["count"],
+                }
+                for item in sorted(reason_details, key=lambda item: item["count"], reverse=True)
+            ],
+            "by_action_type": _nested_counter_items(non_publishable_by_type, limit=30),
+            "by_family": _nested_counter_items(non_publishable_by_family, limit=20),
+            "by_business_outcome": _nested_counter_items(non_publishable_by_outcome, limit=20),
+        },
+        "distribution": {
+            "publishable_by_family": _counter_items(publishable_by_family),
+            "not_publishable_by_family": _counter_items(not_publishable_by_family),
+        },
+        "interpretation": [
+            "Publishable means SmartGEO can safely prepare or execute the change through the current write policy.",
+            "Measurable means Search Console has page-level data; missing data should not be treated as a publish blocker.",
+            "Do not relax safety gates from this report alone; fix the dominant reason codes one by one.",
         ],
     }
 

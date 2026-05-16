@@ -845,6 +845,86 @@ def test_recommendation_mix_derives_outcomes_for_legacy_unenriched_actions(test_
     assert all(item["key"] != "unknown" for item in outcomes)
 
 
+def test_publishability_diagnostic_separates_publishable_from_measurable(test_env):
+    from app.services.observability import get_project_publishability_diagnostic
+
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    measured_page_id = str(ObjectId())
+    unmeasured_page_id = str(ObjectId())
+    manual_page_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "finished_at": datetime(2026, 5, 1, tzinfo=timezone.utc),
+        }
+    )
+    db.google_connections.insert_one(
+        {
+            "project_id": project_id,
+            "status": "CONNECTED",
+            "gsc_property_url": "sc-domain:example.test",
+            "last_sync_at": datetime(2026, 5, 1, tzinfo=timezone.utc),
+        }
+    )
+    db.gsc_metrics_latest.insert_one(
+        {"project_id": project_id, "page_id": measured_page_id, "clicks": 3, "impressions": 80}
+    )
+    db.actions.insert_many(
+        [
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": measured_page_id,
+                "page_type": "category",
+                "type": "UPDATE_META_DESCRIPTION",
+                "status": "PROPOSED",
+                "quality_gate": {"visible": True, "publish_eligible": True},
+                "business_context": {"outcome": "product_category_growth"},
+            },
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": unmeasured_page_id,
+                "page_type": "category",
+                "type": "UPDATE_META_DESCRIPTION",
+                "status": "PROPOSED",
+                "quality_gate": {"visible": True, "publish_eligible": True},
+                "business_context": {"outcome": "product_category_growth"},
+            },
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": manual_page_id,
+                "page_type": "product",
+                "type": "PRODUCT_SCHEMA_QUALITY",
+                "status": "PROPOSED",
+                "payload": {"manual_only": True},
+                "quality_gate": {"visible": True, "publish_eligible": True},
+                "business_context": {"outcome": "structured_data_quality"},
+            },
+        ]
+    )
+
+    report = get_project_publishability_diagnostic(project_id, db=db)
+
+    assert report["totals"]["visible"] == 3
+    assert report["totals"]["publishable"] == 2
+    assert report["totals"]["measurable"] == 1
+    assert report["totals"]["publishable_and_measurable"] == 1
+    assert report["totals"]["publishable_not_measurable"] == 1
+    assert report["totals"]["not_publishable_not_measurable"] == 1
+    assert {"key": "measurable", "count": 1} in report["gsc"]["measurement_state_counts"]
+    assert {"key": "no_search_console_data_for_page", "count": 2} in report["gsc"]["measurement_state_counts"]
+    assert report["publishability_gap"]["top_reasons"][0]["code"] == "manual_review_required"
+    serialized = str(report).lower()
+    assert "sc-domain" not in serialized
+    assert "example.test" not in serialized
+
+
 def test_observability_funnel_uses_latest_completed_scan_scope(test_env):
     db = get_db()
     project_id = str(ObjectId())
