@@ -118,7 +118,7 @@ def _extract_action_severity(action: dict[str, Any] | None) -> str | None:
     action_type = str(action.get("type") or "")
     if action_type in {"UPDATE_TITLE", "ADD_H1", "SET_CANONICAL", "ADD_FAQ_SCHEMA", "ADD_STRUCTURED_DATA"}:
         return SEVERITY_HIGH
-    if action_type in {"UPDATE_META_DESCRIPTION", "SET_HTML_LANG", "ADD_CITATION_SOURCES", "UPDATE_CONTENT_FRESHNESS"}:
+    if action_type in {"UPDATE_META_DESCRIPTION", "ADD_CITATION_SOURCES", "UPDATE_CONTENT_FRESHNESS"}:
         return SEVERITY_MEDIUM
     return SEVERITY_LOW
 
@@ -281,6 +281,31 @@ def _title_value_component(action: dict[str, Any] | None) -> float:
     return _clamp01(value / 100.0)
 
 
+def _action_value_component(action: dict[str, Any] | None, gsc_metrics: dict[str, Any] | None) -> float:
+    action_type = str((action or {}).get("type") or "")
+    page_type = str((action or {}).get("page_type") or "").lower()
+    try:
+        has_gsc = bool(gsc_metrics and float(gsc_metrics.get("impressions") or 0) > 0)
+    except (TypeError, ValueError):
+        has_gsc = False
+
+    if action_type in {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"} and page_type in {"product", "category"}:
+        return 1.0 if has_gsc else 0.85
+    if action_type == "ADD_ALT_TEXT" and page_type in {"product", "category"}:
+        return 0.7
+    if action_type in {"PRODUCT_SCHEMA_QUALITY", "ADD_STRUCTURED_DATA"} and page_type == "product":
+        return 0.75
+    if action_type in {"ADD_H1", "SET_CANONICAL"}:
+        return 0.65
+    if action_type in {"SET_HTML_LANG", "SET_VIEWPORT"}:
+        return 0.18
+    if action_type in {"ADD_TLDR_SUMMARY", "ADD_TABLE_OF_CONTENTS", "ADD_DEFINITION_LIST"}:
+        return 0.35 if not has_gsc else 0.55
+    if action_type in {"ADD_CITATION_SOURCES", "ADD_STATISTICS", "ADD_AUTHOR_EXPERTISE", "UPDATE_CONTENT_FRESHNESS"}:
+        return 0.45 if not has_gsc else 0.65
+    return 0.5
+
+
 def calculate_priority_score_v2(
     *,
     action: dict[str, Any],
@@ -314,18 +339,20 @@ def calculate_priority_score_v2(
     write_policy_component = _write_policy_component(action)
     title_value_component = _title_value_component(action)
     quality_gate_component = _quality_gate_component(action)
+    action_value_component = _action_value_component(action, gsc_metrics)
 
     raw = (
-        (severity_component * 0.17)
+        (severity_component * 0.13)
         + (gsc_component * 0.18)
-        + (geo_component * 0.16)
-        + (freshness_component * 0.08)
-        + (intent_component * 0.08)
-        + (confidence_component * 0.12)
-        + (page_type_fit_component * 0.05)
+        + (geo_component * 0.13)
+        + (freshness_component * 0.06)
+        + (intent_component * 0.06)
+        + (confidence_component * 0.10)
+        + (page_type_fit_component * 0.04)
         + (write_policy_component * 0.05)
-        + (title_value_component * 0.05)
+        + (title_value_component * 0.04)
         + (quality_gate_component * 0.06)
+        + (action_value_component * 0.15)
     )
     raw = _clamp01(raw)
     score = round(raw * 100.0, 2)
@@ -343,6 +370,7 @@ def calculate_priority_score_v2(
             "write_policy_component": round(write_policy_component, 4),
             "title_value_component": round(title_value_component, 4),
             "quality_gate_component": round(quality_gate_component, 4),
+            "action_value_component": round(action_value_component, 4),
         },
     }
 

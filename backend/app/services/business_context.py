@@ -131,6 +131,41 @@ def _safe_int(value: Any) -> int | None:
         return None
 
 
+def _effective_gsc_metrics(
+    action: dict[str, Any],
+    gsc_metrics: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    if isinstance(gsc_metrics, dict) and any(
+        gsc_metrics.get(key) is not None for key in ("clicks", "impressions", "ctr", "position")
+    ):
+        return gsc_metrics
+
+    candidates: list[dict[str, Any]] = []
+    action_gsc = action.get("gsc_metrics")
+    if isinstance(action_gsc, dict):
+        candidates.append(action_gsc)
+
+    business_context = action.get("business_context")
+    if isinstance(business_context, dict):
+        evidence = business_context.get("evidence")
+        if isinstance(evidence, dict) and isinstance(evidence.get("gsc"), dict):
+            candidates.append(evidence["gsc"])
+        baseline = business_context.get("baseline")
+        if isinstance(baseline, dict):
+            candidates.append(baseline)
+
+    for candidate in candidates:
+        normalized = {
+            "clicks": candidate.get("clicks", candidate.get("clicks_28d")),
+            "impressions": candidate.get("impressions", candidate.get("impressions_28d")),
+            "ctr": candidate.get("ctr", candidate.get("ctr_28d")),
+            "position": candidate.get("position", candidate.get("avg_position_28d")),
+        }
+        if any(value is not None for value in normalized.values()):
+            return normalized
+    return None
+
+
 def _commerce_url_cluster(url: str | None) -> str:
     try:
         parts = [part for part in (urlparse(str(url or "")).path or "").lower().split("/") if part]
@@ -344,6 +379,12 @@ def _score_business_value(
     else:
         geo = 0.35
 
+    if category == "technical_page_foundation":
+        revenue = min(revenue, 0.45)
+        geo = min(geo, 0.25)
+    elif category == "ai_citation_readiness" and not has_gsc and page_type in {"guide", "support"}:
+        revenue = min(revenue, 0.35)
+
     snapshot_reliable = bool(quality_gate.get("snapshot_reliable", True))
     page_type_reliable = bool(quality_gate.get("page_type_reliable", True))
     payload_safe = bool(quality_gate.get("payload_safe", True))
@@ -438,6 +479,7 @@ def build_business_context(
 ) -> dict[str, Any]:
     action_type = str(action.get("type") or "")
     page_type = str(action.get("page_type") or (features or {}).get("page_type") or "other")
+    gsc_metrics = _effective_gsc_metrics(action, gsc_metrics)
     quality_gate = action.get("quality_gate") if isinstance(action.get("quality_gate"), dict) else {}
     snapshot = (features or {}).get("snapshot_quality") if isinstance(features, dict) else None
     if isinstance(snapshot, dict):

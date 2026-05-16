@@ -73,3 +73,43 @@ def test_priority_v2_rewards_high_value_title_changes_over_cleanup_only_titles()
     )
     assert meaningful_upgrade["score"] > weak_cleanup["score"]
     assert meaningful_upgrade["components"]["title_value_component"] > weak_cleanup["components"]["title_value_component"]
+
+
+def test_priority_v2_prefers_measurable_commerce_snippet_over_generic_cleanup():
+    commerce_meta = calculate_priority_score_v2(
+        action={
+            "type": "UPDATE_META_DESCRIPTION",
+            "page_type": "category",
+            "recommendation_confidence": "HIGH",
+            "write_policy": {"mode": "manual_review"},
+        },
+        gsc_metrics={"clicks": 11, "impressions": 494, "position": 18.5},
+        geo_signals=None,
+        nlp_signals={"intent": "category"},
+    )
+    html_lang = calculate_priority_score_v2(
+        action={
+            "type": "SET_HTML_LANG",
+            "page_type": "support",
+            "recommendation_confidence": "HIGH",
+            "write_policy": {"mode": "auto_safe"},
+        },
+        gsc_metrics=None,
+        geo_signals={"geo_total_score": 50},
+        nlp_signals={"intent": "support"},
+    )
+    tldr = calculate_priority_score_v2(
+        action={
+            "type": "ADD_TLDR_SUMMARY",
+            "page_type": "guide",
+            "recommendation_confidence": "HIGH",
+            "write_policy": {"mode": "auto_safe"},
+        },
+        gsc_metrics=None,
+        geo_signals={"geo_total_score": 30},
+        nlp_signals={"intent": "guide"},
+    )
+
+    assert commerce_meta["score"] > html_lang["score"]
+    assert commerce_meta["score"] > tldr["score"]
+    assert commerce_meta["components"]["action_value_component"] > html_lang["components"]["action_value_component"]

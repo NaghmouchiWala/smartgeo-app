@@ -212,6 +212,87 @@ def test_commerce_snippet_with_gsc_baseline_does_not_use_connection_copy():
     assert context["no_gsc_mode"] is False
 
 
+def test_action_level_gsc_metrics_are_used_for_baseline_when_param_omitted():
+    action = {
+        "type": "UPDATE_META_DESCRIPTION",
+        "url": "https://example.com/category/business",
+        "payload": {"current": "", "proposed": "Browse useful business books."},
+        "page_type": "category",
+        "gsc_metrics": {"clicks": 7, "impressions": 350, "position": 12.5},
+        "quality_gate": {
+            "visible": True,
+            "snapshot_reliable": True,
+            "page_type_reliable": True,
+            "payload_safe": True,
+            "publish_eligible": True,
+        },
+    }
+
+    enriched = enrich_action_with_business_context(
+        action=action,
+        project_id="project",
+        features=_features(
+            url="https://example.com/category/business",
+            page_type="category",
+            title="Business",
+            h1="Business",
+            word_count=230,
+        ),
+        search_console_status="synced_with_data",
+    )
+
+    context = enriched["business_context"]
+    assert context["baseline"]["clicks_28d"] == 7
+    assert context["baseline"]["impressions_28d"] == 350
+    assert context["baseline"]["avg_position_28d"] == 12.5
+    assert context["evidence"]["gsc"]["clicks_28d"] == 7
+    assert context["no_gsc_mode"] is False
+
+
+def test_commerce_snippet_scores_above_generic_technical_foundation():
+    base_gate = {
+        "visible": True,
+        "snapshot_reliable": True,
+        "page_type_reliable": True,
+        "payload_safe": True,
+        "publish_eligible": True,
+    }
+    commerce = enrich_action_with_business_context(
+        action={
+            "type": "UPDATE_META_DESCRIPTION",
+            "url": "https://example.com/category/business",
+            "payload": {"current": "", "proposed": "Browse useful business books."},
+            "page_type": "category",
+            "quality_gate": base_gate,
+        },
+        project_id="project",
+        features=_features(
+            url="https://example.com/category/business",
+            page_type="category",
+            title="Business",
+            h1="Business",
+        ),
+    )
+    technical = enrich_action_with_business_context(
+        action={
+            "type": "SET_HTML_LANG",
+            "url": "https://example.com/category/business",
+            "payload": {"current": "", "proposed": "en"},
+            "page_type": "category",
+            "quality_gate": base_gate,
+        },
+        project_id="project",
+        features=_features(
+            url="https://example.com/category/business",
+            page_type="category",
+            title="Business",
+            h1="Business",
+        ),
+    )
+
+    assert commerce["business_value_score"] > technical["business_value_score"]
+
+
 def test_alt_text_actions_get_image_accessibility_context():
     action = {
         "type": "ADD_ALT_TEXT",

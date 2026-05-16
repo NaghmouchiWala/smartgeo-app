@@ -372,6 +372,7 @@ def test_render_coverage_report_explains_non_render_failures_without_raw_urls(te
             {
                 "project_id": project_id,
                 "job_id": job_id,
+                "url_key": "https://shop.test/produit/render-required/",
                 "url_normalized": "https://shop.test/produit/render-required/",
                 "state": "FAILED",
                 "error_code": "RENDER_REQUIRED",
@@ -381,6 +382,7 @@ def test_render_coverage_report_explains_non_render_failures_without_raw_urls(te
             {
                 "project_id": project_id,
                 "job_id": job_id,
+                "url_key": "https://shop.test/produit/render-capacity/",
                 "url_normalized": "https://shop.test/produit/render-capacity/",
                 "state": "FAILED",
                 "error_code": "JS_RENDER_BUDGET_EXHAUSTED",
@@ -390,6 +392,7 @@ def test_render_coverage_report_explains_non_render_failures_without_raw_urls(te
             {
                 "project_id": project_id,
                 "job_id": job_id,
+                "url_key": "https://shop.test/robots-private/",
                 "url_normalized": "https://shop.test/robots-private/",
                 "state": "SKIPPED",
                 "error_code": "ROBOTS_DISALLOWED",
@@ -398,6 +401,7 @@ def test_render_coverage_report_explains_non_render_failures_without_raw_urls(te
             {
                 "project_id": project_id,
                 "job_id": job_id,
+                "url_key": "https://shop.test/slow-page/",
                 "url_normalized": "https://shop.test/slow-page/",
                 "state": "FAILED",
                 "error_code": "TIMEOUT",
@@ -405,6 +409,7 @@ def test_render_coverage_report_explains_non_render_failures_without_raw_urls(te
             {
                 "project_id": project_id,
                 "job_id": job_id,
+                "url_key": "https://shop.test/protected-product/",
                 "url_normalized": "https://shop.test/protected-product/",
                 "state": "FAILED",
                 "http_status": 403,
@@ -412,6 +417,7 @@ def test_render_coverage_report_explains_non_render_failures_without_raw_urls(te
             {
                 "project_id": project_id,
                 "job_id": job_id,
+                "url_key": "https://shop.test/empty-response/",
                 "url_normalized": "https://shop.test/empty-response/",
                 "state": "FAILED",
                 "error_code": "EMPTY_RESPONSE",
