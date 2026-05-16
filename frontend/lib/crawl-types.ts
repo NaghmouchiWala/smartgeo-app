@@ -126,6 +126,12 @@ export interface RenderCoveragePageTypeBucket extends RenderCoverageCounts {
   page_type: string
 }
 
+export interface NonRenderFailureReason {
+  code: string
+  label: string
+  count: number
+}
+
 export interface RenderCoverageReport {
   project_id: string
   job_id: string | null
@@ -150,6 +156,11 @@ export interface RenderCoverageReport {
     low: RenderCoverageBucket
   }
   by_page_type: Record<string, RenderCoveragePageTypeBucket>
+  non_render_failures?: {
+    total: number
+    summary: string
+    top_reasons: NonRenderFailureReason[]
+  }
   metadata: {
     per_url_render_outcomes_known: number
     expected_render_attempts_from_job_stats: number

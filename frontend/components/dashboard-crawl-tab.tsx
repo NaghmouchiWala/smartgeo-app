@@ -376,12 +376,51 @@ function CrawlQualityPanel({
 
       <RenderRecoveryByPageType report={renderCoverage} />
 
+      <PagesNotLoadedSummary report={renderCoverage} />
+
       <CrawlRunComparison
         currentJob={job}
         previousJob={previousJob}
         currentRenderCoverage={renderCoverage}
         previousRenderCoverage={previousRenderCoverage}
       />
+    </div>
+  )
+}
+
+function PagesNotLoadedSummary({ report }: { report: RenderCoverageReport | null }) {
+  const failureSummary = report?.non_render_failures
+  const total = statNumber(failureSummary?.total)
+  if (!report || total <= 0) {
+    return null
+  }
+
+  const reasons = Array.isArray(failureSummary?.top_reasons) ? failureSummary.top_reasons.slice(0, 3) : []
+
+  return (
+    <div className="mt-4 rounded-lg border border-amber-100 bg-amber-50/60 p-4">
+      <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <p className="text-sm font-semibold text-slate-950">Pages not loaded</p>
+          <p className="text-xs text-slate-700">
+            {failureSummary?.summary ?? `${total} pages failed for reasons outside JavaScript loading.`}
+          </p>
+        </div>
+        <span className="rounded-full border border-amber-200 bg-white px-3 py-1 text-xs font-medium text-amber-800">
+          {total} pages
+        </span>
+      </div>
+      {reasons.length > 0 ? (
+        <div className="mt-3 grid gap-2 md:grid-cols-3">
+          {reasons.map((reason) => (
+            <div key={reason.code} className="rounded-lg border border-amber-100 bg-white p-3">
+              <p className="text-xs font-medium text-slate-500">{reason.label}</p>
+              <p className="mt-1 text-lg font-semibold text-slate-950">{reason.count}</p>
+              <p className="text-xs text-slate-500">Needs crawl review, not more JavaScript loading</p>
+            </div>
+          ))}
+        </div>
+      ) : null}
     </div>
   )
 }

@@ -194,6 +194,81 @@ def _record_render_outcome(
         bucket["loaded_without_browser"] += 1
 
 
+_RENDER_ERROR_CODES = {
+    "RENDER_REQUIRED",
+    "JS_RENDER_REQUIRED",
+    "RENDER_BUDGET_EXHAUSTED",
+    "JS_RENDER_BUDGET_EXHAUSTED",
+}
+
+_NON_RENDER_FAILURE_LABELS = {
+    "server_or_page_error": "Server or page error",
+    "blocked_by_crawl_rules": "Blocked by crawl rules",
+    "network_or_timeout": "Network or timeout",
+    "protected_or_blocked_page": "Protected or blocked page",
+    "empty_or_unsupported_response": "Empty or unsupported response",
+    "other_crawl_failure": "Other crawl failure",
+}
+
+
+def _classify_non_render_failure(doc: dict[str, Any]) -> str | None:
+    state = str(doc.get("state") or "").upper()
+    if state not in {"FAILED", "SKIPPED"}:
+        return None
+
+    error_code = str(doc.get("error_code") or "").upper()
+    if error_code in _RENDER_ERROR_CODES:
+        return None
+
+    issue_text = " ".join(
+        str(doc.get(key) or "").lower()
+        for key in ("status_label", "issue_label", "issue_detail", "error_detail")
+    )
+    try:
+        http_status = int(doc.get("http_status") or 0)
+    except (TypeError, ValueError):
+        http_status = 0
+
+    if error_code.startswith("HTTP_") or http_status >= 400:
+        if http_status in {401, 403} or error_code in {"HTTP_401", "HTTP_403"}:
+            return "protected_or_blocked_page"
+        return "server_or_page_error"
+    if any(token in error_code for token in ("ROBOTS", "SCOPE", "DISALLOW", "SKIP")) or any(
+        token in issue_text for token in ("robots", "scope", "disallow", "out of scope")
+    ):
+        return "blocked_by_crawl_rules"
+    if any(token in error_code for token in ("TIMEOUT", "NETWORK", "CONNECT", "DNS", "SSL", "TLS")) or any(
+        token in issue_text for token in ("timeout", "network", "connection", "dns", "ssl", "tls")
+    ):
+        return "network_or_timeout"
+    if any(token in error_code for token in ("WAF", "BLOCK", "FORBIDDEN", "CHALLENGE", "CAPTCHA", "AUTH")) or any(
+        token in issue_text for token in ("blocked", "challenge", "captcha", "forbidden", "protected", "auth")
+    ):
+        return "protected_or_blocked_page"
+    if any(token in error_code for token in ("EMPTY", "UNSUPPORTED", "CONTENT_TYPE", "NO_CONTENT")) or any(
+        token in issue_text for token in ("empty", "unsupported", "content type", "no content")
+    ):
+        return "empty_or_unsupported_response"
+    return "other_crawl_failure"
+
+
+def _non_render_failure_summary(counter: Counter[str]) -> dict[str, Any]:
+    total = int(sum(counter.values()))
+    top_reasons = [
+        {
+            "code": code,
+            "label": _NON_RENDER_FAILURE_LABELS.get(code, "Other crawl failure"),
+            "count": int(count),
+        }
+        for code, count in counter.most_common(5)
+    ]
+    if total > 0:
+        summary = f"{total} pages failed for reasons outside JavaScript loading."
+    else:
+        summary = "No pages failed outside JavaScript loading."
+    return {"total": total, "summary": summary, "top_reasons": top_reasons}
+
+
 def _render_readiness_status(*, high_total: int, high_problem_count: int, capacity_busy: int) -> str:
     if high_total <= 0:
         return "no_high_priority_pages"
@@ -208,6 +283,11 @@ def _render_demo_readiness(render_report: dict[str, Any]) -> dict[str, Any]:
     acceptance = render_report.get("acceptance") if isinstance(render_report.get("acceptance"), dict) else {}
     by_priority = render_report.get("by_priority") if isinstance(render_report.get("by_priority"), dict) else {}
     summary = render_report.get("summary") if isinstance(render_report.get("summary"), dict) else {}
+    non_render_failures = (
+        render_report.get("non_render_failures")
+        if isinstance(render_report.get("non_render_failures"), dict)
+        else _non_render_failure_summary(Counter())
+    )
     buckets = [bucket for bucket in by_priority.values() if isinstance(bucket, dict)]
     pages_waiting = sum(_safe_int(bucket.get("still_needs_browser")) for bucket in buckets)
     capacity_busy = sum(_safe_int(bucket.get("capacity_busy")) for bucket in buckets)
@@ -263,6 +343,7 @@ def _render_demo_readiness(render_report: dict[str, Any]) -> dict[str, Any]:
         "pages_waiting_for_javascript": pages_waiting,
         "capacity_busy": capacity_busy,
         "unreliable_after_javascript": unreliable_after_browser,
+        "non_render_failures": non_render_failures,
         "high_priority_problem_count": _safe_int(acceptance.get("high_priority_problem_count")),
         "notes": notes,
     }
@@ -518,6 +599,7 @@ def get_project_render_coverage_report(
                 "low": _empty_render_priority_bucket("low"),
             },
             "by_page_type": {},
+            "non_render_failures": _non_render_failure_summary(Counter()),
             "acceptance": {
                 "status": "no_crawl_job",
                 "ready_for_bloc_b_qa": False,
@@ -556,6 +638,7 @@ def get_project_render_coverage_report(
         "low": _empty_render_priority_bucket("low"),
     }
     by_page_type: dict[str, dict[str, Any]] = {}
+    non_render_failures: Counter[str] = Counter()
     for doc in crawl_urls.find(
         {"job_id": resolved_job_id},
         {
@@ -566,6 +649,11 @@ def get_project_render_coverage_report(
             "priority": 1,
             "state": 1,
             "error_code": 1,
+            "error_detail": 1,
+            "http_status": 1,
+            "status_label": 1,
+            "issue_label": 1,
+            "issue_detail": 1,
             "fetch_backend": 1,
             "render_attempted": 1,
             "render_priority": 1,
@@ -580,12 +668,7 @@ def get_project_render_coverage_report(
         state = str(doc.get("state") or "")
         fetch_backend = str(doc.get("fetch_backend") or "")
         page_id = str(doc.get("page_id") or "")
-        render_attempted = bool(doc.get("render_attempted")) or error_code in {
-            "RENDER_REQUIRED",
-            "JS_RENDER_REQUIRED",
-            "RENDER_BUDGET_EXHAUSTED",
-            "JS_RENDER_BUDGET_EXHAUSTED",
-        }
+        render_attempted = bool(doc.get("render_attempted")) or error_code in _RENDER_ERROR_CODES
 
         _record_render_outcome(
             bucket,
@@ -608,9 +691,13 @@ def get_project_render_coverage_report(
             page_id=page_id,
             unreliable_rendered_page_ids=unreliable_rendered_page_ids,
         )
+        non_render_reason = _classify_non_render_failure(doc)
+        if non_render_reason:
+            non_render_failures[non_render_reason] += 1
 
     stats = job.get("stats") if isinstance(job.get("stats"), dict) else {}
     summary = _render_coverage_summary(stats)
+    non_render_failure_summary = _non_render_failure_summary(non_render_failures)
     known_render_outcomes = sum(int(bucket["render_attempted"]) for bucket in by_priority.values())
     expected_render_attempts = int(summary["attempted"])
     # Job stats count render attempts, including retries. The per-URL report counts
@@ -657,6 +744,7 @@ def get_project_render_coverage_report(
         "summary": summary,
         "by_priority": by_priority,
         "by_page_type": dict(sorted(by_page_type.items())),
+        "non_render_failures": non_render_failure_summary,
         "metadata": {
             "per_url_render_outcomes_known": known_render_outcomes,
             "expected_render_attempts_from_job_stats": expected_render_attempts,

@@ -345,9 +345,91 @@ def test_render_coverage_report_groups_by_priority_without_raw_urls(test_env):
     assert report["by_page_type"]["product"]["total_urls"] == 2
     assert report["by_page_type"]["category"]["capacity_busy"] == 1
     assert report["by_page_type"]["other"]["still_needs_browser"] == 1
+    assert report["non_render_failures"]["total"] == 1
+    assert report["non_render_failures"]["top_reasons"] == [
+        {"code": "server_or_page_error", "label": "Server or page error", "count": 1}
+    ]
     assert report["metadata"]["per_url_render_outcomes_complete"] is True
     assert report["acceptance"]["status"] == "needs_render_capacity"
     assert "shop.test" not in str(report)
+
+
+def test_render_coverage_report_explains_non_render_failures_without_raw_urls(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "created_at": datetime(2026, 5, 2, tzinfo=timezone.utc),
+            "stats": {"render_attempted": 2, "render_required": 1, "render_budget_exhausted": 1},
+        }
+    )
+    db.crawl_job_urls.insert_many(
+        [
+            {
+                "project_id": project_id,
+                "job_id": job_id,
+                "url_normalized": "https://shop.test/produit/render-required/",
+                "state": "FAILED",
+                "error_code": "RENDER_REQUIRED",
+                "render_attempted": True,
+                "render_priority": "high",
+            },
+            {
+                "project_id": project_id,
+                "job_id": job_id,
+                "url_normalized": "https://shop.test/produit/render-capacity/",
+                "state": "FAILED",
+                "error_code": "JS_RENDER_BUDGET_EXHAUSTED",
+                "render_attempted": True,
+                "render_priority": "high",
+            },
+            {
+                "project_id": project_id,
+                "job_id": job_id,
+                "url_normalized": "https://shop.test/robots-private/",
+                "state": "SKIPPED",
+                "error_code": "ROBOTS_DISALLOWED",
+                "issue_detail": "Blocked by robots.txt",
+            },
+            {
+                "project_id": project_id,
+                "job_id": job_id,
+                "url_normalized": "https://shop.test/slow-page/",
+                "state": "FAILED",
+                "error_code": "TIMEOUT",
+            },
+            {
+                "project_id": project_id,
+                "job_id": job_id,
+                "url_normalized": "https://shop.test/protected-product/",
+                "state": "FAILED",
+                "http_status": 403,
+            },
+            {
+                "project_id": project_id,
+                "job_id": job_id,
+                "url_normalized": "https://shop.test/empty-response/",
+                "state": "FAILED",
+                "error_code": "EMPTY_RESPONSE",
+            },
+        ]
+    )
+
+    report = get_project_render_coverage_report(project_id, job_id=job_id, db=db)
+
+    assert report["non_render_failures"]["total"] == 4
+    assert report["non_render_failures"]["summary"] == "4 pages failed for reasons outside JavaScript loading."
+    reasons = {row["code"]: row for row in report["non_render_failures"]["top_reasons"]}
+    assert reasons["blocked_by_crawl_rules"]["label"] == "Blocked by crawl rules"
+    assert reasons["network_or_timeout"]["label"] == "Network or timeout"
+    assert reasons["protected_or_blocked_page"]["label"] == "Protected or blocked page"
+    assert reasons["empty_or_unsupported_response"]["label"] == "Empty or unsupported response"
+    assert "shop.test" not in str(report)
+    assert "robots-private" not in str(report)
 
 
 def test_render_coverage_report_counts_unreliable_rendered_snapshots(test_env):
