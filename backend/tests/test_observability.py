@@ -788,6 +788,63 @@ def test_worker_heartbeat_status_is_not_unknown(test_env):
     assert "unknown" not in str(payload["worker_heartbeats"]).lower()
 
 
+def test_recommendation_mix_derives_outcomes_for_legacy_unenriched_actions(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    page_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "finished_at": datetime(2026, 5, 1, tzinfo=timezone.utc),
+        }
+    )
+    db.actions.insert_many(
+        [
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": page_id,
+                "page_type": "article",
+                "type": "ADD_TLDR_SUMMARY",
+                "status": "PROPOSED",
+                "quality_gate": {"visible": True, "publish_eligible": True},
+                "business_context": {"outcome": "unknown"},
+            },
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": page_id,
+                "page_type": "product",
+                "type": "PRODUCT_SCHEMA_QUALITY",
+                "status": "PROPOSED",
+                "quality_gate": {"visible": True, "publish_eligible": True},
+                "business_context": {},
+            },
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": page_id,
+                "page_type": "support",
+                "type": "SET_HTML_LANG",
+                "status": "PROPOSED",
+                "quality_gate": {"visible": True, "publish_eligible": True},
+                "business_context": {},
+            },
+        ]
+    )
+
+    report = get_project_recommendation_mix_report(project_id, db=db)
+
+    outcomes = report["distributions"]["by_business_outcome"]
+    assert {"key": "ai_citation_readiness", "count": 1} in outcomes
+    assert {"key": "structured_data_quality", "count": 1} in outcomes
+    assert {"key": "technical_foundation", "count": 1} in outcomes
+    assert all(item["key"] != "unknown" for item in outcomes)
+
+
 def test_observability_funnel_uses_latest_completed_scan_scope(test_env):
     db = get_db()
     project_id = str(ObjectId())

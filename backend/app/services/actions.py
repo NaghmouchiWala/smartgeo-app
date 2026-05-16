@@ -44,6 +44,17 @@ _PRIORITY_SCORE_WINDOW_MIN = 200
 _PRIORITY_SCORE_WINDOW_MAX = 1000
 _COMMERCE_URL_RE = r"/(?:produit|product|products|categorie-produit|category|categories|collection|collections|shop)(?:/|$)"
 _TECHNICAL_FOUNDATION_ACTIONS = ["SET_HTML_LANG", "SET_VIEWPORT", "SET_CANONICAL", "ADD_H1"]
+_AI_READINESS_ACTIONS = [
+    "ADD_TLDR_SUMMARY",
+    "ADD_CITATION_SOURCES",
+    "ADD_STATISTICS",
+    "ADD_AUTHOR_EXPERTISE",
+    "UPDATE_CONTENT_FRESHNESS",
+    "ADD_TABLE_OF_CONTENTS",
+    "ADD_DEFINITION_LIST",
+    "IMPROVE_ENTITY_COVERAGE",
+    "ADD_ENTITY_DEFINITIONS",
+]
 _TEMPLATE_GENERIC_SEGMENTS = {
     "categorie",
     "categorie-produit",
@@ -1512,7 +1523,7 @@ def _business_outcome_group_expression() -> dict[str, Any]:
                     "then": "structured_data_quality",
                 },
                 {
-                    "case": {"$in": ["$type", ["ADD_TLDR_SUMMARY", "ADD_CITATION_SOURCES", "ADD_STATISTICS", "ADD_AUTHOR_EXPERTISE", "UPDATE_CONTENT_FRESHNESS"]]},
+                    "case": {"$in": ["$type", _AI_READINESS_ACTIONS]},
                     "then": "ai_citation_readiness",
                 },
                 {
@@ -1828,8 +1839,24 @@ def _action_group_key(action: dict[str, Any], group_by: str) -> str:
         )
     business = action.get("business_context") if isinstance(action.get("business_context"), dict) else {}
     outcome = str(business.get("outcome") or "").strip()
-    if outcome and outcome != "template_impact":
+    if outcome and outcome not in {"template_impact", "unknown"}:
         return outcome
+    action_type = str(action.get("type") or "")
+    page_type = str(action.get("page_type") or "").lower()
+    url = str(action.get("url") or "")
+    commerce_page = page_type in {"product", "category"} or re.search(_COMMERCE_URL_RE, url, flags=re.IGNORECASE)
+    if action_type in {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"} and commerce_page:
+        return "product_category_growth"
+    if action_type == "ADD_ALT_TEXT":
+        return "image_accessibility"
+    if action_type == "INTERNAL_LINKING_OPPORTUNITY":
+        return "internal_linking"
+    if action_type in {"PRODUCT_SCHEMA_QUALITY", "ADD_STRUCTURED_DATA", "ADD_FAQ_SCHEMA"}:
+        return "structured_data_quality"
+    if action_type in _AI_READINESS_ACTIONS:
+        return "ai_citation_readiness"
+    if action_type in {"CRAWL_ACCESS_BLOCKER", "AI_BOT_ACCESS_POLICY"}:
+        return "crawl_indexing"
     if action.get("type") in _TECHNICAL_FOUNDATION_ACTIONS:
         return "technical_foundation"
     return "template_impact"
@@ -1893,7 +1920,7 @@ def _merge_business_outcome_filter(query: dict[str, Any], outcome: str) -> None:
             query,
             [
                 {"business_context.outcome": "ai_citation_readiness"},
-                {"type": {"$in": ["ADD_TLDR_SUMMARY", "ADD_CITATION_SOURCES", "ADD_STATISTICS", "ADD_AUTHOR_EXPERTISE", "UPDATE_CONTENT_FRESHNESS"]}},
+                {"type": {"$in": _AI_READINESS_ACTIONS}},
             ],
         )
         return

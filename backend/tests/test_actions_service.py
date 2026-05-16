@@ -192,6 +192,42 @@ def test_business_outcome_preview_key_derives_legacy_technical_foundation_action
     )
 
 
+def test_business_outcome_preview_key_derives_legacy_ai_and_schema_actions():
+    assert (
+        _action_group_key(
+            {"type": "ADD_TLDR_SUMMARY", "page_type": "article", "business_context": {"outcome": "unknown"}},
+            "business_outcome",
+        )
+        == "ai_citation_readiness"
+    )
+    assert (
+        _action_group_key(
+            {"type": "ADD_TABLE_OF_CONTENTS", "page_type": "guide", "business_context": {}},
+            "business_outcome",
+        )
+        == "ai_citation_readiness"
+    )
+    assert (
+        _action_group_key(
+            {"type": "PRODUCT_SCHEMA_QUALITY", "page_type": "product"},
+            "business_outcome",
+        )
+        == "structured_data_quality"
+    )
+
+
+def test_ai_citation_filter_includes_all_derived_readiness_actions():
+    query = {"project_id": "project-1"}
+
+    _merge_business_outcome_filter(query, "ai_citation_readiness")
+
+    derived_types = query["$and"][0]["$or"][1]["type"]["$in"]
+    assert "ADD_TLDR_SUMMARY" in derived_types
+    assert "ADD_TABLE_OF_CONTENTS" in derived_types
+    assert "ADD_DEFINITION_LIST" in derived_types
+    assert "IMPROVE_ENTITY_COVERAGE" in derived_types
+
+
 def test_template_grouping_prefers_stable_template_group_key():
     expression = _template_group_expression()
     assert "$concat" in expression

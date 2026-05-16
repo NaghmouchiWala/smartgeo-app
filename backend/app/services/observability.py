@@ -495,7 +495,27 @@ def _is_publishable_action(action: dict[str, Any]) -> bool:
 
 def _action_business_outcome(action: dict[str, Any]) -> str:
     context = action.get("business_context") if isinstance(action.get("business_context"), dict) else {}
-    return str(context.get("outcome") or "unknown")
+    stored_outcome = str(context.get("outcome") or "").strip()
+    if stored_outcome and stored_outcome not in {"unknown", "template_impact"}:
+        return stored_outcome
+
+    action_type = str(action.get("type") or "unknown")
+    page_type = _action_page_type(action)
+    if action_type in _COMMERCE_SNIPPET_ACTIONS and page_type in _COMMERCE_PAGE_TYPES:
+        return "product_category_growth"
+    if action_type == "ADD_ALT_TEXT":
+        return "image_accessibility"
+    if action_type == "INTERNAL_LINKING_OPPORTUNITY":
+        return "internal_linking"
+    if action_type in {"PRODUCT_SCHEMA_QUALITY", "ADD_STRUCTURED_DATA", "ADD_FAQ_SCHEMA"}:
+        return "structured_data_quality"
+    if action_type in _GEO_CONTENT_ACTION_TYPES:
+        return "ai_citation_readiness"
+    if action_type in {"CRAWL_ACCESS_BLOCKER", "AI_BOT_ACCESS_POLICY"}:
+        return "crawl_indexing"
+    if action_type in {"SET_HTML_LANG", "SET_VIEWPORT", "SET_CANONICAL", "ADD_H1"}:
+        return "technical_foundation"
+    return stored_outcome or "unknown"
 
 
 def _action_page_type(action: dict[str, Any]) -> str:
