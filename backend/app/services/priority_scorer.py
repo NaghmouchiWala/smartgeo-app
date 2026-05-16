@@ -306,6 +306,31 @@ def _action_value_component(action: dict[str, Any] | None, gsc_metrics: dict[str
     return 0.5
 
 
+def _has_measurable_gsc(gsc_metrics: dict[str, Any] | None) -> bool:
+    if not gsc_metrics:
+        return False
+    try:
+        return float(gsc_metrics.get("impressions") or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _generic_unmeasured_multiplier(action: dict[str, Any] | None, gsc_metrics: dict[str, Any] | None) -> float:
+    """
+    Keep generic GEO/content cleanup visible, but stop unmeasured generic items
+    from outranking commerce recommendations with concrete page value.
+    """
+    if _has_measurable_gsc(gsc_metrics):
+        return 1.0
+
+    action_type = str((action or {}).get("type") or "")
+    if action_type in {"ADD_TLDR_SUMMARY", "ADD_TABLE_OF_CONTENTS", "ADD_DEFINITION_LIST"}:
+        return 0.72
+    if action_type in {"ADD_CITATION_SOURCES", "ADD_STATISTICS", "ADD_AUTHOR_EXPERTISE"}:
+        return 0.88
+    return 1.0
+
+
 def calculate_priority_score_v2(
     *,
     action: dict[str, Any],
@@ -340,6 +365,7 @@ def calculate_priority_score_v2(
     title_value_component = _title_value_component(action)
     quality_gate_component = _quality_gate_component(action)
     action_value_component = _action_value_component(action, gsc_metrics)
+    generic_unmeasured_multiplier = _generic_unmeasured_multiplier(action, gsc_metrics)
 
     raw = (
         (severity_component * 0.13)
@@ -354,6 +380,7 @@ def calculate_priority_score_v2(
         + (quality_gate_component * 0.06)
         + (action_value_component * 0.15)
     )
+    raw *= generic_unmeasured_multiplier
     raw = _clamp01(raw)
     score = round(raw * 100.0, 2)
     return {
@@ -371,6 +398,7 @@ def calculate_priority_score_v2(
             "title_value_component": round(title_value_component, 4),
             "quality_gate_component": round(quality_gate_component, 4),
             "action_value_component": round(action_value_component, 4),
+            "generic_unmeasured_multiplier": round(generic_unmeasured_multiplier, 4),
         },
     }
 

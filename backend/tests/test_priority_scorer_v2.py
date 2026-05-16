@@ -113,3 +113,49 @@ def test_priority_v2_prefers_measurable_commerce_snippet_over_generic_cleanup():
     assert commerce_meta["score"] > html_lang["score"]
     assert commerce_meta["score"] > tldr["score"]
     assert commerce_meta["components"]["action_value_component"] > html_lang["components"]["action_value_component"]
+
+
+def test_priority_v2_prefers_commerce_schema_over_unmeasured_generic_content():
+    product_schema = calculate_priority_score_v2(
+        action={
+            "type": "PRODUCT_SCHEMA_QUALITY",
+            "page_type": "product",
+            "recommendation_confidence": "MEDIUM",
+            "write_policy": {"mode": "manual_review"},
+        },
+        gsc_metrics=None,
+        geo_signals={"geo_total_score": 55},
+        nlp_signals={"intent": "product"},
+    )
+    generic_summary = calculate_priority_score_v2(
+        action={
+            "type": "ADD_TLDR_SUMMARY",
+            "page_type": "guide",
+            "recommendation_confidence": "HIGH",
+            "write_policy": {"mode": "auto_safe"},
+        },
+        gsc_metrics=None,
+        geo_signals={"geo_total_score": 25},
+        nlp_signals={"intent": "guide"},
+    )
+
+    assert product_schema["score"] > generic_summary["score"]
+    assert generic_summary["components"]["generic_unmeasured_multiplier"] < 1.0
+    assert product_schema["components"]["generic_unmeasured_multiplier"] == 1.0
+
+
+def test_priority_v2_does_not_dampen_gsc_backed_content_recommendations():
+    gsc_backed_summary = calculate_priority_score_v2(
+        action={
+            "type": "ADD_TLDR_SUMMARY",
+            "page_type": "guide",
+            "recommendation_confidence": "HIGH",
+            "write_policy": {"mode": "auto_safe"},
+        },
+        gsc_metrics={"clicks": 7, "impressions": 900, "position": 14},
+        geo_signals={"geo_total_score": 25},
+        nlp_signals={"intent": "guide"},
+    )
+
+    assert gsc_backed_summary["score"] > 0
+    assert gsc_backed_summary["components"]["generic_unmeasured_multiplier"] == 1.0
