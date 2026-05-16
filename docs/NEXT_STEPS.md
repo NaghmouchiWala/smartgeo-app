@@ -79,6 +79,9 @@ Already implemented:
 - render reports now separate pages not loaded for non-render reasons, such as HTTP errors or crawl rules, so priority totals reconcile cleanly
 - render reports now expose outcomes by page type, so product/category/support/utility render coverage can be QAed separately from generic priority buckets
 - Crawl Job Details now uses the render coverage report to distinguish current browser-capacity blockers from capacity waits recovered by retry
+- Site Scan now shows latest crawl render recovery in the main crawl quality panel, including JavaScript pages loaded and recovered pages by type
+- Site Scan now compares the latest completed crawl with the previous completed crawl, with a clear verdict when coverage improved, stayed stable or needs attention
+- crawl comparison copy marks runs as directional when crawl size changed, so larger 1000-URL QA runs are not presented as directly comparable to 500-URL runs
 - tests for render priority and render stats
 
 Latest Bloc B QA evidence:
@@ -102,11 +105,19 @@ Latest Bloc B QA evidence:
 - Tdiscount large page-type coverage: 517 product pages, 103 category pages, 21 landing pages, 15 article pages, 83 utility pages and 2 support pages recovered by browser rendering; 0 page-type buckets had final capacity blockers or unreliable rendered snapshots
 - Tdiscount large demo readiness: GSC synced, 1116 visible recommendations, 184 publishable draft recommendations, 90 recommendations with Search Console metrics
 
-Bloc B is not yet complete because the current implementation proves the mechanics and exposes a backend report, but not the full product loop:
+Bloc B render coverage v1 is now complete enough for product QA because it covers both backend observability and the main user-facing Site Scan loop:
 
-- no dedicated render budget dashboard yet
-- no before/after crawl comparison showing fewer important pages lost to render capacity
-- no full UI surface yet beyond Crawl Job Details for comparing render outcomes by page type, priority and business value
+- Crawl Job Details exposes per-job render coverage, retries and recovered capacity waits
+- Site Scan exposes latest render recovery by page type
+- Site Scan compares the latest completed crawl with the previous completed crawl
+- comparison verdicts explain whether JavaScript page coverage improved, remained stable or needs attention
+- the Tdiscount 1000-URL run demonstrates that 741 JavaScript pages loaded, 0 pages remained waiting and 517 product pages were recovered by browser rendering
+
+Remaining Bloc B follow-ups:
+
+- wire the render comparison verdict into Demo Readiness so project-level QA can say whether render coverage is ready
+- add a compact list of top non-render crawl failure reasons for pages that still fail after render coverage succeeds
+- run one additional 500+ URL JS-heavy ecommerce crawl after a future render tuning change to verify the comparison catches regressions
 
 Bloc B acceptance criteria:
 
