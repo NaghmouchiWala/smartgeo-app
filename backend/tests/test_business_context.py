@@ -370,6 +370,23 @@ def test_product_schema_quality_never_invents_hidden_product_data():
     assert schema_action["business_context"]["category"] == "product_schema_quality"
 
 
+def test_product_schema_quality_runs_for_reliable_url_inferred_product_pages():
+    actions = generate_business_opportunity_actions(
+        project_id="project",
+        features=_features(
+            url="https://example.com/produit/beaute/2490/lisseur-ceramique-techwood",
+            page_type="product",
+            page_type_source="url",
+            page_type_confirmed=False,
+            page_type_confidence=0.82,
+            jsonld_objects=[],
+            jsonld_types=[],
+        ),
+    )
+
+    assert any(item["type"] == ACTION_PRODUCT_SCHEMA_QUALITY for item in actions)
+
+
 def test_category_content_gap_rejects_utility_pages():
     actions = generate_business_opportunity_actions(
         project_id="project",

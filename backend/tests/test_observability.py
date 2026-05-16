@@ -39,7 +39,9 @@ def test_observability_funnel_counts_and_sanitizes_output(test_env):
             },
         ]
     )
-    db.action_executions.insert_one({"project_id": project_id, "status": "APPLIED"})
+    db.action_executions.insert_one(
+        {"project_id": project_id, "execution_key": f"obs-{ObjectId()}", "status": "APPLIED"}
+    )
     db.measurement_jobs.insert_one({"project_id": project_id, "status": "pending"})
 
     payload = get_project_observability_funnel(project_id, db=db)
@@ -184,6 +186,7 @@ def test_recommendation_mix_report_explains_distribution_and_commerce_gaps(test_
     category_page_id = str(ObjectId())
     empty_category_page_id = str(ObjectId())
     hidden_category_page_id = str(ObjectId())
+    stale_confidence_category_page_id = str(ObjectId())
     support_page_id = str(ObjectId())
     db.crawl_jobs.insert_one(
         {
@@ -200,6 +203,12 @@ def test_recommendation_mix_report_explains_distribution_and_commerce_gaps(test_
             {"project_id": project_id, "job_id": job_id, "url_key": "category", "page_id": category_page_id},
             {"project_id": project_id, "job_id": job_id, "url_key": "empty-category", "page_id": empty_category_page_id},
             {"project_id": project_id, "job_id": job_id, "url_key": "hidden-category", "page_id": hidden_category_page_id},
+            {
+                "project_id": project_id,
+                "job_id": job_id,
+                "url_key": "stale-confidence-category",
+                "page_id": stale_confidence_category_page_id,
+            },
             {"project_id": project_id, "job_id": job_id, "url_key": "support", "page_id": support_page_id},
         ]
     )
@@ -239,6 +248,17 @@ def test_recommendation_mix_report_explains_distribution_and_commerce_gaps(test_
                 "page_type_confirmed": True,
                 "title": "Category C",
                 "h1": "Category C",
+                "snapshot_quality": {"reliable": True},
+            },
+            {
+                "project_id": project_id,
+                "page_id": stale_confidence_category_page_id,
+                "page_type": "category",
+                "page_type_source": "url",
+                "page_type_confirmed": False,
+                "page_type_confidence": 0.72,
+                "title": "Category D",
+                "h1": "Category D",
                 "snapshot_quality": {"reliable": True},
             },
             {
@@ -333,11 +353,12 @@ def test_recommendation_mix_report_explains_distribution_and_commerce_gaps(test_
     assert report["generic_dominance"]["dominant_types"]
     assert {"key": "commerce", "count": 2} in report["distributions"]["by_family"]
     assert report["publishability_gap"]["top_reasons"][0]["code"] == "manual_review_required"
-    assert report["commerce_opportunity_audit"]["commerce_pages"] == 4
+    assert report["commerce_opportunity_audit"]["commerce_pages"] == 5
     assert report["commerce_opportunity_audit"]["commerce_pages_with_commerce_recommendation"] == 1
     assert {"key": "only_non_commerce_recommendations", "count": 1} in report["commerce_opportunity_audit"]["gap_reasons"]
     assert {"key": "no_recommendation_generated", "count": 1} in report["commerce_opportunity_audit"]["gap_reasons"]
     assert {"key": "commerce_recommendation_hidden_by_safety", "count": 1} in report["commerce_opportunity_audit"]["gap_reasons"]
+    assert {"key": "commerce_url_confidence_needs_refresh", "count": 1} in report["commerce_opportunity_audit"]["gap_reasons"]
     serialized = str(report).lower()
     assert "https://" not in serialized
     assert "sc-domain" not in serialized

@@ -277,8 +277,11 @@ def infer_page_type(
 
 def page_type_confidence(details: dict[str, Any]) -> float:
     source = str(details.get("source") or "").strip()
+    page_type = str(details.get("page_type") or "").strip()
     if bool(details.get("confirmed")):
         return 1.0
+    if source == "url" and page_type in {"product", "category"}:
+        return 0.82
     if source == "url":
         return 0.72
     if source == "title":

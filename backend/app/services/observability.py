@@ -571,6 +571,13 @@ def _has_commerce_recommendation(action: dict[str, Any]) -> bool:
     )
 
 
+def _feature_page_type_confidence(features_doc: dict[str, Any]) -> float:
+    try:
+        return float(features_doc.get("page_type_confidence") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _commerce_page_gap_reason(
     features_doc: dict[str, Any],
     visible_page_actions: list[dict[str, Any]],
@@ -579,7 +586,16 @@ def _commerce_page_gap_reason(
     snapshot = features_doc.get("snapshot_quality") if isinstance(features_doc.get("snapshot_quality"), dict) else {}
     if snapshot.get("reliable") is False:
         return "snapshot_untrusted"
-    if features_doc.get("page_type_confirmed") is False:
+    page_type = str(features_doc.get("page_type") or "").lower()
+    page_type_source = str(features_doc.get("page_type_source") or "")
+    page_type_confidence = _feature_page_type_confidence(features_doc)
+    page_type_reliable = (
+        bool(features_doc.get("page_type_confirmed"))
+        or page_type_confidence >= 0.75
+    )
+    if not page_type_reliable:
+        if page_type_source == "url" and page_type in _COMMERCE_PAGE_TYPES:
+            return "commerce_url_confidence_needs_refresh"
         return "page_type_unconfirmed"
     if not str(features_doc.get("title") or features_doc.get("h1") or "").strip():
         return "missing_primary_page_facts"
@@ -687,6 +703,8 @@ def get_project_recommendation_mix_report(project_id: str, *, db: Database | Non
             "page_id": 1,
             "page_type": 1,
             "page_type_confirmed": 1,
+            "page_type_confidence": 1,
+            "page_type_source": 1,
             "title": 1,
             "h1": 1,
             "snapshot_quality": 1,
