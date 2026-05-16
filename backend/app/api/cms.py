@@ -98,6 +98,20 @@ def _canonical_mapping_site(project_base_url: str, cms_base_url: str) -> tuple[s
     return canonical_scheme, canonical_host
 
 
+def _hosts_match_with_www_alias(project_base_url: str, cms_base_url: str) -> tuple[bool, str, str]:
+    project = urlparse(normalize_url(project_base_url))
+    cms = urlparse(normalize_url(cms_base_url))
+    project_host = (project.hostname or "").lower()
+    cms_host = (cms.hostname or "").lower()
+    if not project_host or not cms_host:
+        return True, project_host, cms_host
+    if project_host == cms_host:
+        return True, project_host, cms_host
+    project_www = _www_variant(project_host)
+    cms_www = _www_variant(cms_host)
+    return bool((project_www and cms_host == project_www) or (cms_www and project_host == cms_www)), project_host, cms_host
+
+
 def _strip_tracking_query(query: str) -> str:
     if not query:
         return ""
@@ -381,7 +395,7 @@ async def cms_connect(
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
 ):
-    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
+    project = await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
     if body.cms_type.value == "wordpress":
         if not body.username or not body.app_password:
             raise HTTPException(status_code=422, detail="WordPress requires username and application password")
@@ -414,6 +428,18 @@ async def cms_connect(
         assert_safe_public_http_url(base_url, allow_local_in_dev=False)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    if not is_wordpress_com_host(base_url):
+        hosts_match, project_host, cms_host = _hosts_match_with_www_alias(str(project.get("base_url") or ""), base_url)
+        if not hosts_match:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"The selected project is {project_host}, but the CMS URL is {cms_host}. "
+                    "Select the matching project first, or update the CMS site URL."
+                ),
+            )
+
     client = build_cms_client(
         cms_type=body.cms_type.value,
         base_url=base_url,

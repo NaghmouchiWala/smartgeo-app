@@ -411,6 +411,32 @@ def test_cms_connect_rejects_loopback_base_url_even_in_dev(client):
     assert connect_res.status_code == 422, connect_res.text
 
 
+def test_cms_connect_rejects_site_that_does_not_match_selected_project(client, monkeypatch):
+    monkeypatch.setattr("app.services.cms_factory.WordPressClient", _FakeWordPressClient)
+
+    auth = _signup(client, name="CMS Mismatch", email="cms_mismatch@example.com", password="password123")
+    project_id = _create_project(
+        client,
+        token=auth["access_token"],
+        name="Electro MBH",
+        base_url="https://electro-mbh.tn",
+    )
+
+    connect_res = client.post(
+        f"/projects/{project_id}/cms/connect",
+        headers=_auth_headers(auth["access_token"]),
+        json={
+            "cms_type": "wordpress",
+            "base_url": "https://tdiscount.tn",
+            "username": "admin",
+            "app_password": "app-pass",
+        },
+    )
+    assert connect_res.status_code == 422, connect_res.text
+    assert "selected project is electro-mbh.tn" in connect_res.json()["detail"]
+    assert "CMS URL is tdiscount.tn" in connect_res.json()["detail"]
+
+
 def test_cms_status_is_multi_tenant_isolated(client):
     auth_a = _signup(client, name="CMS A", email="cms_a@example.com", password="password123")
     auth_b = _signup(client, name="CMS B", email="cms_b@example.com", password="password123")

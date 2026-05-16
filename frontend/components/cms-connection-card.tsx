@@ -46,6 +46,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
   const [connecting, setConnecting] = useState(false)
   const [syncing, setSyncing] = useState(false)
   const [disconnecting, setDisconnecting] = useState(false)
+  const [connectError, setConnectError] = useState<string | undefined>()
   const [showDisconnectDialog, setShowDisconnectDialog] = useState(false)
   const [showMappings, setShowMappings] = useState(false)
   const [baseUrl, setBaseUrl] = useState("")
@@ -75,6 +76,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
       setCompanionError(undefined)
       setLastSyncAt(undefined)
       setSyncError(undefined)
+      setConnectError(undefined)
     } else if (response.data) {
       setStatus(response.data.status)
       if (response.data.cms_type) {
@@ -151,9 +153,11 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
         description: "Please fill all required fields to connect.",
         variant: "destructive",
       })
+      setConnectError("Fill in the site URL and the required credentials before connecting.")
       return
     }
 
+    setConnectError(undefined)
     setConnecting(true)
     const response = await connectCms(projectId, {
       cms_type: cmsType,
@@ -166,12 +170,15 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
       shop_id: requiresPrestashopKey && shopId ? Number(shopId) : undefined,
     })
     if (response.error || !response.data) {
+      const message = response.error || "Unknown error"
+      setConnectError(message)
       toast({
         title: "Connection failed",
-        description: response.error || "Unknown error",
+        description: message,
         variant: "destructive",
       })
     } else {
+      setConnectError(undefined)
       toast({
         title: "CMS connected",
         description: `Successfully connected to ${cmsLabel}.`,
@@ -277,7 +284,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
           <div className="flex items-center justify-between">
             <div>
               <CardTitle className="text-lg">CMS Integration</CardTitle>
-              <CardDescription>Connect your CMS to sync content, preview changes, and publish approved updates.</CardDescription>
+              <CardDescription>Connect your CMS to sync content and prepare previews. Nothing is published from this step.</CardDescription>
             </div>
             {!loading && getStatusBadge()}
           </div>
@@ -295,9 +302,14 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                   <Alert className="flex items-start gap-3 border-none bg-blue-50 text-blue-800 dark:bg-blue-950/30 dark:text-blue-300">
                     <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
                     <AlertDescription>
-                      We require write access to apply SEO changes, but nothing is modified or published without your explicit action.
+                      This connection only checks access and syncs content for review. SmartGEO does not modify your site during connection or sync.
                     </AlertDescription>
                   </Alert>
+                  {connectError && (
+                    <Alert variant="destructive">
+                      <AlertDescription className="break-words">{connectError}</AlertDescription>
+                    </Alert>
+                  )}
 
                   <form
                     className="space-y-3"
@@ -335,25 +347,37 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                               : "https://example.com"
                         }
                         value={baseUrl}
-                        onChange={(e) => setBaseUrl(e.target.value)}
+                        onChange={(e) => {
+                          setBaseUrl(e.target.value)
+                          setConnectError(undefined)
+                        }}
                       />
+                      <p className="text-xs text-muted-foreground">
+                        Use the same site as the project selected in the top-right menu.
+                      </p>
                     </div>
 
                     {cmsType === "wordpress" && (
                       <>
                         <div className="space-y-2">
-                          <Label htmlFor="cms-username">Username</Label>
+                          <Label htmlFor="cms-username">WordPress username</Label>
                           <Input
                             id="cms-username"
                             type="text"
                             autoComplete="username"
-                            placeholder="admin"
+                            placeholder="wordpress-login"
                             value={username}
-                            onChange={(e) => setUsername(e.target.value)}
+                            onChange={(e) => {
+                              setUsername(e.target.value)
+                              setConnectError(undefined)
+                            }}
                           />
+                          <p className="text-xs text-muted-foreground">
+                            Use the real WordPress account login. The application password name, for example SmartGEO, is not the username.
+                          </p>
                         </div>
                         <div className="space-y-2">
-                          <Label htmlFor="cms-password">Application Password</Label>
+                          <Label htmlFor="cms-password">WordPress application password</Label>
                           <div className="relative">
                             <Input
                               id="cms-password"
@@ -361,7 +385,10 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                               autoComplete="current-password"
                               placeholder="xxxx xxxx xxxx xxxx xxxx xxxx"
                               value={appPassword}
-                              onChange={(e) => setAppPassword(e.target.value)}
+                              onChange={(e) => {
+                                setAppPassword(e.target.value)
+                                setConnectError(undefined)
+                              }}
                               className="pr-10 font-mono text-sm"
                             />
                             <button
@@ -373,7 +400,9 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                               {showSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                             </button>
                           </div>
-                          <p className="text-xs text-muted-foreground">Create it in WordPress: Users -&gt; Profile -&gt; Application Passwords.</p>
+                          <p className="text-xs text-muted-foreground">
+                            Paste the generated password value shown by WordPress. The label you typed before generating it is not the password.
+                          </p>
                         </div>
                       </>
                     )}
