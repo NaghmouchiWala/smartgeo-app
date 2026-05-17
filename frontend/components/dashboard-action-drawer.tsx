@@ -49,6 +49,43 @@ function formatFieldModified(value?: string | null) {
     .replace(/^\w/, (letter) => letter.toUpperCase())
 }
 
+const PRODUCT_SCHEMA_STATE_LABELS: Record<string, string> = {
+  ready_for_schema_review: "Ready for schema review",
+  needs_verified_product_data: "Needs verified product data",
+  existing_schema_incomplete: "Existing Product schema is incomplete",
+  preview_only_until_schema_publishing: "Preview only until schema publishing is enabled",
+}
+
+const PRODUCT_SCHEMA_REASON_LABELS: Record<string, string> = {
+  missing_visible_product_name: "Product name is not verified",
+  missing_visible_price: "Price is not verified",
+  missing_visible_currency: "Currency is not verified",
+  missing_offer: "Offer data is missing",
+  missing_product: "Product schema is missing",
+  manual_review_before_publish: "Manual review required before publishing",
+  "Offer.price": "Price needs verification",
+  "Offer.priceCurrency": "Currency needs verification",
+  price: "Price needs verification",
+  priceCurrency: "Currency needs verification",
+}
+
+function formatProductSchemaReason(value?: string | null) {
+  if (!value) return null
+  return (
+    PRODUCT_SCHEMA_REASON_LABELS[value] ??
+    value
+      .replaceAll("_", " ")
+      .replaceAll(".", " ")
+      .toLowerCase()
+      .replace(/^\w/, (letter) => letter.toUpperCase())
+  )
+}
+
+function formatProductSchemaState(value?: string | null) {
+  if (!value) return PRODUCT_SCHEMA_STATE_LABELS.preview_only_until_schema_publishing
+  return PRODUCT_SCHEMA_STATE_LABELS[value] ?? formatProductSchemaReason(value) ?? PRODUCT_SCHEMA_STATE_LABELS.preview_only_until_schema_publishing
+}
+
 export function DashboardActionDrawer({
   action,
   isOpen,
@@ -156,6 +193,15 @@ export function DashboardActionDrawer({
       ? (productSchemaJsonLd.offers as Record<string, unknown>)
       : null
   const isProductSchemaRecommendation = action.type === "PRODUCT_SCHEMA_QUALITY" && Boolean(productSchemaJsonLd)
+  const productSchemaState = formatProductSchemaState(productSchemaPreview?.review_state)
+  const productSchemaIncludedFields = productSchemaPreview?.included_fields ?? []
+  const productSchemaExcludedFields = productSchemaPreview?.excluded_fields ?? []
+  const productSchemaNeedsVerification = [
+    ...(productSchemaPreview?.blockers ?? []),
+    ...(action.payload?.missing_schema_fields ?? []),
+  ]
+    .map(formatProductSchemaReason)
+    .filter(Boolean) as string[]
   const productSchemaFacts = [
     productSchemaOffers?.price ? ["Price", String(productSchemaOffers.price)] : null,
     productSchemaOffers?.priceCurrency ? ["Currency", String(productSchemaOffers.priceCurrency)] : null,
@@ -462,7 +508,7 @@ export function DashboardActionDrawer({
                   <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-800">
                     Preview only
                   </Badge>
-                  <span className="text-xs text-muted-foreground">Manual review required before publishing is enabled</span>
+                  <span className="text-xs text-muted-foreground">{productSchemaState}</span>
                 </div>
                 {action.payload.summary ? (
                   <p className="text-sm text-muted-foreground leading-relaxed">{action.payload.summary}</p>
@@ -479,12 +525,44 @@ export function DashboardActionDrawer({
                     ))}
                   </div>
                 ) : null}
-                {action.payload.missing_schema_fields && action.payload.missing_schema_fields.length > 0 ? (
+                {productSchemaIncludedFields.length > 0 ? (
                   <div className="rounded-md border border-border bg-background p-2">
-                    <p className="text-[10px] font-medium uppercase text-muted-foreground">Fields to verify</p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {action.payload.missing_schema_fields.join(", ")}
-                    </p>
+                    <p className="text-[10px] font-medium uppercase text-muted-foreground">Included in preview</p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {productSchemaIncludedFields.map((field) => (
+                        <Badge key={field} variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200">
+                          {field}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+                {productSchemaNeedsVerification.length > 0 ? (
+                  <div className="rounded-md border border-amber-200 bg-background p-2">
+                    <p className="text-[10px] font-medium uppercase text-muted-foreground">Needs verification</p>
+                    <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+                      {Array.from(new Set(productSchemaNeedsVerification)).map((reason) => (
+                        <li key={reason}>{reason}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+                {productSchemaExcludedFields.length > 0 ? (
+                  <div className="rounded-md border border-border bg-background p-2">
+                    <p className="text-[10px] font-medium uppercase text-muted-foreground">Not included without stronger evidence</p>
+                    <div className="mt-2 space-y-1.5">
+                      {productSchemaExcludedFields.slice(0, 8).map((item) => (
+                        <div key={`${item.field ?? "field"}-${item.reason ?? ""}`} className="text-xs text-muted-foreground">
+                          <span className="font-medium text-foreground">{item.field ?? "Field"}</span>
+                          {item.reason ? <span> - {item.reason}</span> : null}
+                        </div>
+                      ))}
+                      {productSchemaExcludedFields.length > 8 ? (
+                        <p className="text-xs text-muted-foreground">
+                          {productSchemaExcludedFields.length - 8} more excluded fields
+                        </p>
+                      ) : null}
+                    </div>
                   </div>
                 ) : null}
                 <div className="space-y-2">
@@ -494,7 +572,7 @@ export function DashboardActionDrawer({
                   </pre>
                 </div>
                 <p className="text-xs text-amber-800">
-                  This recommendation does not publish schema changes. It gives a reviewed preview so a future Product schema publishing flow can stay evidence-based.
+                  Nothing is published from this preview. It shows which product facts are trusted and which fields stay out until stronger evidence exists.
                 </p>
               </div>
             </div>

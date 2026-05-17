@@ -467,3 +467,69 @@ def test_media_mapping_endpoint_is_read_only_and_sanitized(client):
     serialized = str(payload)
     assert "https://" not in serialized
     assert "example.com" not in serialized
+
+
+def test_product_schema_endpoint_is_read_only_and_sanitized(client):
+    auth = _signup(client, name="Schema User", email="schema@example.com", password="password123")
+    project_id = _create_project(
+        client,
+        token=auth["access_token"],
+        name="Schema Project",
+        base_url="https://example.com",
+    )
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    job_id = str(ObjectId())
+    db["crawl_jobs"].insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "finished_at": now,
+            "updated_at": now,
+            "stats": {"actions_created": 1},
+        }
+    )
+    db["actions"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "source_job_id": job_id,
+            "page_id": str(ObjectId()),
+            "page_type": "product",
+            "url": "https://example.com/product/private-widget",
+            "type": "PRODUCT_SCHEMA_QUALITY",
+            "status": "PROPOSED",
+            "payload": {
+                "manual_only": True,
+                "schema_preview": {
+                    "preview_only": True,
+                    "blockers": [],
+                    "jsonld": {"@type": "Product", "offers": {"price": "1299.900", "priceCurrency": "TND"}},
+                    "included_fields": ["Offer.price", "Offer.priceCurrency"],
+                    "excluded_fields": [{"field": "AggregateRating", "reason": "Ratings are never inferred."}],
+                },
+            },
+            "quality_gate": {"visible": True, "publish_eligible": True},
+        }
+    )
+
+    res = client.get(
+        f"/projects/{project_id}/observability/product-schema",
+        headers=_auth_headers(auth["access_token"]),
+    )
+
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["read_only"] is True
+    assert payload["totals"]["actions"] == 1
+    assert payload["totals"]["offer_ready"] == 1
+    assert any(
+        item["key"] == "ready_for_schema_review"
+        and item["label"] == "Ready for schema review"
+        and item["count"] == 1
+        for item in payload["states"]
+    )
+    serialized = str(payload)
+    assert "https://" not in serialized
+    assert "example.com" not in serialized

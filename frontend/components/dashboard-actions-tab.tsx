@@ -204,9 +204,9 @@ function manualReviewGroupSummary(group: PrioritizedActionGroup, manualOnlyInGro
   if (isProductSchemaReviewGroup(group)) {
     return {
       label: "Review-only batch",
-      title: "Product schema previews need manual review",
+      title: "Product schema previews are ready to check",
       detail:
-        "Check the product and offer preview against the live page. Publishing stays disabled until schema publishing is supported.",
+        "Review the verified fields and excluded fields before any future schema publishing flow. Nothing is published from this batch.",
       tone: "border-amber-200 bg-amber-50 text-amber-800",
     }
   }

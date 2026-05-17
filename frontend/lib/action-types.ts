@@ -85,6 +85,9 @@ export interface ActionPayload {
     publishable?: boolean
     preview_only?: boolean
     blockers?: string[]
+    review_state?: string
+    included_fields?: string[]
+    excluded_fields?: Array<{ field?: string; reason?: string }>
     source?: string
   }
 }

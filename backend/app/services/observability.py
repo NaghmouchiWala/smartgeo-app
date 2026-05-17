@@ -139,6 +139,24 @@ _MEDIA_REASON_LABELS = {
     "suggestion_from_wordpress_media_alt": "Suggestion comes from WordPress media alt text",
     "suggestion_from_wordpress_media_name": "Suggestion comes from WordPress media name",
 }
+_PRODUCT_SCHEMA_STATE_LABELS = {
+    "ready_for_schema_review": "Ready for schema review",
+    "needs_verified_product_data": "Needs verified product data",
+    "existing_schema_incomplete": "Existing product schema is incomplete",
+    "preview_only_until_schema_publishing": "Preview only until schema publishing is enabled",
+}
+_PRODUCT_SCHEMA_REASON_LABELS = {
+    "missing_visible_product_name": "Product name is not verified",
+    "missing_visible_price": "Price is not verified",
+    "missing_visible_currency": "Currency is not verified",
+    "missing_offer": "Offer data is missing",
+    "missing_product": "Product schema is missing",
+    "manual_review_before_publish": "Manual review required before publishing",
+    "Offer.price": "Price needs verification",
+    "Offer.priceCurrency": "Currency needs verification",
+    "price": "Price needs verification",
+    "priceCurrency": "Currency needs verification",
+}
 
 
 def _db(db: Database | None = None) -> Database:
@@ -897,6 +915,31 @@ def _product_schema_block_reason(
     return "product_schema_review_required"
 
 
+def _product_schema_preview(action: dict[str, Any]) -> dict[str, Any]:
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+    preview = payload.get("schema_preview") if isinstance(payload.get("schema_preview"), dict) else {}
+    return preview
+
+
+def _product_schema_state(action: dict[str, Any]) -> tuple[str, list[str]]:
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+    preview = _product_schema_preview(action)
+    blockers = [str(item or "").strip() for item in preview.get("blockers") or [] if str(item or "").strip()]
+    missing_fields = [str(item or "").strip() for item in payload.get("missing_schema_fields") or [] if str(item or "").strip()]
+    jsonld_types = {str(item or "").strip().lower().rsplit("/", 1)[-1] for item in payload.get("jsonld_types") or []}
+    jsonld = preview.get("jsonld") if isinstance(preview.get("jsonld"), dict) else {}
+    offer = jsonld.get("offers") if isinstance(jsonld.get("offers"), dict) else {}
+    has_verified_offer_preview = bool(offer.get("price") and offer.get("priceCurrency"))
+    reasons = blockers or missing_fields or ["manual_review_before_publish"]
+    if blockers:
+        return "needs_verified_product_data", reasons
+    if has_verified_offer_preview or preview.get("preview_only") is True:
+        return "ready_for_schema_review", ["manual_review_before_publish"]
+    if "product" in jsonld_types and missing_fields:
+        return "existing_schema_incomplete", reasons
+    return "preview_only_until_schema_publishing", ["manual_review_before_publish"]
+
+
 def _alt_text_payload_items_for_reason(action: dict[str, Any]) -> list[dict[str, Any]]:
     items = _alt_text_items(action)
     if items:
@@ -1244,6 +1287,11 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
         latest_job_id=latest_job_id,
         db=database,
     )
+    product_schema_diagnostic = _build_product_schema_diagnostic(
+        project_id=project_id,
+        visible_actions=visible_actions,
+        latest_job_id=latest_job_id,
+    )
     verified_offer_page_ids = _verified_product_offer_page_ids(
         project_id=project_id,
         actions=visible_actions,
@@ -1342,10 +1390,80 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
             "not_publishable_by_family": _counter_items(not_publishable_by_family),
         },
         "media_mapping": media_mapping_diagnostic,
+        "product_schema": product_schema_diagnostic,
         "interpretation": [
             "Publishable means SmartGEO can safely prepare or execute the change through the current write policy.",
             "Measurable means Search Console has page-level data; missing data should not be treated as a publish blocker.",
             "Do not relax safety gates from this report alone; fix the dominant reason codes one by one.",
+        ],
+    }
+
+
+def _build_product_schema_diagnostic(
+    *,
+    project_id: str,
+    visible_actions: list[dict[str, Any]],
+    latest_job_id: str | None,
+) -> dict[str, Any]:
+    product_schema_actions = [action for action in visible_actions if str(action.get("type") or "") == "PRODUCT_SCHEMA_QUALITY"]
+    state_counts: Counter[str] = Counter()
+    reason_counts: Counter[str] = Counter()
+    included_field_counts: Counter[str] = Counter()
+    excluded_field_counts: Counter[str] = Counter()
+    schema_type_counts: Counter[str] = Counter()
+    offer_ready = 0
+    previews_with_jsonld = 0
+
+    for action in product_schema_actions:
+        state, reasons = _product_schema_state(action)
+        state_counts[state] += 1
+        for reason in reasons:
+            reason_counts[reason] += 1
+        payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+        preview = _product_schema_preview(action)
+        jsonld = preview.get("jsonld") if isinstance(preview.get("jsonld"), dict) else {}
+        if jsonld:
+            previews_with_jsonld += 1
+        offer = jsonld.get("offers") if isinstance(jsonld.get("offers"), dict) else {}
+        if offer.get("price") and offer.get("priceCurrency"):
+            offer_ready += 1
+        for item in preview.get("included_fields") or []:
+            field = str(item or "").strip()
+            if field:
+                included_field_counts[field] += 1
+        for item in preview.get("excluded_fields") or []:
+            if isinstance(item, dict):
+                field = str(item.get("field") or "").strip()
+            else:
+                field = str(item or "").strip()
+            if field:
+                excluded_field_counts[field] += 1
+        for item in payload.get("jsonld_types") or []:
+            schema_type = str(item or "").strip().lower().rsplit("/", 1)[-1]
+            if schema_type:
+                schema_type_counts[schema_type] += 1
+
+    return {
+        "project_id": project_id,
+        "scan_scope": SCAN_SCOPE_LATEST_COMPLETED,
+        "latest_completed_job_id": latest_job_id,
+        "read_only": True,
+        "totals": {
+            "actions": len(product_schema_actions),
+            "previews_with_jsonld": previews_with_jsonld,
+            "offer_ready": offer_ready,
+            "preview_only": len(product_schema_actions),
+            "publishable": 0,
+        },
+        "states": _labeled_counter_items(state_counts, labels=_PRODUCT_SCHEMA_STATE_LABELS),
+        "top_reasons": _labeled_counter_items(reason_counts, labels=_PRODUCT_SCHEMA_REASON_LABELS, limit=10),
+        "included_fields": _counter_items(included_field_counts, limit=12),
+        "excluded_fields": _counter_items(excluded_field_counts, limit=12),
+        "current_schema_types": _counter_items(schema_type_counts, limit=12),
+        "interpretation": [
+            "This report groups Product schema recommendations by review state without publishing schema changes.",
+            "Offer-ready means price and currency are present in the preview, not that publishing is enabled.",
+            "Excluded fields are intentionally left out unless trusted product facts exist.",
         ],
     }
 
@@ -1384,6 +1502,41 @@ def get_project_media_mapping_diagnostic(project_id: str, *, db: Database | None
         visible_actions=visible_actions,
         latest_job_id=latest_completed_job.get("id") if latest_completed_job else None,
         db=database,
+    )
+
+
+def get_project_product_schema_diagnostic(project_id: str, *, db: Database | None = None) -> dict[str, Any]:
+    validate_object_id(project_id, "project_id")
+    database = _db(db)
+    action_scope_filter, latest_completed_job = _build_scan_scope_filter(
+        project_id=project_id,
+        scan_scope=SCAN_SCOPE_LATEST_COMPLETED,
+        db=database,
+    )
+    action_docs = list(
+        database["actions"].find(
+            {"project_id": project_id, **action_scope_filter, "type": "PRODUCT_SCHEMA_QUALITY"},
+            {
+                "_id": 0,
+                "type": 1,
+                "page_id": 1,
+                "page_type": 1,
+                "status": 1,
+                "quality_gate": 1,
+                "business_context": 1,
+                "payload": 1,
+                "write_policy": 1,
+                "automation_level": 1,
+                "needs_reaudit": 1,
+                "stale_engine": 1,
+            },
+        )
+    )
+    visible_actions = [action for action in action_docs if _is_visible_action(action)]
+    return _build_product_schema_diagnostic(
+        project_id=project_id,
+        visible_actions=visible_actions,
+        latest_job_id=latest_completed_job.get("id") if latest_completed_job else None,
     )
 
 

@@ -364,9 +364,16 @@ def test_product_schema_quality_never_invents_hidden_product_data():
     schema_action = next(item for item in actions if item["type"] == ACTION_PRODUCT_SCHEMA_QUALITY)
 
     payload = schema_action["payload"]
+    preview = payload["schema_preview"]
     assert payload["manual_only"] is True
-    assert "AggregateRating" not in str(payload)
-    assert "rating" not in str(payload).lower()
+    assert "AggregateRating" not in str(preview["jsonld"])
+    assert "rating" not in str(preview["jsonld"]).lower()
+    assert preview["review_state"] == "needs_verified_product_data"
+    assert "missing_visible_price" in preview["blockers"]
+    assert "missing_visible_currency" in preview["blockers"]
+    assert {"field": "AggregateRating", "reason": "Ratings are never inferred without trusted review data."} in preview["excluded_fields"]
+    assert {"field": "Review", "reason": "Reviews are never inferred without trusted review data."} in preview["excluded_fields"]
+    assert {"field": "gtin", "reason": "GTIN is never inferred without a verified product identifier."} in preview["excluded_fields"]
     assert schema_action["business_context"]["category"] == "product_schema_quality"
 
 
@@ -393,6 +400,10 @@ def test_product_schema_quality_uses_trusted_offer_facts_for_preview():
     assert preview["preview_only"] is True
     assert "missing_visible_price" not in preview["blockers"]
     assert "missing_visible_currency" not in preview["blockers"]
+    assert preview["review_state"] == "ready_for_schema_review"
+    assert "Offer.price" in preview["included_fields"]
+    assert "Offer.priceCurrency" in preview["included_fields"]
+    assert any(item["field"] == "AggregateRating" for item in preview["excluded_fields"])
     assert preview["jsonld"]["offers"]["price"] == "1299.900"
     assert preview["jsonld"]["offers"]["priceCurrency"] == "TND"
 

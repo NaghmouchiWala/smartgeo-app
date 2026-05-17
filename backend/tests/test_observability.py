@@ -9,6 +9,7 @@ from app.services.observability import (
     get_project_media_mapping_diagnostic,
     get_project_demo_readiness,
     get_project_observability_funnel,
+    get_project_product_schema_diagnostic,
     get_project_recommendation_mix_report,
     get_project_render_coverage_report,
 )
@@ -1130,6 +1131,107 @@ def test_media_mapping_diagnostic_classifies_alt_text_read_only(test_env):
     assert any(item["key"] == "no_confirmed_wordpress_media" and item["label"] == "Image is not matched to WordPress media yet" and item["count"] == 3 for item in report["top_reasons"])
     assert any(item["key"] == "suggestion_from_existing_payload" and item["count"] == 3 for item in report["suggestion_sources"])
     assert any(item["key"] == "suggestion_from_wordpress_media_name" and item["count"] == 1 for item in report["suggestion_sources"])
+    serialized = str(report).lower()
+    assert "https://" not in serialized
+    assert "shop.test" not in serialized
+
+
+def test_product_schema_diagnostic_groups_review_states_without_urls(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "finished_at": datetime.now(timezone.utc),
+            "stats": {"actions_created": 3},
+        }
+    )
+    db.actions.insert_many(
+        [
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": str(ObjectId()),
+                "page_type": "product",
+                "url": "https://shop.test/products/needs-price",
+                "type": "PRODUCT_SCHEMA_QUALITY",
+                "status": "PROPOSED",
+                "payload": {
+                    "manual_only": True,
+                    "schema_preview": {
+                        "blockers": ["missing_visible_price", "missing_visible_currency"],
+                        "jsonld": {"@type": "Product", "name": "Needs price"},
+                        "included_fields": ["Product.name"],
+                        "excluded_fields": [{"field": "Offer.price", "reason": "Price was not verified."}],
+                    },
+                },
+                "quality_gate": {"visible": True, "publish_eligible": True},
+            },
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": str(ObjectId()),
+                "page_type": "product",
+                "url": "https://shop.test/products/ready",
+                "type": "PRODUCT_SCHEMA_QUALITY",
+                "status": "PROPOSED",
+                "payload": {
+                    "manual_only": True,
+                    "schema_preview": {
+                        "preview_only": True,
+                        "blockers": [],
+                        "jsonld": {"@type": "Product", "offers": {"price": "1299.900", "priceCurrency": "TND"}},
+                        "included_fields": ["Offer.price", "Offer.priceCurrency"],
+                        "excluded_fields": [{"field": "AggregateRating", "reason": "Ratings are never inferred."}],
+                    },
+                },
+                "quality_gate": {"visible": True, "publish_eligible": True},
+            },
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": str(ObjectId()),
+                "page_type": "product",
+                "url": "https://shop.test/products/incomplete",
+                "type": "PRODUCT_SCHEMA_QUALITY",
+                "status": "PROPOSED",
+                "payload": {
+                    "manual_only": True,
+                    "jsonld_types": ["Product"],
+                    "missing_schema_fields": ["Offer.price"],
+                    "schema_preview": {
+                        "blockers": [],
+                        "jsonld": {"@type": "Product", "name": "Incomplete"},
+                    },
+                },
+                "quality_gate": {"visible": True, "publish_eligible": True},
+            },
+        ]
+    )
+
+    report = get_project_product_schema_diagnostic(project_id, db=db)
+
+    assert report["read_only"] is True
+    assert report["totals"]["actions"] == 3
+    assert report["totals"]["previews_with_jsonld"] == 3
+    assert report["totals"]["offer_ready"] == 1
+    assert report["totals"]["publishable"] == 0
+    assert {"key": "needs_verified_product_data", "label": "Needs verified product data", "count": 1} in report["states"]
+    assert {"key": "ready_for_schema_review", "label": "Ready for schema review", "count": 1} in report["states"]
+    assert {
+        "key": "existing_schema_incomplete",
+        "label": "Existing product schema is incomplete",
+        "count": 1,
+    } in report["states"]
+    assert any(item["key"] == "missing_visible_price" and item["label"] == "Price is not verified" for item in report["top_reasons"])
+    assert {"key": "Offer.price", "count": 1} in report["included_fields"]
+    assert {"key": "Offer.price", "count": 1} in report["excluded_fields"]
     serialized = str(report).lower()
     assert "https://" not in serialized
     assert "shop.test" not in serialized

@@ -96,6 +96,11 @@ describe("DashboardActionDrawer", () => {
             schema_preview: {
               preview_only: true,
               publishable: false,
+              review_state: "ready_for_schema_review",
+              included_fields: ["Product.name", "Offer.price", "Offer.priceCurrency"],
+              excluded_fields: [
+                { field: "AggregateRating", reason: "Ratings are never inferred without trusted review data." },
+              ],
               jsonld: {
                 "@context": "https://schema.org",
                 "@type": "Product",
@@ -117,14 +122,18 @@ describe("DashboardActionDrawer", () => {
 
     expect(screen.getByText("Product Schema Review")).toBeInTheDocument()
     expect(screen.getByText("Preview only")).toBeInTheDocument()
-    expect(screen.getByText("Manual review required before publishing is enabled")).toBeInTheDocument()
+    expect(screen.getByText("Ready for schema review")).toBeInTheDocument()
     expect(screen.getByText("Area: Manual review")).toBeInTheDocument()
     expect(screen.getByText("Publishing target: Manual review")).toBeInTheDocument()
     expect(screen.getByText("Publishing is disabled for this recommendation until a supported safe publishing target is available.")).toBeInTheDocument()
+    expect(screen.getByText("Included in preview")).toBeInTheDocument()
+    expect(screen.getByText("Offer.price")).toBeInTheDocument()
+    expect(screen.getByText("Not included without stronger evidence")).toBeInTheDocument()
+    expect(screen.getByText("AggregateRating")).toBeInTheDocument()
     expect(screen.getByText("29")).toBeInTheDocument()
     expect(screen.getByText("TND")).toBeInTheDocument()
     expect(screen.getByText("InStock")).toBeInTheDocument()
-    expect(screen.getByText(/This recommendation does not publish schema changes/i)).toBeInTheDocument()
+    expect(screen.getByText(/Nothing is published from this preview/i)).toBeInTheDocument()
     expect(screen.queryByText(/manual_only|manual_recommendation|CMS write path/i)).not.toBeInTheDocument()
   })
 })
