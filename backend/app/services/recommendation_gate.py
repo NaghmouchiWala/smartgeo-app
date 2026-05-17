@@ -125,9 +125,12 @@ def _payload_is_safe(action: dict[str, Any]) -> bool:
             return False
     if action_type == "ADD_ALT_TEXT":
         support_mode = str(payload.get("support_mode") or "").strip().lower()
+        manual_only_payload = bool(payload.get("manual_only"))
         items = payload.get("items")
         targets = payload.get("targets")
         if not isinstance(items, list) or not items:
+            return False
+        if support_mode not in {"auto_supported", "manual_only"} and not manual_only_payload:
             return False
         if support_mode == "auto_supported":
             if not isinstance(targets, list) or not targets:

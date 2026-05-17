@@ -28,7 +28,7 @@ ENGINE_VERSION = "3.0"
 INDEXABILITY_BLOCKED = "BLOCKED"
 INDEXABILITY_AT_RISK = "AT_RISK"
 INDEXABILITY_INDEXABLE = "INDEXABLE"
-_PAYLOAD_DRIVEN_ACTIONS = {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION", "SET_CANONICAL", "ADD_H1"}
+_PAYLOAD_DRIVEN_ACTIONS = {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION", "SET_CANONICAL", "ADD_H1", "ADD_ALT_TEXT"}
 _UNRELIABLE_SNAPSHOT_ISSUE_CODES = {
     "TITLE_MISSING",
     "TITLE_TOO_SHORT",
@@ -146,12 +146,22 @@ def compute_score(issues: list[dict[str, Any]]) -> tuple[int, dict[str, Any], st
 
 def _has_meaningful_action_payload(action: dict[str, Any]) -> bool:
     action_type = action.get("type")
-    if action_type not in _PAYLOAD_DRIVEN_ACTIONS:
-        return True
-
     payload = action.get("payload")
     if not isinstance(payload, dict):
         return False
+
+    if action_type == "ADD_ALT_TEXT":
+        items = payload.get("items")
+        support_mode = str(payload.get("support_mode") or "").strip().lower()
+        if not isinstance(items, list) or not items:
+            return False
+        if support_mode == "auto_supported":
+            targets = payload.get("targets")
+            return isinstance(targets, list) and bool(targets)
+        return support_mode == "manual_only" or bool(payload.get("manual_only"))
+
+    if action_type not in _PAYLOAD_DRIVEN_ACTIONS:
+        return True
 
     proposed = payload.get("proposed")
     if not proposed:

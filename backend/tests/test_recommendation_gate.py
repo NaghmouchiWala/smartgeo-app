@@ -63,6 +63,19 @@ def test_alt_text_without_resolved_media_target_is_not_publish_eligible():
     assert gate["suppression_reason"] == "unsafe_payload"
 
 
+def test_alt_text_empty_payload_is_hidden_as_unsafe():
+    gate = build_quality_gate(
+        action={"type": "ADD_ALT_TEXT", "payload": {}},
+        features=_reliable_features(),
+        page_type_details={"page_type": "product", "source": "jsonld", "confirmed": True},
+    )
+
+    assert gate["visible"] is False
+    assert gate["payload_safe"] is False
+    assert gate["publish_eligible"] is False
+    assert gate["suppression_reason"] == "unsafe_payload"
+
+
 def test_manual_only_alt_text_stays_visible_but_not_publish_eligible():
     gate = build_quality_gate(
         action={

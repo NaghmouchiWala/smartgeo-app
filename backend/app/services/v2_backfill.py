@@ -8,6 +8,7 @@ from pymongo.database import Database
 from app.models.page_features import utc_now
 from app.services.action_quality import build_action_quality_contract
 from app.services.mongo import get_db
+from app.services.recommendation_gate import apply_recommendation_gate
 from app.services.template_detection import build_template_group_key, detect_template_fingerprint
 from app.services.utils import validate_object_id
 
@@ -82,18 +83,36 @@ def _desired_fields(action: dict[str, Any], features: dict[str, Any] | None) -> 
         "business_context": merged_context,
     }
     action_type = str(action.get("type") or "")
+    page_type_details = {
+        "page_type": page_type,
+        "source": str(action.get("page_type_source") or "backfill"),
+        "confirmed": bool(action.get("page_type_confirmed") or page_type in {"product", "category", "article", "guide", "landing"}),
+    }
     if action_type in _TECHNICAL_FOUNDATION_ACTIONS:
         quality_contract = build_action_quality_contract(
             action=action,
-            page_type_details={
-                "page_type": page_type,
-                "source": str(action.get("page_type_source") or "backfill"),
-                "confirmed": bool(action.get("page_type_confirmed")),
-            },
+            page_type_details=page_type_details,
             engine_version=str(action.get("engine_version") or "2.4"),
             features=features,
         )
         desired.update(quality_contract)
+    if action_type == "ADD_ALT_TEXT" and features:
+        gated = apply_recommendation_gate(
+            action={**action, **desired},
+            features=features,
+            page_type_details=page_type_details,
+        )
+        desired.update(
+            {
+                "quality_gate": gated.get("quality_gate"),
+                "snapshot_reliable": gated.get("snapshot_reliable"),
+                "page_type_reliable": gated.get("page_type_reliable"),
+                "payload_safe": gated.get("payload_safe"),
+                "publish_eligible": gated.get("publish_eligible"),
+                "suppression_reason": gated.get("suppression_reason"),
+                "llm_validated": gated.get("llm_validated"),
+            }
+        )
     return desired
 
 

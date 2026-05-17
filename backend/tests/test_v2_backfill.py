@@ -106,3 +106,52 @@ def test_v2_backfill_derives_technical_foundation_actions(test_env):
 
     second_apply = run_v2_recommendations_backfill(project_id=project_id, apply=True, db=db)
     assert second_apply["changed"] == 0
+
+
+def test_v2_backfill_hides_empty_alt_text_actions(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = ObjectId()
+
+    db.page_features.insert_one(
+        {
+            "project_id": project_id,
+            "page_id": page_id,
+            "url": "https://example.test/produit/demo/",
+            "page_type": "product",
+            "title": "Demo product",
+            "h1": "Demo product",
+            "canonical": "https://example.test/produit/demo/",
+            "html_lang": "fr-FR",
+            "viewport": "width=device-width, initial-scale=1",
+            "jsonld_types": ["Product"],
+            "jsonld_items_count": 1,
+            "word_count": 420,
+        }
+    )
+    db.actions.insert_one(
+        {
+            "_id": action_id,
+            "project_id": project_id,
+            "page_id": page_id,
+            "type": "ADD_ALT_TEXT",
+            "payload": {},
+            "status": "PROPOSED",
+            "url": "https://example.test/produit/demo/",
+            "quality_gate": {"visible": True, "payload_safe": True, "publish_eligible": False},
+            "business_context": {"outcome": "image_accessibility"},
+        }
+    )
+
+    applied = run_v2_recommendations_backfill(project_id=project_id, apply=True, db=db)
+
+    assert applied["changed"] == 1
+    updated = db.actions.find_one({"_id": action_id})
+    assert updated["quality_gate"]["visible"] is False
+    assert updated["quality_gate"]["payload_safe"] is False
+    assert updated["quality_gate"]["suppression_reason"] == "unsafe_payload"
+    assert updated["publish_eligible"] is False
+
+    second_apply = run_v2_recommendations_backfill(project_id=project_id, apply=True, db=db)
+    assert second_apply["changed"] == 0
