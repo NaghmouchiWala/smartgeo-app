@@ -7,7 +7,9 @@ from pymongo.database import Database
 
 from app.models.page_features import utc_now
 from app.services.action_quality import build_action_quality_contract
+from app.services.business_context import enrich_action_with_business_context
 from app.services.mongo import get_db
+from app.services.product_schema_builder import build_product_jsonld_preview
 from app.services.recommendation_gate import apply_recommendation_gate
 from app.services.template_detection import build_template_group_key, detect_template_fingerprint
 from app.services.utils import validate_object_id
@@ -50,7 +52,7 @@ def _derive_outcome(action: dict[str, Any], features: dict[str, Any] | None) -> 
     return "template_impact"
 
 
-def _desired_fields(action: dict[str, Any], features: dict[str, Any] | None) -> dict[str, Any]:
+def _desired_fields(action: dict[str, Any], features: dict[str, Any] | None, *, project_id: str) -> dict[str, Any]:
     context = action.get("business_context") if isinstance(action.get("business_context"), dict) else {}
     page_type = _page_type(action, features)
     url = action.get("url") or ((action.get("target") or {}).get("url")) or (features or {}).get("url")
@@ -96,6 +98,39 @@ def _desired_fields(action: dict[str, Any], features: dict[str, Any] | None) -> 
             features=features,
         )
         desired.update(quality_contract)
+    if action_type == "PRODUCT_SCHEMA_QUALITY" and features:
+        payload = dict(action.get("payload") if isinstance(action.get("payload"), dict) else {})
+        payload["schema_preview"] = build_product_jsonld_preview(features=features)
+        desired["payload"] = payload
+        existing_context = action.get("business_context") if isinstance(action.get("business_context"), dict) else {}
+        existing_baseline = existing_context.get("baseline") if isinstance(existing_context.get("baseline"), dict) else {}
+        existing_captured_at = existing_baseline.get("captured_at")
+        enriched = enrich_action_with_business_context(
+            action={**action, **desired},
+            project_id=project_id,
+            features=features,
+        )
+        business_context = enriched.get("business_context")
+        if existing_captured_at and isinstance(business_context, dict):
+            baseline = business_context.get("baseline") if isinstance(business_context.get("baseline"), dict) else {}
+            business_context = {
+                **business_context,
+                "baseline": {
+                    **baseline,
+                    "captured_at": existing_captured_at,
+                },
+            }
+        desired.update(
+            {
+                "business_context": business_context,
+                "business_value_score": enriched.get("business_value_score"),
+                "business_fingerprint": enriched.get("business_fingerprint"),
+                "template_fingerprint": enriched.get("template_fingerprint"),
+                "template_group_key": enriched.get("template_group_key"),
+                "automation_level": enriched.get("automation_level"),
+                "risk_level": enriched.get("risk_level"),
+            }
+        )
     if action_type == "ADD_ALT_TEXT" and features:
         gated = apply_recommendation_gate(
             action={**action, **desired},
@@ -159,7 +194,7 @@ def run_v2_recommendations_backfill(
         features = features_col.find_one({"project_id": project_id, "page_id": page_id}) if page_id else None
         if not features:
             ambiguous += 1
-        desired = _desired_fields(action, features)
+        desired = _desired_fields(action, features, project_id=project_id)
         changes = _diff(action, desired)
         if not changes:
             ignored += 1
