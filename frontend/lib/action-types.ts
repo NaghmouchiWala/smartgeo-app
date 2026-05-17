@@ -77,6 +77,16 @@ export interface ActionPayload {
   items?: ActionAltTextItem[]
   faq_candidates?: ActionFaqCandidate[]
   jsonld?: Record<string, unknown>
+  visible_product_signals?: string[]
+  missing_schema_fields?: string[]
+  jsonld_types?: string[]
+  schema_preview?: {
+    jsonld?: Record<string, unknown>
+    publishable?: boolean
+    preview_only?: boolean
+    blockers?: string[]
+    source?: string
+  }
 }
 
 export interface ActionQualityGate {

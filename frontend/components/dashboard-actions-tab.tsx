@@ -137,10 +137,36 @@ function reviewableActionIds(group: PrioritizedActionGroup) {
   return group.reviewable_action_ids ?? group.proposed_action_ids
 }
 
+function reviewableCount(group: PrioritizedActionGroup) {
+  return group.reviewable_count ?? reviewableActionIds(group).length
+}
+
+function manualOnlyCount(group: PrioritizedActionGroup) {
+  return Math.max((group.proposed_count || 0) - reviewableCount(group), 0)
+}
+
 function reviewableActionTypeEntries(group: PrioritizedActionGroup) {
   return Object.entries(group.reviewable_action_type_counts || {})
     .filter(([, count]) => count > 0)
     .sort((a, b) => b[1] - a[1])
+}
+
+function displayActionTypeEntries(group: PrioritizedActionGroup) {
+  const entries = Object.entries(group.action_type_counts || {})
+    .filter(([, count]) => count > 0)
+    .sort((a, b) => b[1] - a[1])
+  if (entries.length > 0) return entries
+
+  const itemCounts = new Map<string, number>()
+  for (const item of group.items || []) {
+    itemCounts.set(item.type, (itemCounts.get(item.type) || 0) + 1)
+  }
+  if (itemCounts.size > 0) {
+    return Array.from(itemCounts.entries()).sort((a, b) => b[1] - a[1])
+  }
+
+  const fallbackType = group.type.split("::").pop() || group.type
+  return fallbackType ? ([[fallbackType, group.total || 0]] as Array<[string, number]>) : []
 }
 
 function actionTypeCountLabel(entries: Array<[string, number]>) {
@@ -164,6 +190,33 @@ function bulkReviewableTypeEntries(group: PrioritizedActionGroup) {
 function canBulkReviewGroup(group: PrioritizedActionGroup) {
   const entries = bulkReviewableTypeEntries(group)
   return bulkIds(group).length > 0 && entries.length === 1 && !group.proposed_action_ids_truncated
+}
+
+function groupHasActionType(group: PrioritizedActionGroup, actionType: string) {
+  return displayActionTypeEntries(group).some(([type]) => type === actionType) || (group.items || []).some((item) => item.type === actionType)
+}
+
+function isProductSchemaReviewGroup(group: PrioritizedActionGroup) {
+  return groupHasActionType(group, "PRODUCT_SCHEMA_QUALITY")
+}
+
+function manualReviewGroupSummary(group: PrioritizedActionGroup, manualOnlyInGroup: number) {
+  if (isProductSchemaReviewGroup(group)) {
+    return {
+      label: "Review-only batch",
+      title: "Product schema previews need manual review",
+      detail:
+        "Check the product and offer preview against the live page. Publishing stays disabled until schema publishing is supported.",
+      tone: "border-amber-200 bg-amber-50 text-amber-800",
+    }
+  }
+
+  return {
+    label: "Manual review needed",
+    title: `${manualOnlyInGroup} item${manualOnlyInGroup !== 1 ? "s" : ""} need manual review`,
+    detail: "These recommendations need individual review before any status change.",
+    tone: "border-slate-200 bg-slate-50 text-slate-700",
+  }
 }
 
 function PaginationControls({
@@ -577,11 +630,14 @@ export function DashboardActionsTab({
               {groupedActions.map((group) => {
                 const type = group.type
                 const groupActions = group.items
-                const proposedInGroup = reviewableActionIds(group).length
-                const manualOnlyInGroup = Math.max((group.proposed_count || 0) - proposedInGroup, 0)
+                const proposedInGroup = reviewableCount(group)
+                const manualOnlyInGroup = manualOnlyCount(group)
                 const reviewableTypes = bulkReviewableTypeEntries(group)
+                const displayTypes = displayActionTypeEntries(group)
                 const canApproveGroup = canBulkReviewGroup(group)
-                const actionTypeSummary = actionTypeCountLabel(reviewableTypes)
+                const actionTypeSummary = actionTypeCountLabel(displayTypes)
+                const manualReviewSummary =
+                  proposedInGroup === 0 && manualOnlyInGroup > 0 ? manualReviewGroupSummary(group, manualOnlyInGroup) : null
                 const isGroupProcessing = processingGroup === type
                 const isExpanded = expandedGroups.has(type)
                 const PREVIEW_COUNT = 3
@@ -671,6 +727,18 @@ export function DashboardActionsTab({
                               </Button>
                             )}
                           </>
+                        ) : manualReviewSummary ? (
+                          <div className="flex max-w-xl flex-wrap items-center justify-end gap-2 text-right">
+                            <span
+                              className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide ${manualReviewSummary.tone}`}
+                              title={manualReviewSummary.detail}
+                            >
+                              {manualReviewSummary.label}
+                            </span>
+                            <span className="text-xs text-muted-foreground">
+                              {manualOnlyInGroup} item{manualOnlyInGroup !== 1 ? "s" : ""} - open rows to inspect
+                            </span>
+                          </div>
                         ) : (
                           <span className="rounded-full border border-border/70 bg-background/80 px-2.5 py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
                             No items pending review
@@ -678,6 +746,13 @@ export function DashboardActionsTab({
                         )}
                       </div>
                     </div>
+
+                    {manualReviewSummary ? (
+                      <div className="border-t border-border bg-amber-50/40 px-4 py-3 text-xs text-amber-900">
+                        <p className="font-medium text-amber-950">{manualReviewSummary.title}</p>
+                        <p className="mt-1 text-amber-800">{manualReviewSummary.detail}</p>
+                      </div>
+                    ) : null}
 
                     {/* Preview actions (max 3 by default) */}
                     <div className="divide-y divide-border">

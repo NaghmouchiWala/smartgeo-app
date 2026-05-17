@@ -21,6 +21,34 @@ interface ActionDrawerProps {
   isProcessing?: boolean
 }
 
+function formatWriteTarget(value?: string | null) {
+  if (!value) return null
+  if (value === "manual_only") return "Manual review"
+  if (value === "seo_meta") return "SEO metadata"
+  if (value === "structured_data") return "Structured data"
+  return value
+    .replaceAll("_", " ")
+    .toLowerCase()
+    .replace(/^\w/, (letter) => letter.toUpperCase())
+}
+
+function formatWritePolicyWarning(value?: string | null) {
+  if (!value) return null
+  if (/not explicitly classified/i.test(value) || /CMS write path/i.test(value)) {
+    return "Publishing is disabled for this recommendation until a supported safe publishing target is available."
+  }
+  return value
+}
+
+function formatFieldModified(value?: string | null) {
+  if (!value) return null
+  if (value === "manual_recommendation") return "Manual review"
+  return value
+    .replaceAll("_", " ")
+    .toLowerCase()
+    .replace(/^\w/, (letter) => letter.toUpperCase())
+}
+
 export function DashboardActionDrawer({
   action,
   isOpen,
@@ -121,6 +149,21 @@ export function DashboardActionDrawer({
   const faqCandidates = action.payload?.faq_candidates ?? []
   const isFaqSchemaRecommendation =
     action.type === "ADD_FAQ_SCHEMA" && faqCandidates.length > 0 && !!action.payload?.jsonld
+  const productSchemaPreview = action.payload?.schema_preview
+  const productSchemaJsonLd = productSchemaPreview?.jsonld
+  const productSchemaOffers =
+    productSchemaJsonLd && typeof productSchemaJsonLd.offers === "object" && productSchemaJsonLd.offers !== null
+      ? (productSchemaJsonLd.offers as Record<string, unknown>)
+      : null
+  const isProductSchemaRecommendation = action.type === "PRODUCT_SCHEMA_QUALITY" && Boolean(productSchemaJsonLd)
+  const productSchemaFacts = [
+    productSchemaOffers?.price ? ["Price", String(productSchemaOffers.price)] : null,
+    productSchemaOffers?.priceCurrency ? ["Currency", String(productSchemaOffers.priceCurrency)] : null,
+    productSchemaOffers?.availability ? ["Availability", String(productSchemaOffers.availability).replace("https://schema.org/", "")] : null,
+  ].filter(Boolean) as Array<[string, string]>
+  const writeTargetLabel = formatWriteTarget(action.write_policy?.write_target)
+  const writeWarningLabel = formatWritePolicyWarning(action.write_policy?.warning)
+  const fieldModifiedLabel = formatFieldModified(action.field_modified)
 
   return (
     <>
@@ -168,13 +211,13 @@ export function DashboardActionDrawer({
           </div>
 
           <div>
-            <label className="text-sm font-medium text-muted-foreground uppercase">Internal page reference</label>
+            <label className="text-sm font-medium text-muted-foreground uppercase">Page reference</label>
             <p className="mt-2 p-3 bg-muted rounded-lg font-mono text-sm text-muted-foreground">{action.page_id}</p>
           </div>
 
           {action.gsc_metrics && (
             <div>
-              <label className="text-sm font-medium text-muted-foreground uppercase">GSC Metrics</label>
+              <label className="text-sm font-medium text-muted-foreground uppercase">Search Console metrics</label>
               <div className="mt-2 grid grid-cols-3 gap-2">
                 <Card>
                   <CardHeader className="pb-2">
@@ -213,7 +256,7 @@ export function DashboardActionDrawer({
             </div>
           )}
 
-          {(action.page_type || action.recommendation_confidence || action.problem_summary || action.value_summary || action.needs_reaudit) && (
+          {(action.page_type || action.recommendation_confidence || action.problem_summary || action.value_summary || fieldModifiedLabel || action.needs_reaudit) && (
             <div>
               <label className="text-sm font-medium text-muted-foreground uppercase">Recommendation quality</label>
               <div className="mt-2 rounded-lg border border-border bg-muted/20 p-3 space-y-3">
@@ -236,9 +279,9 @@ export function DashboardActionDrawer({
                     Value: {action.value_summary}
                   </p>
                 ) : null}
-                {action.field_modified ? (
+                {fieldModifiedLabel ? (
                   <p className="text-xs text-muted-foreground">
-                    Field: <span className="font-mono">{action.field_modified}</span>
+                    Area: {fieldModifiedLabel}
                   </p>
                 ) : null}
               </div>
@@ -306,14 +349,14 @@ export function DashboardActionDrawer({
                   {action.write_policy.mode === "companion_enhanced" ? <CompanionBadge /> : null}
                   {action.write_policy.applies_to_visible_content ? <VisibleContentBadge /> : null}
                 </div>
-                {action.write_policy.write_target ? (
+                {writeTargetLabel ? (
                   <p className="text-xs text-muted-foreground">
-                    Target: <span className="font-mono">{action.write_policy.write_target}</span>
+                    Publishing target: {writeTargetLabel}
                   </p>
                 ) : null}
                 {action.write_policy.applies_to_visible_content ? <p className="text-xs text-amber-700 dark:text-amber-300">This path may affect visible content, not only SEO fields.</p> : null}
-                {action.write_policy.warning ? (
-                  <p className="text-xs text-muted-foreground">{action.write_policy.warning}</p>
+                {writeWarningLabel ? (
+                  <p className="text-xs text-muted-foreground">{writeWarningLabel}</p>
                 ) : null}
               </div>
             </div>
@@ -410,7 +453,54 @@ export function DashboardActionDrawer({
             </div>
           ) : null}
 
-          {action.payload && !isAltTextRecommendation && !isFaqSchemaRecommendation && (action.payload.current || action.payload.proposed) && (
+          {isProductSchemaRecommendation && action.payload ? (
+            <div className="space-y-3">
+              <label className="text-sm font-medium text-muted-foreground uppercase">Product Schema Review</label>
+              <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3 space-y-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <StatusBadge status="PROPOSED" />
+                  <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-800">
+                    Preview only
+                  </Badge>
+                  <span className="text-xs text-muted-foreground">Manual review required before publishing is enabled</span>
+                </div>
+                {action.payload.summary ? (
+                  <p className="text-sm text-muted-foreground leading-relaxed">{action.payload.summary}</p>
+                ) : null}
+                {productSchemaFacts.length > 0 ? (
+                  <div className="grid grid-cols-3 gap-2">
+                    {productSchemaFacts.map(([label, value]) => (
+                      <div key={label} className="rounded-md border border-border bg-background p-2">
+                        <p className="text-[10px] font-medium uppercase text-muted-foreground">{label}</p>
+                        <p className="mt-1 truncate font-data text-sm font-semibold" title={value}>
+                          {value}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                {action.payload.missing_schema_fields && action.payload.missing_schema_fields.length > 0 ? (
+                  <div className="rounded-md border border-border bg-background p-2">
+                    <p className="text-[10px] font-medium uppercase text-muted-foreground">Fields to verify</p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      {action.payload.missing_schema_fields.join(", ")}
+                    </p>
+                  </div>
+                ) : null}
+                <div className="space-y-2">
+                  <p className="text-xs font-medium uppercase text-muted-foreground">Structured data preview</p>
+                  <pre className="max-h-72 overflow-auto rounded-md border border-border bg-background p-3 text-xs leading-relaxed text-green-700 dark:text-green-400">
+                    {JSON.stringify(productSchemaJsonLd, null, 2)}
+                  </pre>
+                </div>
+                <p className="text-xs text-amber-800">
+                  This recommendation does not publish schema changes. It gives a reviewed preview so a future Product schema publishing flow can stay evidence-based.
+                </p>
+              </div>
+            </div>
+          ) : null}
+
+          {action.payload && !isAltTextRecommendation && !isFaqSchemaRecommendation && !isProductSchemaRecommendation && (action.payload.current || action.payload.proposed) && (
             <div className="space-y-3">
               <label className="text-sm font-medium text-muted-foreground uppercase">Changes</label>
               {action.payload.current && action.payload.proposed ? (

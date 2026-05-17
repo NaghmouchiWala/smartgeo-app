@@ -364,4 +364,53 @@ describe("DashboardActionsTab", () => {
     expect(screen.queryByText(/Connect GSC/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/gsc_missing|manual_only|suppressed|raw|unknown/i)).not.toBeInTheDocument()
   })
+
+  it("shows Product Schema groups as review-only batches instead of empty review groups", async () => {
+    fetchJSONMock.mockImplementation(async (path: string) => {
+      if (path.endsWith("/actions/prioritized/groups")) {
+        return {
+          data: {
+            groups: [
+              {
+                type: "structured_data_quality",
+                group_by: "business_outcome",
+                group_label: "Improve structured data quality",
+                total: 516,
+                proposed_count: 516,
+                reviewable_count: 0,
+                items: [
+                  makeAction("schema-1", {
+                    type: "PRODUCT_SCHEMA_QUALITY",
+                    page_type: "product",
+                    automation_level: "manual_only",
+                    value_summary: "Review Product/Offer JSON-LD against visible product data before publishing.",
+                  }),
+                ],
+                items_truncated: true,
+                proposed_action_ids: [],
+                reviewable_action_ids: [],
+                proposed_action_ids_truncated: false,
+                action_type_counts: { PRODUCT_SCHEMA_QUALITY: 516 },
+                reviewable_action_type_counts: {},
+              },
+            ],
+            total: 516,
+            group_count: 1,
+            status_counts: { ALL: 516, PROPOSED: 516, APPROVED: 0, REJECTED: 0, APPLIED: 0 },
+          },
+          error: null,
+          status: 200,
+        }
+      }
+      return { data: { items: [], total: 0, status_counts: {} }, error: null, status: 200 }
+    })
+
+    render(<DashboardActionsTab projectId="project-1" refreshTrigger={0} onBatchApprove={vi.fn()} />)
+
+    expect(await screen.findByText("Review-only batch")).toBeInTheDocument()
+    expect(screen.getByText("Product schema previews need manual review")).toBeInTheDocument()
+    expect(screen.getByText(/516 Improve product schema/i)).toBeInTheDocument()
+    expect(screen.queryByText("No items pending review")).not.toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /approve/i })).not.toBeInTheDocument()
+  })
 })

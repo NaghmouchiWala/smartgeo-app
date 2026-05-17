@@ -61,4 +61,70 @@ describe("DashboardActionDrawer", () => {
     expect(screen.getByText("2")).toBeInTheDocument()
     expect(screen.getByText("1")).toBeInTheDocument()
   })
+
+  it("renders Product Schema preview as manual review only", async () => {
+    getPageAuditHistoryMock.mockResolvedValue({
+      page_id: "page-schema",
+      limit: 3,
+      items: [],
+      series: [],
+    })
+
+    render(
+      <DashboardActionDrawer
+        action={{
+          id: "schema-action",
+          page_id: "",
+          url: "https://example.com/product",
+          type: "PRODUCT_SCHEMA_QUALITY",
+          status: "PROPOSED",
+          priority_score: 60,
+          updated_at: "2026-05-15T00:00:00Z",
+          created_at: "2026-05-15T00:00:00Z",
+          automation_level: "manual_only",
+          field_modified: "manual_recommendation",
+          write_policy: {
+            mode: "manual_review",
+            write_target: "manual_only",
+            safe: false,
+            warning: "This CMS write path is not explicitly classified yet. Review manually until a safe target is implemented.",
+          },
+          payload: {
+            manual_only: true,
+            summary: "Review Product/Offer JSON-LD against visible product data before publishing.",
+            missing_schema_fields: ["Offer.price", "Offer.priceCurrency"],
+            schema_preview: {
+              preview_only: true,
+              publishable: false,
+              jsonld: {
+                "@context": "https://schema.org",
+                "@type": "Product",
+                name: "Example product",
+                offers: {
+                  "@type": "Offer",
+                  price: "29",
+                  priceCurrency: "TND",
+                  availability: "https://schema.org/InStock",
+                },
+              },
+            },
+          },
+        }}
+        isOpen={true}
+        onClose={() => {}}
+      />,
+    )
+
+    expect(screen.getByText("Product Schema Review")).toBeInTheDocument()
+    expect(screen.getByText("Preview only")).toBeInTheDocument()
+    expect(screen.getByText("Manual review required before publishing is enabled")).toBeInTheDocument()
+    expect(screen.getByText("Area: Manual review")).toBeInTheDocument()
+    expect(screen.getByText("Publishing target: Manual review")).toBeInTheDocument()
+    expect(screen.getByText("Publishing is disabled for this recommendation until a supported safe publishing target is available.")).toBeInTheDocument()
+    expect(screen.getByText("29")).toBeInTheDocument()
+    expect(screen.getByText("TND")).toBeInTheDocument()
+    expect(screen.getByText("InStock")).toBeInTheDocument()
+    expect(screen.getByText(/This recommendation does not publish schema changes/i)).toBeInTheDocument()
+    expect(screen.queryByText(/manual_only|manual_recommendation|CMS write path/i)).not.toBeInTheDocument()
+  })
 })
