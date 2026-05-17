@@ -37,6 +37,14 @@ def test_extract_mapping_fields_parses_woocommerce_product_resource():
         "sale_price": "1299.900",
         "currency": "TND",
         "stock_status": "instock",
+        "images": [
+            {
+                "id": 900,
+                "src": "https://example.com/wp-content/uploads/galaxy-s25.jpg",
+                "alt": "Galaxy S25 phone",
+                "name": "Galaxy S25",
+            }
+        ],
     }
 
     mapping = WordPressClient.extract_mapping_fields(resource, "product")
@@ -55,6 +63,14 @@ def test_extract_mapping_fields_parses_woocommerce_product_resource():
         "stock_status": "instock",
         "availability": "InStock",
     }
+    assert mapping["cms_media"] == [
+        {
+            "media_id": "900",
+            "source_url": "https://example.com/wp-content/uploads/galaxy-s25.jpg",
+            "alt_text": "Galaxy S25 phone",
+            "name": "Galaxy S25",
+        }
+    ]
 
 
 @pytest.mark.anyio

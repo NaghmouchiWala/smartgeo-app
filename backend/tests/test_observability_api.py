@@ -384,3 +384,81 @@ def test_publishability_endpoint_is_project_scoped_and_sanitized(client):
     serialized = str(payload)
     assert "sc-domain" not in serialized
     assert "example.com" not in serialized
+
+
+def test_media_mapping_endpoint_is_read_only_and_sanitized(client):
+    auth = _signup(client, name="Media User", email="media@example.com", password="password123")
+    project_id = _create_project(
+        client,
+        token=auth["access_token"],
+        name="Media Project",
+        base_url="https://example.com",
+    )
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    job_id = str(ObjectId())
+    page_id = str(ObjectId())
+    db["crawl_jobs"].insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "finished_at": now,
+            "updated_at": now,
+            "stats": {"actions_created": 1},
+        }
+    )
+    db["cms_page_mappings"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "page_id": page_id,
+            "url": "https://example.com/product/widget",
+            "cms_resource_type": "product",
+            "cms_media": [
+                {
+                    "media_id": "901",
+                    "source_url": "https://example.com/wp-content/uploads/widget.jpg",
+                    "alt_text": "",
+                }
+            ],
+        }
+    )
+    db["actions"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "source_job_id": job_id,
+            "page_id": page_id,
+            "page_type": "product",
+            "url": "https://example.com/product/widget",
+            "type": "ADD_ALT_TEXT",
+            "status": "PROPOSED",
+            "payload": {
+                "manual_only": False,
+                "targets": [
+                    {
+                        "media_id": "901",
+                        "img_src": "https://example.com/wp-content/uploads/widget.jpg",
+                        "current_alt": "",
+                        "proposed_alt": "Widget product image",
+                    }
+                ],
+            },
+            "quality_gate": {"visible": True, "publish_eligible": False},
+        }
+    )
+
+    res = client.get(
+        f"/projects/{project_id}/observability/media-mapping",
+        headers=_auth_headers(auth["access_token"]),
+    )
+
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["read_only"] is True
+    assert payload["totals"]["confirmed_wordpress_media"] == 1
+    assert {"key": "publishable_candidate", "count": 1} in payload["classification"]
+    serialized = str(payload)
+    assert "https://" not in serialized
+    assert "example.com" not in serialized

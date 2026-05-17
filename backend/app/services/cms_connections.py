@@ -217,6 +217,7 @@ def upsert_cms_mapping(
                 "cms_title": mapping.get("cms_title", ""),
                 "cms_updated_at": mapping.get("cms_updated_at"),
                 "cms_offer": mapping.get("cms_offer") if isinstance(mapping.get("cms_offer"), dict) else {},
+                "cms_media": [item for item in mapping.get("cms_media") or [] if isinstance(item, dict)],
                 "sync_status": sync_status,
                 "updated_at": now,
             },

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import hashlib
+import re
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse, urlunparse
 
 from pymongo.database import Database
 
@@ -88,6 +90,31 @@ _GEO_CONTENT_ACTION_TYPES = {
     "ADD_AUTHOR_EXPERTISE",
 }
 _COMMERCE_PAGE_TYPES = {"product", "category"}
+_MEDIA_VARIANT_RE = re.compile(r"-\d+x\d+(?=\.[a-z0-9]+$)", re.IGNORECASE)
+_PLACEHOLDER_MEDIA_MARKERS = {
+    "avatar",
+    "badge",
+    "blank",
+    "default",
+    "favicon",
+    "icon",
+    "loader",
+    "loading",
+    "logo",
+    "payment",
+    "placeholder",
+    "sprite",
+    "spinner",
+}
+_WEAK_ALT_TEXT_VALUES = {
+    "image",
+    "img",
+    "photo",
+    "picture",
+    "product",
+    "thumbnail",
+    "logo",
+}
 
 
 def _db(db: Database | None = None) -> Database:
@@ -490,6 +517,168 @@ def _nested_counter_items(counter: Counter[tuple[str, str]], *, limit: int | Non
         {"key": key, "reason": reason, "count": int(count)}
         for (key, reason), count in counter.most_common(limit)
     ]
+
+
+def _media_url_normalized(value: Any) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    if not parsed.netloc:
+        return raw.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+    path = unquote(parsed.path or "").rstrip("/")
+    return urlunparse((parsed.scheme.lower(), parsed.netloc.lower(), path, "", "", ""))
+
+
+def _media_file_key(value: Any) -> str:
+    normalized = _media_url_normalized(value)
+    if not normalized:
+        return ""
+    filename = unquote(urlparse(normalized).path.rsplit("/", 1)[-1]).lower()
+    return _MEDIA_VARIANT_RE.sub("", filename)
+
+
+def _media_url_hash(value: Any) -> str:
+    normalized = _media_url_normalized(value)
+    if not normalized:
+        return ""
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:12]
+
+
+def _is_likely_placeholder_media(value: Any) -> bool:
+    filename = _media_file_key(value)
+    if not filename:
+        return False
+    return any(marker in filename for marker in _PLACEHOLDER_MEDIA_MARKERS)
+
+
+def _is_external_or_cdn_image(*, img_src: Any, page_url: Any) -> bool:
+    img_host = urlparse(str(img_src or "")).netloc.lower()
+    page_host = urlparse(str(page_url or "")).netloc.lower()
+    return bool(img_host and page_host and img_host != page_host)
+
+
+def _strong_alt_suggestion(value: Any) -> bool:
+    text = str(value or "").strip()
+    normalized = re.sub(r"\s+", " ", text).lower()
+    if len(normalized) < 4:
+        return False
+    return normalized not in _WEAK_ALT_TEXT_VALUES
+
+
+def _alt_text_items(action: dict[str, Any]) -> list[dict[str, Any]]:
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+    raw_targets = payload.get("targets")
+    if isinstance(raw_targets, list) and raw_targets:
+        items: list[dict[str, Any]] = []
+        for item in raw_targets:
+            if not isinstance(item, dict):
+                continue
+            items.append(
+                {
+                    "media_id": item.get("media_id"),
+                    "img_src": item.get("img_src"),
+                    "current_alt": item.get("current_alt"),
+                    "suggested_alt": item.get("proposed_alt"),
+                    "suggested_alt_source": item.get("suggested_alt_source"),
+                    "resolved_by": item.get("resolved_by"),
+                }
+            )
+        return items
+
+    raw_items = payload.get("items")
+    if not isinstance(raw_items, list):
+        return []
+    items = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        items.append(
+            {
+                "media_id": item.get("media_id") or item.get("wp_media_id"),
+                "img_src": item.get("img_src"),
+                "current_alt": item.get("img_alt"),
+                "suggested_alt": item.get("suggested_alt"),
+                "suggested_alt_source": item.get("suggested_alt_source"),
+                "resolved_by": item.get("resolved_by"),
+            }
+        )
+    return items
+
+
+def _cms_media_index(mappings: list[dict[str, Any]]) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+    by_id: dict[str, dict[str, Any]] = {}
+    by_url_key: dict[str, dict[str, Any]] = {}
+    for mapping in mappings:
+        for item in mapping.get("cms_media") or []:
+            if not isinstance(item, dict):
+                continue
+            media_id = str(item.get("media_id") or item.get("id") or "").strip()
+            source_url = str(item.get("source_url") or item.get("src") or "").strip()
+            if media_id:
+                by_id[media_id] = item
+            for key in {_media_url_normalized(source_url), _media_file_key(source_url)}:
+                if key:
+                    by_url_key[key] = item
+    return by_id, by_url_key
+
+
+def _match_cms_media(
+    item: dict[str, Any],
+    *,
+    media_by_id: dict[str, dict[str, Any]],
+    media_by_url_key: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    media_id = str(item.get("media_id") or "").strip()
+    if media_id and media_id in media_by_id:
+        return media_by_id[media_id]
+    img_src = item.get("img_src")
+    for key in (_media_url_normalized(img_src), _media_file_key(img_src)):
+        if key and key in media_by_url_key:
+            return media_by_url_key[key]
+    return None
+
+
+def _classify_alt_text_media_item(
+    *,
+    item: dict[str, Any],
+    matched_media: dict[str, Any] | None,
+    page_url: str,
+) -> tuple[str, list[str]]:
+    reasons: list[str] = []
+    img_src = item.get("img_src")
+    suggested_alt = item.get("suggested_alt")
+    current_alt = str(item.get("current_alt") or "").strip()
+    has_media_id = bool(str(item.get("media_id") or "").strip())
+    has_image_url = bool(str(img_src or "").strip())
+    placeholder = _is_likely_placeholder_media(img_src)
+    external_or_cdn = _is_external_or_cdn_image(img_src=img_src, page_url=page_url)
+    strong_suggestion = _strong_alt_suggestion(suggested_alt)
+
+    if placeholder:
+        reasons.append("likely_brand_or_decorative_asset")
+    if external_or_cdn:
+        reasons.append("external_or_cdn_image")
+    if not has_image_url and not has_media_id:
+        reasons.append("missing_image_reference")
+    if not suggested_alt:
+        reasons.append("missing_suggested_alt")
+    elif not strong_suggestion:
+        reasons.append("weak_suggested_alt")
+    if current_alt:
+        reasons.append("current_alt_already_present")
+    if matched_media is None:
+        reasons.append("no_confirmed_wordpress_media")
+
+    if placeholder or external_or_cdn or current_alt or not suggested_alt or not strong_suggestion:
+        return "diagnostic_only", reasons
+    if matched_media is not None:
+        return "publishable_candidate", reasons
+    if has_media_id:
+        return "review_ready", reasons
+    if has_image_url:
+        return "needs_media_mapping", reasons
+    return "diagnostic_only", reasons
 
 
 def _is_visible_action(action: dict[str, Any]) -> bool:
@@ -953,6 +1142,7 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
                 "type": 1,
                 "page_id": 1,
                 "page_type": 1,
+                "url": 1,
                 "status": 1,
                 "quality_gate": 1,
                 "business_context": 1,
@@ -966,6 +1156,12 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
         )
     )
     visible_actions = [action for action in action_docs if _is_visible_action(action)]
+    media_mapping_diagnostic = _build_media_mapping_diagnostic(
+        project_id=project_id,
+        visible_actions=visible_actions,
+        latest_job_id=latest_job_id,
+        db=database,
+    )
     verified_offer_page_ids = _verified_product_offer_page_ids(
         project_id=project_id,
         actions=visible_actions,
@@ -1063,10 +1259,158 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
             "publishable_by_family": _counter_items(publishable_by_family),
             "not_publishable_by_family": _counter_items(not_publishable_by_family),
         },
+        "media_mapping": media_mapping_diagnostic,
         "interpretation": [
             "Publishable means SmartGEO can safely prepare or execute the change through the current write policy.",
             "Measurable means Search Console has page-level data; missing data should not be treated as a publish blocker.",
             "Do not relax safety gates from this report alone; fix the dominant reason codes one by one.",
+        ],
+    }
+
+
+def get_project_media_mapping_diagnostic(project_id: str, *, db: Database | None = None) -> dict[str, Any]:
+    validate_object_id(project_id, "project_id")
+    database = _db(db)
+    action_scope_filter, latest_completed_job = _build_scan_scope_filter(
+        project_id=project_id,
+        scan_scope=SCAN_SCOPE_LATEST_COMPLETED,
+        db=database,
+    )
+    action_docs = list(
+        database["actions"].find(
+            {"project_id": project_id, **action_scope_filter, "type": "ADD_ALT_TEXT"},
+            {
+                "_id": 0,
+                "type": 1,
+                "page_id": 1,
+                "page_type": 1,
+                "url": 1,
+                "status": 1,
+                "quality_gate": 1,
+                "business_context": 1,
+                "payload": 1,
+                "write_policy": 1,
+                "automation_level": 1,
+                "needs_reaudit": 1,
+                "stale_engine": 1,
+            },
+        )
+    )
+    visible_actions = [action for action in action_docs if _is_visible_action(action)]
+    return _build_media_mapping_diagnostic(
+        project_id=project_id,
+        visible_actions=visible_actions,
+        latest_job_id=latest_completed_job.get("id") if latest_completed_job else None,
+        db=database,
+    )
+
+
+def _build_media_mapping_diagnostic(
+    *,
+    project_id: str,
+    visible_actions: list[dict[str, Any]],
+    latest_job_id: str | None,
+    db: Database,
+) -> dict[str, Any]:
+    alt_actions = [action for action in visible_actions if str(action.get("type") or "") == "ADD_ALT_TEXT"]
+    page_ids = sorted({str(action.get("page_id") or "") for action in alt_actions if str(action.get("page_id") or "")})
+    mappings = list(
+        db["cms_page_mappings"].find(
+            {"project_id": project_id, "page_id": {"$in": page_ids}},
+            {"_id": 0, "page_id": 1, "url": 1, "cms_resource_type": 1, "cms_media": 1},
+        )
+    ) if page_ids else []
+    mappings_by_page = {str(item.get("page_id") or ""): item for item in mappings}
+
+    totals = {
+        "actions": len(alt_actions),
+        "items": 0,
+        "items_with_image_url": 0,
+        "items_with_media_id": 0,
+        "confirmed_wordpress_media": 0,
+        "unmatched_images": 0,
+        "external_or_cdn_images": 0,
+        "likely_brand_or_decorative_assets": 0,
+        "product_image_candidates": 0,
+        "current_alt_empty": 0,
+        "current_alt_present": 0,
+        "suggested_alt_present": 0,
+        "suggested_alt_missing": 0,
+        "cms_mapped_pages": len(mappings),
+        "cms_media_items_seen": 0,
+    }
+    classification_counts: Counter[str] = Counter()
+    blocker_counts: Counter[str] = Counter()
+    page_type_counts: Counter[str] = Counter()
+    example_hashes: dict[str, list[str]] = {}
+
+    for action in alt_actions:
+        page_id = str(action.get("page_id") or "")
+        page_type = _action_page_type(action)
+        page_type_counts[page_type] += 1
+        mapping = mappings_by_page.get(page_id) or {}
+        media_by_id, media_by_url_key = _cms_media_index([mapping])
+        totals["cms_media_items_seen"] += len([item for item in mapping.get("cms_media") or [] if isinstance(item, dict)])
+        page_url = str(action.get("url") or mapping.get("url") or "")
+        for item in _alt_text_items(action):
+            totals["items"] += 1
+            img_src = item.get("img_src")
+            media_id = str(item.get("media_id") or "").strip()
+            suggested_alt = item.get("suggested_alt")
+            current_alt = str(item.get("current_alt") or "").strip()
+            if img_src:
+                totals["items_with_image_url"] += 1
+            if media_id:
+                totals["items_with_media_id"] += 1
+            if suggested_alt:
+                totals["suggested_alt_present"] += 1
+            else:
+                totals["suggested_alt_missing"] += 1
+            if current_alt:
+                totals["current_alt_present"] += 1
+            else:
+                totals["current_alt_empty"] += 1
+            if _is_external_or_cdn_image(img_src=img_src, page_url=page_url):
+                totals["external_or_cdn_images"] += 1
+            if _is_likely_placeholder_media(img_src):
+                totals["likely_brand_or_decorative_assets"] += 1
+
+            matched_media = _match_cms_media(item, media_by_id=media_by_id, media_by_url_key=media_by_url_key)
+            if matched_media is not None:
+                totals["confirmed_wordpress_media"] += 1
+            elif img_src or media_id:
+                totals["unmatched_images"] += 1
+
+            if page_type in _COMMERCE_PAGE_TYPES and not _is_likely_placeholder_media(img_src) and (img_src or media_id):
+                totals["product_image_candidates"] += 1
+
+            classification, reasons = _classify_alt_text_media_item(
+                item=item,
+                matched_media=matched_media,
+                page_url=page_url,
+            )
+            classification_counts[classification] += 1
+            for reason in reasons:
+                blocker_counts[reason] += 1
+            if img_src:
+                bucket = example_hashes.setdefault(classification, [])
+                if len(bucket) < 3:
+                    bucket.append(_media_url_hash(img_src))
+
+    return {
+        "project_id": project_id,
+        "scan_scope": SCAN_SCOPE_LATEST_COMPLETED,
+        "latest_completed_job_id": latest_job_id,
+        "read_only": True,
+        "totals": totals,
+        "classification": _counter_items(classification_counts),
+        "top_reasons": _counter_items(blocker_counts, limit=10),
+        "by_page_type": _counter_items(page_type_counts),
+        "sample_image_hashes": example_hashes,
+        "interpretation": [
+            "This diagnostic only checks whether alt-text recommendations can be matched to WordPress media evidence.",
+            "It does not publish media changes and does not make unresolved images publishable.",
+            "Only recommendations with confirmed media, a strong suggestion, and safe payloads should later become publish candidates.",
         ],
     }
 
@@ -1433,6 +1777,7 @@ def get_project_demo_readiness(project_id: str, *, db: Database | None = None) -
         db=database,
     )
     render_qa = _render_demo_readiness(render_report)
+    media_mapping = get_project_media_mapping_diagnostic(project_id, db=database)
 
     return {
         "project_id": project_id,
@@ -1452,6 +1797,14 @@ def get_project_demo_readiness(project_id: str, *, db: Database | None = None) -
         "render_qa": render_qa,
         "render_coverage_summary": render_coverage,
         "render_coverage_report": render_report,
+        "media_mapping_summary": {
+            "read_only": True,
+            "alt_text_actions": media_mapping["totals"]["actions"],
+            "items": media_mapping["totals"]["items"],
+            "confirmed_wordpress_media": media_mapping["totals"]["confirmed_wordpress_media"],
+            "unmatched_images": media_mapping["totals"]["unmatched_images"],
+            "classification": media_mapping["classification"],
+        },
         "visible_recommendations_count": funnel["funnel"]["visible_recommendation"],
         "publishable_recommendations_count": funnel["funnel"]["publishable_recommendation"],
         "measurement_ready_recommendations_count": int(measurement_ready),

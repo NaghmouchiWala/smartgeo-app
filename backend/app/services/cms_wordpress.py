@@ -375,7 +375,7 @@ class WordPressClient:
                 "status": "publish",
                 "page": page,
                 "per_page": per_page,
-                "_fields": "id,slug,date_modified,date_modified_gmt,permalink,name,price,regular_price,sale_price,stock_status",
+                "_fields": "id,slug,date_modified,date_modified_gmt,permalink,name,price,regular_price,sale_price,stock_status,images",
             },
         )
         total_pages = int(response.headers.get("X-WP-TotalPages", "1") or 1)
@@ -495,6 +495,7 @@ class WordPressClient:
                 "cms_updated_at": modified,
                 "url": str(resource.get("permalink") or resource.get("link") or ""),
                 "cms_offer": offer,
+                "cms_media": _extract_woocommerce_media(resource),
             }
 
         title = resource.get("title")
@@ -528,6 +529,7 @@ class WordPressClient:
             "sale_price": str(resource.get("sale_price") or ""),
             "currency": str(resource.get("currency") or resource.get("price_currency") or ""),
             "stock_status": str(resource.get("stock_status") or ""),
+            "images": [item for item in resource.get("images") or [] if isinstance(item, dict)],
             "title": {"rendered": str(resource.get("name") or "")},
             "content": {"rendered": str(resource.get("description") or "")},
             "excerpt": {"rendered": str(resource.get("short_description") or "")},
@@ -536,6 +538,26 @@ class WordPressClient:
             # _extract_current_field_value() and CMS preview can read them.
             "meta": resource.get("meta") or {},
         }
+
+
+def _extract_woocommerce_media(resource: dict[str, Any]) -> list[dict[str, Any]]:
+    media_items: list[dict[str, Any]] = []
+    for item in resource.get("images") or []:
+        if not isinstance(item, dict):
+            continue
+        source_url = str(item.get("src") or item.get("source_url") or "").strip()
+        media_id = str(item.get("id") or "").strip()
+        if not source_url and not media_id:
+            continue
+        media_items.append(
+            {
+                "media_id": media_id,
+                "source_url": source_url,
+                "alt_text": str(item.get("alt") or item.get("alt_text") or "").strip(),
+                "name": str(item.get("name") or item.get("title") or "").strip(),
+            }
+        )
+    return media_items
 
 
 def _extract_woocommerce_offer(resource: dict[str, Any]) -> dict[str, Any]:

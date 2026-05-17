@@ -6,6 +6,7 @@ from bson import ObjectId
 
 from app.services.mongo import get_db
 from app.services.observability import (
+    get_project_media_mapping_diagnostic,
     get_project_demo_readiness,
     get_project_observability_funnel,
     get_project_recommendation_mix_report,
@@ -983,6 +984,175 @@ def test_publishability_diagnostic_explains_alt_text_blockers(test_env):
     reasons = report["publishability_gap"]["top_reasons"]
     assert {"code": "quality_gate_needs_refresh", "label": "Needs a fresh audit before it can be published", "scope": "page_action", "count": 1} in reasons
     assert {"code": "media_target_not_resolved", "label": "Image is not matched to a site media item yet", "scope": "page_action", "count": 1} in reasons
+
+
+def test_media_mapping_diagnostic_classifies_alt_text_read_only(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    confirmed_page_id = str(ObjectId())
+    unresolved_page_id = str(ObjectId())
+    logo_page_id = str(ObjectId())
+    review_page_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "finished_at": datetime(2026, 5, 1, tzinfo=timezone.utc),
+        }
+    )
+    db.cms_page_mappings.insert_one(
+        {
+            "project_id": project_id,
+            "page_id": confirmed_page_id,
+            "url": "https://shop.test/produit/laptop/",
+            "cms_resource_type": "product",
+            "cms_media": [
+                {
+                    "media_id": "501",
+                    "source_url": "https://shop.test/wp-content/uploads/2026/04/laptop.jpg",
+                    "alt_text": "",
+                }
+            ],
+        }
+    )
+    db.actions.insert_many(
+        [
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": confirmed_page_id,
+                "page_type": "product",
+                "url": "https://shop.test/produit/laptop/",
+                "type": "ADD_ALT_TEXT",
+                "status": "PROPOSED",
+                "payload": {
+                    "manual_only": False,
+                    "support_mode": "auto_supported",
+                    "targets": [
+                        {
+                            "media_id": "501",
+                            "img_src": "https://shop.test/wp-content/uploads/2026/04/laptop-300x300.jpg",
+                            "current_alt": "",
+                            "proposed_alt": "Lenovo ThinkPad laptop",
+                        }
+                    ],
+                },
+                "quality_gate": {"visible": True, "publish_eligible": False},
+            },
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": unresolved_page_id,
+                "page_type": "product",
+                "url": "https://shop.test/produit/tablet/",
+                "type": "ADD_ALT_TEXT",
+                "status": "PROPOSED",
+                "payload": {
+                    "manual_only": True,
+                    "items": [
+                        {
+                            "img_src": "https://shop.test/wp-content/uploads/2026/04/tablet.jpg",
+                            "suggested_alt": "Samsung tablet",
+                        }
+                    ],
+                },
+                "quality_gate": {"visible": True, "publish_eligible": False},
+            },
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": logo_page_id,
+                "page_type": "category",
+                "url": "https://shop.test/categorie/tablets/",
+                "type": "ADD_ALT_TEXT",
+                "status": "PROPOSED",
+                "payload": {
+                    "manual_only": True,
+                    "items": [
+                        {
+                            "img_src": "https://cdn.shop.test/assets/logo.png",
+                            "suggested_alt": "Logo",
+                        }
+                    ],
+                },
+                "quality_gate": {"visible": True, "publish_eligible": False},
+            },
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": review_page_id,
+                "page_type": "product",
+                "url": "https://shop.test/produit/phone/",
+                "type": "ADD_ALT_TEXT",
+                "status": "PROPOSED",
+                "payload": {
+                    "manual_only": True,
+                    "items": [
+                        {
+                            "wp_media_id": "777",
+                            "img_src": "https://shop.test/wp-content/uploads/2026/04/phone.jpg",
+                            "suggested_alt": "iPhone case",
+                        }
+                    ],
+                },
+                "quality_gate": {"visible": True, "publish_eligible": False},
+            },
+        ]
+    )
+
+    report = get_project_media_mapping_diagnostic(project_id, db=db)
+
+    assert report["read_only"] is True
+    assert report["totals"]["actions"] == 4
+    assert report["totals"]["items"] == 4
+    assert report["totals"]["confirmed_wordpress_media"] == 1
+    assert report["totals"]["unmatched_images"] == 3
+    assert {"key": "publishable_candidate", "count": 1} in report["classification"]
+    assert {"key": "needs_media_mapping", "count": 1} in report["classification"]
+    assert {"key": "diagnostic_only", "count": 1} in report["classification"]
+    assert {"key": "review_ready", "count": 1} in report["classification"]
+    assert {"key": "likely_brand_or_decorative_asset", "count": 1} in report["top_reasons"]
+    assert {"key": "no_confirmed_wordpress_media", "count": 3} in report["top_reasons"]
+    serialized = str(report).lower()
+    assert "https://" not in serialized
+    assert "shop.test" not in serialized
+
+
+def test_publishability_diagnostic_includes_media_mapping_summary(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    page_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "finished_at": datetime(2026, 5, 1, tzinfo=timezone.utc),
+        }
+    )
+    db.actions.insert_one(
+        {
+            "project_id": project_id,
+            "source_job_id": job_id,
+            "page_id": page_id,
+            "page_type": "product",
+            "type": "ADD_ALT_TEXT",
+            "status": "PROPOSED",
+            "payload": {"items": [{"img_src": "https://shop.test/img.jpg", "suggested_alt": "Product photo"}]},
+            "quality_gate": {"visible": True, "publish_eligible": False},
+        }
+    )
+
+    from app.services.observability import get_project_publishability_diagnostic
+
+    report = get_project_publishability_diagnostic(project_id, db=db)
+
+    assert report["media_mapping"]["read_only"] is True
+    assert report["media_mapping"]["totals"]["actions"] == 1
+    assert report["media_mapping"]["totals"]["items"] == 1
 
 
 def test_publishability_diagnostic_uses_schema_preview_over_legacy_missing_fields(test_env):
