@@ -44,6 +44,21 @@ SEVERITY_HIGH = "HIGH"
 _OPPORTUNITY_PEAK = 8.0   # Position with highest ROI opportunity
 _OPPORTUNITY_SIGMA = 6.0  # Gaussian spread (wider = more positions considered)
 _RAW_SCORE_CAP = 15.0     # Raw score that normalizes to 100
+_ALT_PLACEHOLDER_MEDIA_MARKERS = {
+    "avatar",
+    "badge",
+    "blank",
+    "default",
+    "favicon",
+    "icon",
+    "loader",
+    "loading",
+    "logo",
+    "payment",
+    "placeholder",
+    "sprite",
+    "spinner",
+}
 
 
 def _clamp01(value: float) -> float:
@@ -331,6 +346,40 @@ def _generic_unmeasured_multiplier(action: dict[str, Any] | None, gsc_metrics: d
     return 1.0
 
 
+def _alt_text_actionability_multiplier(action: dict[str, Any] | None) -> float:
+    if str((action or {}).get("type") or "") != "ADD_ALT_TEXT":
+        return 1.0
+    payload = (action or {}).get("payload")
+    if not isinstance(payload, dict):
+        return 0.7
+    raw_items = payload.get("targets") if isinstance(payload.get("targets"), list) and payload.get("targets") else payload.get("items")
+    if not isinstance(raw_items, list) or not raw_items:
+        return 0.65
+
+    usable = 0
+    decorative = 0
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        src = str(item.get("img_src") or "").lower()
+        filename = src.rsplit("/", 1)[-1].split("?", 1)[0]
+        if any(marker in filename for marker in _ALT_PLACEHOLDER_MEDIA_MARKERS):
+            decorative += 1
+            continue
+        suggestion = str(item.get("suggested_alt") or item.get("proposed_alt") or "").strip()
+        if len(suggestion) >= 4:
+            usable += 1
+
+    total = max(1, usable + decorative)
+    if decorative and usable == 0:
+        return 0.35
+    if decorative / total >= 0.5:
+        return 0.55
+    if usable <= 0:
+        return 0.65
+    return 1.0
+
+
 def calculate_priority_score_v2(
     *,
     action: dict[str, Any],
@@ -366,6 +415,7 @@ def calculate_priority_score_v2(
     quality_gate_component = _quality_gate_component(action)
     action_value_component = _action_value_component(action, gsc_metrics)
     generic_unmeasured_multiplier = _generic_unmeasured_multiplier(action, gsc_metrics)
+    alt_text_actionability_multiplier = _alt_text_actionability_multiplier(action)
 
     raw = (
         (severity_component * 0.13)
@@ -381,6 +431,7 @@ def calculate_priority_score_v2(
         + (action_value_component * 0.15)
     )
     raw *= generic_unmeasured_multiplier
+    raw *= alt_text_actionability_multiplier
     raw = _clamp01(raw)
     score = round(raw * 100.0, 2)
     return {
@@ -399,6 +450,7 @@ def calculate_priority_score_v2(
             "quality_gate_component": round(quality_gate_component, 4),
             "action_value_component": round(action_value_component, 4),
             "generic_unmeasured_multiplier": round(generic_unmeasured_multiplier, 4),
+            "alt_text_actionability_multiplier": round(alt_text_actionability_multiplier, 4),
         },
     }
 

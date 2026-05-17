@@ -1013,6 +1013,12 @@ def test_media_mapping_diagnostic_classifies_alt_text_read_only(test_env):
                     "media_id": "501",
                     "source_url": "https://shop.test/wp-content/uploads/2026/04/laptop.jpg",
                     "alt_text": "",
+                },
+                {
+                    "media_id": "502",
+                    "source_url": "https://shop.test/wp-content/uploads/2026/04/laptop-side.jpg",
+                    "alt_text": "",
+                    "name": "Lenovo ThinkPad side view",
                 }
             ],
         }
@@ -1036,6 +1042,11 @@ def test_media_mapping_diagnostic_classifies_alt_text_read_only(test_env):
                             "img_src": "https://shop.test/wp-content/uploads/2026/04/laptop-300x300.jpg",
                             "current_alt": "",
                             "proposed_alt": "Lenovo ThinkPad laptop",
+                        },
+                        {
+                            "media_id": "502",
+                            "img_src": "https://shop.test/wp-content/uploads/2026/04/laptop-side-300x300.jpg",
+                            "current_alt": "",
                         }
                     ],
                 },
@@ -1106,15 +1117,19 @@ def test_media_mapping_diagnostic_classifies_alt_text_read_only(test_env):
 
     assert report["read_only"] is True
     assert report["totals"]["actions"] == 4
-    assert report["totals"]["items"] == 4
-    assert report["totals"]["confirmed_wordpress_media"] == 1
+    assert report["totals"]["items"] == 5
+    assert report["totals"]["confirmed_wordpress_media"] == 2
     assert report["totals"]["unmatched_images"] == 3
-    assert {"key": "publishable_candidate", "count": 1} in report["classification"]
-    assert {"key": "needs_media_mapping", "count": 1} in report["classification"]
-    assert {"key": "diagnostic_only", "count": 1} in report["classification"]
-    assert {"key": "review_ready", "count": 1} in report["classification"]
-    assert {"key": "likely_brand_or_decorative_asset", "count": 1} in report["top_reasons"]
-    assert {"key": "no_confirmed_wordpress_media", "count": 3} in report["top_reasons"]
+    assert report["totals"]["effective_suggestion_present"] == 4
+    assert report["totals"]["effective_suggestion_missing"] == 1
+    assert any(item["key"] == "publishable_candidate" and item["label"] == "Image matched to WordPress media" and item["count"] == 2 for item in report["classification"])
+    assert any(item["key"] == "needs_media_mapping" and item["label"] == "Needs media match" and item["count"] == 1 for item in report["classification"])
+    assert any(item["key"] == "diagnostic_only" and item["label"] == "Diagnostic only" and item["count"] == 1 for item in report["classification"])
+    assert any(item["key"] == "review_ready" and item["label"] == "Needs manual review" and item["count"] == 1 for item in report["classification"])
+    assert any(item["key"] == "likely_brand_or_decorative_asset" and item["label"] == "Likely logo or decorative image" and item["count"] == 1 for item in report["top_reasons"])
+    assert any(item["key"] == "no_confirmed_wordpress_media" and item["label"] == "Image is not matched to WordPress media yet" and item["count"] == 3 for item in report["top_reasons"])
+    assert any(item["key"] == "suggestion_from_existing_payload" and item["count"] == 3 for item in report["suggestion_sources"])
+    assert any(item["key"] == "suggestion_from_wordpress_media_name" and item["count"] == 1 for item in report["suggestion_sources"])
     serialized = str(report).lower()
     assert "https://" not in serialized
     assert "shop.test" not in serialized

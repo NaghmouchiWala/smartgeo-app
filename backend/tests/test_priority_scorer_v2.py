@@ -159,3 +159,48 @@ def test_priority_v2_does_not_dampen_gsc_backed_content_recommendations():
 
     assert gsc_backed_summary["score"] > 0
     assert gsc_backed_summary["components"]["generic_unmeasured_multiplier"] == 1.0
+
+
+def test_priority_v2_dampens_decorative_alt_text_actions():
+    product_image = calculate_priority_score_v2(
+        action={
+            "type": "ADD_ALT_TEXT",
+            "page_type": "product",
+            "recommendation_confidence": "MEDIUM",
+            "write_policy": {"mode": "manual_review"},
+            "payload": {
+                "items": [
+                    {
+                        "img_src": "https://shop.test/wp-content/uploads/laptop.jpg",
+                        "suggested_alt": "Lenovo laptop product image",
+                    }
+                ]
+            },
+        },
+        gsc_metrics=None,
+        geo_signals={"geo_total_score": 50},
+        nlp_signals={"intent": "product"},
+    )
+    logo_image = calculate_priority_score_v2(
+        action={
+            "type": "ADD_ALT_TEXT",
+            "page_type": "product",
+            "recommendation_confidence": "MEDIUM",
+            "write_policy": {"mode": "manual_review"},
+            "payload": {
+                "items": [
+                    {
+                        "img_src": "https://shop.test/wp-content/uploads/logo.png",
+                        "suggested_alt": "Logo",
+                    }
+                ]
+            },
+        },
+        gsc_metrics=None,
+        geo_signals={"geo_total_score": 50},
+        nlp_signals={"intent": "product"},
+    )
+
+    assert product_image["score"] > logo_image["score"]
+    assert product_image["components"]["alt_text_actionability_multiplier"] == 1.0
+    assert logo_image["components"]["alt_text_actionability_multiplier"] < 1.0

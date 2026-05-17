@@ -458,7 +458,12 @@ def test_media_mapping_endpoint_is_read_only_and_sanitized(client):
     payload = res.json()
     assert payload["read_only"] is True
     assert payload["totals"]["confirmed_wordpress_media"] == 1
-    assert {"key": "publishable_candidate", "count": 1} in payload["classification"]
+    assert any(
+        item["key"] == "publishable_candidate"
+        and item["label"] == "Image matched to WordPress media"
+        and item["count"] == 1
+        for item in payload["classification"]
+    )
     serialized = str(payload)
     assert "https://" not in serialized
     assert "example.com" not in serialized

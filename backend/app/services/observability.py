@@ -34,6 +34,9 @@ BLOCK_REASONS = {
     "unsupported_action_type",
     "payload_unsafe",
     "media_target_not_resolved",
+    "alt_text_suggestion_missing",
+    "alt_text_decorative_review",
+    "alt_text_media_matched_review",
     "quality_gate_needs_refresh",
     "product_schema_needs_verified_offer_data",
     "product_schema_review_required",
@@ -56,6 +59,9 @@ BLOCK_REASON_LABELS = {
     "unsupported_action_type": "This fix type is not supported yet",
     "payload_unsafe": "Hidden by safety checks",
     "media_target_not_resolved": "Image is not matched to a site media item yet",
+    "alt_text_suggestion_missing": "Needs a specific alt-text suggestion",
+    "alt_text_decorative_review": "Likely logo or decorative image",
+    "alt_text_media_matched_review": "Image matched to WordPress media and needs review",
     "quality_gate_needs_refresh": "Needs a fresh audit before it can be published",
     "product_schema_needs_verified_offer_data": "Needs verified price and currency before publishing product schema",
     "product_schema_review_required": "Product schema needs manual review before publishing",
@@ -114,6 +120,24 @@ _WEAK_ALT_TEXT_VALUES = {
     "product",
     "thumbnail",
     "logo",
+}
+_MEDIA_CLASSIFICATION_LABELS = {
+    "publishable_candidate": "Image matched to WordPress media",
+    "review_ready": "Needs manual review",
+    "needs_media_mapping": "Needs media match",
+    "diagnostic_only": "Diagnostic only",
+}
+_MEDIA_REASON_LABELS = {
+    "likely_brand_or_decorative_asset": "Likely logo or decorative image",
+    "external_or_cdn_image": "External image source",
+    "missing_image_reference": "Image reference is missing",
+    "missing_suggested_alt": "Needs a specific alt-text suggestion",
+    "weak_suggested_alt": "Alt-text suggestion is too generic",
+    "current_alt_already_present": "Image already has alt text",
+    "no_confirmed_wordpress_media": "Image is not matched to WordPress media yet",
+    "suggestion_from_existing_payload": "Suggestion comes from the audit",
+    "suggestion_from_wordpress_media_alt": "Suggestion comes from WordPress media alt text",
+    "suggestion_from_wordpress_media_name": "Suggestion comes from WordPress media name",
 }
 
 
@@ -512,6 +536,18 @@ def _counter_items(counter: Counter[str], *, limit: int | None = None) -> list[d
     return items
 
 
+def _labeled_counter_items(
+    counter: Counter[str],
+    *,
+    labels: dict[str, str],
+    limit: int | None = None,
+) -> list[dict[str, Any]]:
+    return [
+        {"key": key, "label": labels.get(key, key.replace("_", " ").capitalize()), "count": int(count)}
+        for key, count in counter.most_common(limit)
+    ]
+
+
 def _nested_counter_items(counter: Counter[tuple[str, str]], *, limit: int | None = None) -> list[dict[str, Any]]:
     return [
         {"key": key, "reason": reason, "count": int(count)}
@@ -564,6 +600,25 @@ def _strong_alt_suggestion(value: Any) -> bool:
     if len(normalized) < 4:
         return False
     return normalized not in _WEAK_ALT_TEXT_VALUES
+
+
+def _effective_alt_suggestion(
+    item: dict[str, Any],
+    *,
+    matched_media: dict[str, Any] | None,
+) -> tuple[str, str]:
+    existing = str(item.get("suggested_alt") or "").strip()
+    if _strong_alt_suggestion(existing):
+        return existing, "suggestion_from_existing_payload"
+    if not isinstance(matched_media, dict):
+        return "", ""
+    media_alt = str(matched_media.get("alt_text") or matched_media.get("alt") or "").strip()
+    if _strong_alt_suggestion(media_alt):
+        return media_alt, "suggestion_from_wordpress_media_alt"
+    media_name = str(matched_media.get("name") or matched_media.get("title") or "").strip()
+    if _strong_alt_suggestion(media_name) and not _is_likely_placeholder_media(media_name):
+        return media_name, "suggestion_from_wordpress_media_name"
+    return "", ""
 
 
 def _alt_text_items(action: dict[str, Any]) -> list[dict[str, Any]]:
@@ -647,13 +702,13 @@ def _classify_alt_text_media_item(
 ) -> tuple[str, list[str]]:
     reasons: list[str] = []
     img_src = item.get("img_src")
-    suggested_alt = item.get("suggested_alt")
     current_alt = str(item.get("current_alt") or "").strip()
     has_media_id = bool(str(item.get("media_id") or "").strip())
     has_image_url = bool(str(img_src or "").strip())
     placeholder = _is_likely_placeholder_media(img_src)
     external_or_cdn = _is_external_or_cdn_image(img_src=img_src, page_url=page_url)
-    strong_suggestion = _strong_alt_suggestion(suggested_alt)
+    effective_suggestion, suggestion_reason = _effective_alt_suggestion(item, matched_media=matched_media)
+    strong_suggestion = bool(effective_suggestion)
 
     if placeholder:
         reasons.append("likely_brand_or_decorative_asset")
@@ -661,16 +716,16 @@ def _classify_alt_text_media_item(
         reasons.append("external_or_cdn_image")
     if not has_image_url and not has_media_id:
         reasons.append("missing_image_reference")
-    if not suggested_alt:
+    if not effective_suggestion:
         reasons.append("missing_suggested_alt")
-    elif not strong_suggestion:
-        reasons.append("weak_suggested_alt")
+    elif suggestion_reason:
+        reasons.append(suggestion_reason)
     if current_alt:
         reasons.append("current_alt_already_present")
     if matched_media is None:
         reasons.append("no_confirmed_wordpress_media")
 
-    if placeholder or external_or_cdn or current_alt or not suggested_alt or not strong_suggestion:
+    if placeholder or external_or_cdn or current_alt or not strong_suggestion:
         return "diagnostic_only", reasons
     if matched_media is not None:
         return "publishable_candidate", reasons
@@ -808,14 +863,10 @@ def _non_publishable_reason_for_report(
     schema_reason = _product_schema_block_reason(action, verified_offer_page_ids=verified_offer_page_ids)
     if schema_reason:
         return schema_reason
+    if action_type == "ADD_ALT_TEXT":
+        return _alt_text_block_reason_for_action(action)
     if action.get("automation_level") == "manual_only" or payload.get("manual_only") is True:
         return "manual_review_required"
-    if action_type == "ADD_ALT_TEXT":
-        support_mode = str(payload.get("support_mode") or "").strip().lower()
-        has_targets = bool(isinstance(payload.get("targets"), list) and payload.get("targets"))
-        if support_mode == "auto_supported" and has_targets and quality_gate.get("publish_eligible") is False:
-            return "quality_gate_needs_refresh"
-        return "media_target_not_resolved"
     if write_policy and write_policy.get("safe") is False:
         return "cms_mapping_missing"
     if action_type in {""}:
@@ -844,6 +895,37 @@ def _product_schema_block_reason(
     ):
         return "product_schema_needs_verified_offer_data"
     return "product_schema_review_required"
+
+
+def _alt_text_payload_items_for_reason(action: dict[str, Any]) -> list[dict[str, Any]]:
+    items = _alt_text_items(action)
+    if items:
+        return items
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+    raw_items = payload.get("targets")
+    if isinstance(raw_items, list):
+        return [item for item in raw_items if isinstance(item, dict)]
+    return []
+
+
+def _alt_text_block_reason_for_action(action: dict[str, Any]) -> str:
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+    quality_gate = action.get("quality_gate") if isinstance(action.get("quality_gate"), dict) else {}
+    support_mode = str(payload.get("support_mode") or "").strip().lower()
+    has_targets = bool(isinstance(payload.get("targets"), list) and payload.get("targets"))
+    if support_mode == "auto_supported" and has_targets and quality_gate.get("publish_eligible") is False:
+        return "quality_gate_needs_refresh"
+
+    items = _alt_text_payload_items_for_reason(action)
+    if not items:
+        return "media_target_not_resolved"
+    if any(_is_likely_placeholder_media(item.get("img_src")) for item in items):
+        return "alt_text_decorative_review"
+    if not any(_strong_alt_suggestion(item.get("suggested_alt") or item.get("proposed_alt")) for item in items):
+        return "alt_text_suggestion_missing"
+    if any(str(item.get("media_id") or "").strip() for item in items):
+        return "alt_text_media_matched_review"
+    return "media_target_not_resolved"
 
 
 def _fact_bank_value(features_doc: dict[str, Any], field: str) -> str:
@@ -1336,11 +1418,14 @@ def _build_media_mapping_diagnostic(
         "current_alt_present": 0,
         "suggested_alt_present": 0,
         "suggested_alt_missing": 0,
+        "effective_suggestion_present": 0,
+        "effective_suggestion_missing": 0,
         "cms_mapped_pages": len(mappings),
         "cms_media_items_seen": 0,
     }
     classification_counts: Counter[str] = Counter()
     blocker_counts: Counter[str] = Counter()
+    suggestion_source_counts: Counter[str] = Counter()
     page_type_counts: Counter[str] = Counter()
     example_hashes: dict[str, list[str]] = {}
 
@@ -1381,6 +1466,14 @@ def _build_media_mapping_diagnostic(
             elif img_src or media_id:
                 totals["unmatched_images"] += 1
 
+            effective_suggestion, suggestion_source = _effective_alt_suggestion(item, matched_media=matched_media)
+            if effective_suggestion:
+                totals["effective_suggestion_present"] += 1
+            else:
+                totals["effective_suggestion_missing"] += 1
+            if suggestion_source:
+                suggestion_source_counts[suggestion_source] += 1
+
             if page_type in _COMMERCE_PAGE_TYPES and not _is_likely_placeholder_media(img_src) and (img_src or media_id):
                 totals["product_image_candidates"] += 1
 
@@ -1403,8 +1496,9 @@ def _build_media_mapping_diagnostic(
         "latest_completed_job_id": latest_job_id,
         "read_only": True,
         "totals": totals,
-        "classification": _counter_items(classification_counts),
-        "top_reasons": _counter_items(blocker_counts, limit=10),
+        "classification": _labeled_counter_items(classification_counts, labels=_MEDIA_CLASSIFICATION_LABELS),
+        "top_reasons": _labeled_counter_items(blocker_counts, labels=_MEDIA_REASON_LABELS, limit=10),
+        "suggestion_sources": _labeled_counter_items(suggestion_source_counts, labels=_MEDIA_REASON_LABELS),
         "by_page_type": _counter_items(page_type_counts),
         "sample_image_hashes": example_hashes,
         "interpretation": [

@@ -387,7 +387,7 @@ export function DashboardActionDrawer({
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status={action.payload.manual_only ? "PROPOSED" : "APPROVED"} />
                   <span className="text-xs text-muted-foreground">
-                    {action.payload.manual_only ? "Manual update required" : "One-click publishing is available on supported CMSs"}
+                    {action.payload.manual_only ? "Needs review before publishing" : "Media target resolved; review before publishing"}
                   </span>
                 </div>
                 {action.payload.summary ? <p className="text-sm text-muted-foreground leading-relaxed">{action.payload.summary}</p> : null}
