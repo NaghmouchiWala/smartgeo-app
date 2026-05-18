@@ -203,10 +203,10 @@ function isProductSchemaReviewGroup(group: PrioritizedActionGroup) {
 function manualReviewGroupSummary(group: PrioritizedActionGroup, manualOnlyInGroup: number) {
   if (isProductSchemaReviewGroup(group)) {
     return {
-      label: "Review-only batch",
-      title: "Product schema previews are ready to check",
+      label: "Needs review",
+      title: "Product details are ready to check",
       detail:
-        "Review the verified fields and excluded fields before any future schema publishing flow. Nothing is published from this batch.",
+        "Check the trusted details and the details left out before enabling publishing for this type of change. Nothing is changed from this batch.",
       tone: "border-amber-200 bg-amber-50 text-amber-800",
     }
   }

@@ -35,7 +35,7 @@ function formatWriteTarget(value?: string | null) {
 function formatWritePolicyWarning(value?: string | null) {
   if (!value) return null
   if (/not explicitly classified/i.test(value) || /CMS write path/i.test(value)) {
-    return "Publishing is disabled for this recommendation until a supported safe publishing target is available."
+    return "This recommendation needs a supported publishing path before it can be applied safely."
   }
   return value
 }
@@ -50,23 +50,47 @@ function formatFieldModified(value?: string | null) {
 }
 
 const PRODUCT_SCHEMA_STATE_LABELS: Record<string, string> = {
-  ready_for_schema_review: "Ready for schema review",
-  needs_verified_product_data: "Needs verified product data",
-  existing_schema_incomplete: "Existing Product schema is incomplete",
-  preview_only_until_schema_publishing: "Preview only until schema publishing is enabled",
+  ready_for_schema_review: "Ready to review",
+  needs_verified_product_data: "Needs verified product details",
+  existing_schema_incomplete: "Product details look incomplete",
+  preview_only_until_schema_publishing: "Review only until publishing is supported",
 }
 
 const PRODUCT_SCHEMA_REASON_LABELS: Record<string, string> = {
   missing_visible_product_name: "Product name is not verified",
   missing_visible_price: "Price is not verified",
   missing_visible_currency: "Currency is not verified",
-  missing_offer: "Offer data is missing",
-  missing_product: "Product schema is missing",
-  manual_review_before_publish: "Manual review required before publishing",
+  missing_offer: "Price or availability details are missing",
+  missing_product: "Product details are missing from search markup",
+  manual_review_before_publish: "Review required before publishing",
   "Offer.price": "Price needs verification",
   "Offer.priceCurrency": "Currency needs verification",
   price: "Price needs verification",
   priceCurrency: "Currency needs verification",
+  availability: "Availability needs verification",
+  AggregateRating: "Ratings need trusted review data",
+  aggregateRating: "Ratings need trusted review data",
+  Review: "Reviews need trusted review data",
+  review: "Reviews need trusted review data",
+}
+
+const PRODUCT_SCHEMA_FIELD_LABELS: Record<string, string> = {
+  "Product.name": "Product name",
+  "Product.description": "Product description",
+  "Product.image": "Product image",
+  "Product.brand": "Brand",
+  "Offer.price": "Price",
+  "Offer.priceCurrency": "Currency",
+  "Offer.availability": "Availability",
+  AggregateRating: "Ratings",
+  aggregateRating: "Ratings",
+  Review: "Reviews",
+  review: "Reviews",
+}
+
+const PRODUCT_SCHEMA_EXCLUDED_REASON_LABELS: Record<string, string> = {
+  "Ratings are never inferred without trusted review data.": "Left out until trusted review data is available.",
+  "Reviews are never inferred without trusted review data.": "Left out until trusted review data is available.",
 }
 
 function formatProductSchemaReason(value?: string | null) {
@@ -84,6 +108,45 @@ function formatProductSchemaReason(value?: string | null) {
 function formatProductSchemaState(value?: string | null) {
   if (!value) return PRODUCT_SCHEMA_STATE_LABELS.preview_only_until_schema_publishing
   return PRODUCT_SCHEMA_STATE_LABELS[value] ?? formatProductSchemaReason(value) ?? PRODUCT_SCHEMA_STATE_LABELS.preview_only_until_schema_publishing
+}
+
+function formatProductSchemaSummary(value?: string | null) {
+  if (!value) return null
+  if (/Product\/Offer JSON-LD/i.test(value)) {
+    return "Review the product details against what shoppers can see on the page before publishing."
+  }
+  return value
+    .replace(/Product\/Offer JSON-LD/gi, "product details")
+    .replace(/JSON-LD/gi, "search markup")
+    .replace(/schema/gi, "search markup")
+}
+
+function formatProductSchemaField(value?: string | null) {
+  if (!value) return "Detail"
+  return (
+    PRODUCT_SCHEMA_FIELD_LABELS[value] ??
+    value
+      .replace(/^Product\./, "")
+      .replace(/^Offer\./, "")
+      .replaceAll("_", " ")
+      .replaceAll(".", " ")
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .toLowerCase()
+      .replace(/^\w/, (letter) => letter.toUpperCase())
+  )
+}
+
+function formatProductSchemaExcludedReason(value?: string | null) {
+  if (!value) return null
+  return (
+    PRODUCT_SCHEMA_EXCLUDED_REASON_LABELS[value] ??
+    value
+      .replaceAll("_", " ")
+      .replaceAll(".", " ")
+      .replace(/JSON-LD/gi, "search markup")
+      .replace(/schema/gi, "search markup")
+      .replace(/inferred/gi, "used")
+  )
 }
 
 export function DashboardActionDrawer({
@@ -397,10 +460,10 @@ export function DashboardActionDrawer({
                 </div>
                 {writeTargetLabel ? (
                   <p className="text-xs text-muted-foreground">
-                    Publishing target: {writeTargetLabel}
+                    Applies to: {writeTargetLabel}
                   </p>
                 ) : null}
-                {action.write_policy.applies_to_visible_content ? <p className="text-xs text-amber-700 dark:text-amber-300">This path may affect visible content, not only SEO fields.</p> : null}
+                {action.write_policy.applies_to_visible_content ? <p className="text-xs text-amber-700 dark:text-amber-300">This could change visible page content, not only SEO settings.</p> : null}
                 {writeWarningLabel ? (
                   <p className="text-xs text-muted-foreground">{writeWarningLabel}</p>
                 ) : null}
@@ -501,17 +564,17 @@ export function DashboardActionDrawer({
 
           {isProductSchemaRecommendation && action.payload ? (
             <div className="space-y-3">
-              <label className="text-sm font-medium text-muted-foreground uppercase">Product Schema Review</label>
+              <label className="text-sm font-medium text-muted-foreground uppercase">Product details check</label>
               <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status="PROPOSED" />
                   <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-800">
-                    Preview only
+                    Review only
                   </Badge>
                   <span className="text-xs text-muted-foreground">{productSchemaState}</span>
                 </div>
                 {action.payload.summary ? (
-                  <p className="text-sm text-muted-foreground leading-relaxed">{action.payload.summary}</p>
+                  <p className="text-sm text-muted-foreground leading-relaxed">{formatProductSchemaSummary(action.payload.summary)}</p>
                 ) : null}
                 {productSchemaFacts.length > 0 ? (
                   <div className="grid grid-cols-3 gap-2">
@@ -527,11 +590,11 @@ export function DashboardActionDrawer({
                 ) : null}
                 {productSchemaIncludedFields.length > 0 ? (
                   <div className="rounded-md border border-border bg-background p-2">
-                    <p className="text-[10px] font-medium uppercase text-muted-foreground">Included in preview</p>
+                    <p className="text-[10px] font-medium uppercase text-muted-foreground">Used in this check</p>
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {productSchemaIncludedFields.map((field) => (
                         <Badge key={field} variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200">
-                          {field}
+                          {formatProductSchemaField(field)}
                         </Badge>
                       ))}
                     </div>
@@ -549,12 +612,12 @@ export function DashboardActionDrawer({
                 ) : null}
                 {productSchemaExcludedFields.length > 0 ? (
                   <div className="rounded-md border border-border bg-background p-2">
-                    <p className="text-[10px] font-medium uppercase text-muted-foreground">Not included without stronger evidence</p>
+                    <p className="text-[10px] font-medium uppercase text-muted-foreground">Left out until verified</p>
                     <div className="mt-2 space-y-1.5">
                       {productSchemaExcludedFields.slice(0, 8).map((item) => (
                         <div key={`${item.field ?? "field"}-${item.reason ?? ""}`} className="text-xs text-muted-foreground">
-                          <span className="font-medium text-foreground">{item.field ?? "Field"}</span>
-                          {item.reason ? <span> - {item.reason}</span> : null}
+                          <span className="font-medium text-foreground">{formatProductSchemaField(item.field)}</span>
+                          {item.reason ? <span> - {formatProductSchemaExcludedReason(item.reason)}</span> : null}
                         </div>
                       ))}
                       {productSchemaExcludedFields.length > 8 ? (
@@ -565,14 +628,16 @@ export function DashboardActionDrawer({
                     </div>
                   </div>
                 ) : null}
-                <div className="space-y-2">
-                  <p className="text-xs font-medium uppercase text-muted-foreground">Structured data preview</p>
-                  <pre className="max-h-72 overflow-auto rounded-md border border-border bg-background p-3 text-xs leading-relaxed text-green-700 dark:text-green-400">
+                <details className="rounded-md border border-border bg-background p-2">
+                  <summary className="cursor-pointer text-xs font-medium uppercase text-muted-foreground">
+                    Search markup preview
+                  </summary>
+                  <pre className="mt-2 max-h-72 overflow-auto rounded-md border border-border bg-muted/20 p-3 text-xs leading-relaxed text-green-700 dark:text-green-400">
                     {JSON.stringify(productSchemaJsonLd, null, 2)}
                   </pre>
-                </div>
+                </details>
                 <p className="text-xs text-amber-800">
-                  Nothing is published from this preview. It shows which product facts are trusted and which fields stay out until stronger evidence exists.
+                  Nothing is changed from this screen. It only shows which product details are trusted and which details need review.
                 </p>
               </div>
             </div>
