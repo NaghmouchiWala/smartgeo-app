@@ -18,7 +18,7 @@ export const ACTION_TYPE_LABELS: Record<string, string> = {
   UPDATE_CONTENT_FRESHNESS: "Refresh content",
   ADD_AUTHOR_EXPERTISE: "Add author expertise",
   CRAWL_ACCESS_BLOCKER: "Fix crawl access",
-  PRODUCT_SCHEMA_QUALITY: "Improve product details for search",
+  PRODUCT_SCHEMA_QUALITY: "Improve Product Schema",
   INTERNAL_LINKING_OPPORTUNITY: "Improve internal linking",
   CATEGORY_BUSINESS_CONTENT_GAP: "Improve category content",
   AI_BOT_ACCESS_POLICY: "Review AI bot access",

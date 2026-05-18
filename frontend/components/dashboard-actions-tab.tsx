@@ -204,9 +204,9 @@ function manualReviewGroupSummary(group: PrioritizedActionGroup, manualOnlyInGro
   if (isProductSchemaReviewGroup(group)) {
     return {
       label: "Needs review",
-      title: "Product details are ready to check",
+      title: "Product Schema needs review",
       detail:
-        "Check the trusted details and the details left out before enabling publishing for this type of change. Nothing is changed from this batch.",
+        "Review the trusted product details before publishing Product Schema. Nothing is changed from this batch.",
       tone: "border-amber-200 bg-amber-50 text-amber-800",
     }
   }

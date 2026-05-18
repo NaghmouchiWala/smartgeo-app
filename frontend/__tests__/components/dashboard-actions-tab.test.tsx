@@ -408,8 +408,8 @@ describe("DashboardActionsTab", () => {
     render(<DashboardActionsTab projectId="project-1" refreshTrigger={0} onBatchApprove={vi.fn()} />)
 
     expect(await screen.findByText("Needs review")).toBeInTheDocument()
-    expect(screen.getByText("Product details are ready to check")).toBeInTheDocument()
-    expect(screen.getByText(/516 Improve product details for search/i)).toBeInTheDocument()
+    expect(screen.getByText("Product Schema needs review")).toBeInTheDocument()
+    expect(screen.getByText(/516 Improve Product Schema/i)).toBeInTheDocument()
     expect(screen.queryByText("No items pending review")).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /approve/i })).not.toBeInTheDocument()
   })

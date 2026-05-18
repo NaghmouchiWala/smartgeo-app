@@ -51,9 +51,9 @@ function formatFieldModified(value?: string | null) {
 
 const PRODUCT_SCHEMA_STATE_LABELS: Record<string, string> = {
   ready_for_schema_review: "Ready to review",
-  needs_verified_product_data: "Needs verified product details",
-  existing_schema_incomplete: "Product details look incomplete",
-  preview_only_until_schema_publishing: "Review only until publishing is supported",
+  needs_verified_product_data: "Needs verified product data",
+  existing_schema_incomplete: "Product Schema looks incomplete",
+  preview_only_until_schema_publishing: "Review only until Product Schema publishing is supported",
 }
 
 const PRODUCT_SCHEMA_REASON_LABELS: Record<string, string> = {
@@ -61,7 +61,7 @@ const PRODUCT_SCHEMA_REASON_LABELS: Record<string, string> = {
   missing_visible_price: "Price is not verified",
   missing_visible_currency: "Currency is not verified",
   missing_offer: "Price or availability details are missing",
-  missing_product: "Product details are missing from search markup",
+  missing_product: "Product Schema is missing",
   manual_review_before_publish: "Review required before publishing",
   "Offer.price": "Price needs verification",
   "Offer.priceCurrency": "Currency needs verification",
@@ -113,12 +113,11 @@ function formatProductSchemaState(value?: string | null) {
 function formatProductSchemaSummary(value?: string | null) {
   if (!value) return null
   if (/Product\/Offer JSON-LD/i.test(value)) {
-    return "Review the product details against what shoppers can see on the page before publishing."
+    return "Review Product Schema against the details shoppers can see before publishing."
   }
   return value
-    .replace(/Product\/Offer JSON-LD/gi, "product details")
-    .replace(/JSON-LD/gi, "search markup")
-    .replace(/schema/gi, "search markup")
+    .replace(/Product\/Offer JSON-LD/gi, "Product Schema")
+    .replace(/schema/gi, "Product Schema")
 }
 
 function formatProductSchemaField(value?: string | null) {
@@ -564,7 +563,7 @@ export function DashboardActionDrawer({
 
           {isProductSchemaRecommendation && action.payload ? (
             <div className="space-y-3">
-              <label className="text-sm font-medium text-muted-foreground uppercase">Product details check</label>
+              <label className="text-sm font-medium text-muted-foreground uppercase">Product Schema review</label>
               <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status="PROPOSED" />
@@ -630,14 +629,14 @@ export function DashboardActionDrawer({
                 ) : null}
                 <details className="rounded-md border border-border bg-background p-2">
                   <summary className="cursor-pointer text-xs font-medium uppercase text-muted-foreground">
-                    Search markup preview
+                    Product Schema preview
                   </summary>
                   <pre className="mt-2 max-h-72 overflow-auto rounded-md border border-border bg-muted/20 p-3 text-xs leading-relaxed text-green-700 dark:text-green-400">
                     {JSON.stringify(productSchemaJsonLd, null, 2)}
                   </pre>
                 </details>
                 <p className="text-xs text-amber-800">
-                  Nothing is changed from this screen. It only shows which product details are trusted and which details need review.
+                  Nothing is changed here. Review which product details are trusted before publishing Product Schema.
                 </p>
               </div>
             </div>
