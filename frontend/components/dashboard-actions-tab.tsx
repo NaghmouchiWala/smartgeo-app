@@ -50,6 +50,21 @@ const GROUPED_ITEMS_PER_GROUP = 50
 type GroupMode = Exclude<PrioritizedActionGroupBy, "type">
 type BulkActionKind = "approve" | "reject"
 type BulkConfirmState = { kind: BulkActionKind; group: PrioritizedActionGroup } | null
+type DiagnosticCounterItem = { key: string; label?: string; count: number }
+type ProductSchemaDiagnostic = {
+  read_only?: boolean
+  totals?: {
+    actions?: number
+    previews_with_jsonld?: number
+    offer_ready?: number
+    preview_only?: number
+    publishable?: number
+  }
+  states?: DiagnosticCounterItem[]
+  top_reasons?: DiagnosticCounterItem[]
+  included_fields?: DiagnosticCounterItem[]
+  excluded_fields?: DiagnosticCounterItem[]
+}
 
 type StatusFilter = (typeof STATUS_TABS)[number]["value"]
 
@@ -219,6 +234,106 @@ function manualReviewGroupSummary(group: PrioritizedActionGroup, manualOnlyInGro
   }
 }
 
+function counterValue(items: DiagnosticCounterItem[] | undefined, key: string) {
+  return items?.find((item) => item.key === key)?.count ?? 0
+}
+
+function ProductSchemaReviewPanel({
+  diagnostic,
+  focused,
+  onFocus,
+  onClearFocus,
+}: {
+  diagnostic: ProductSchemaDiagnostic
+  focused: boolean
+  onFocus: () => void
+  onClearFocus: () => void
+}) {
+  const totals = diagnostic.totals || {}
+  const actionCount = totals.actions ?? 0
+  if (actionCount <= 0) return null
+
+  const readyCount = counterValue(diagnostic.states, "ready_for_schema_review")
+  const needsDataCount = counterValue(diagnostic.states, "needs_verified_product_data")
+  const topIncluded = (diagnostic.included_fields || []).slice(0, 4)
+  const topExcluded = (diagnostic.excluded_fields || []).slice(0, 4)
+
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-4">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-base font-semibold text-foreground">Product Schema review</h3>
+            <Badge variant="outline" className="border-amber-200 bg-background text-amber-800">
+              Read-only
+            </Badge>
+            <Badge variant="outline" className="border-slate-200 bg-background text-slate-700">
+              Nothing published
+            </Badge>
+          </div>
+          <p className="max-w-3xl text-sm text-muted-foreground">
+            Product Schema previews are prepared from verified product facts. Review included and excluded fields here;
+            publishing Product Schema remains disabled until a dedicated schema publishing flow exists.
+          </p>
+        </div>
+        <Button variant={focused ? "secondary" : "outline"} size="sm" onClick={focused ? onClearFocus : onFocus}>
+          {focused ? "Show all recommendations" : "Show Product Schema previews"}
+        </Button>
+      </div>
+
+      <div className="mt-4 grid gap-3 md:grid-cols-4">
+        <div className="rounded-md border border-amber-100 bg-background p-3">
+          <p className="text-xs text-muted-foreground">Previews</p>
+          <p className="mt-1 font-data text-2xl font-semibold tabular-nums">{actionCount.toLocaleString()}</p>
+        </div>
+        <div className="rounded-md border border-amber-100 bg-background p-3">
+          <p className="text-xs text-muted-foreground">Ready to check</p>
+          <p className="mt-1 font-data text-2xl font-semibold tabular-nums">{readyCount.toLocaleString()}</p>
+        </div>
+        <div className="rounded-md border border-amber-100 bg-background p-3">
+          <p className="text-xs text-muted-foreground">Offer data included</p>
+          <p className="mt-1 font-data text-2xl font-semibold tabular-nums">{(totals.offer_ready ?? 0).toLocaleString()}</p>
+        </div>
+        <div className="rounded-md border border-amber-100 bg-background p-3">
+          <p className="text-xs text-muted-foreground">Needs more product data</p>
+          <p className="mt-1 font-data text-2xl font-semibold tabular-nums">{needsDataCount.toLocaleString()}</p>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-3 lg:grid-cols-2">
+        <div className="rounded-md border border-border bg-background p-3">
+          <p className="text-xs font-medium uppercase text-muted-foreground">Most common included fields</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {topIncluded.length > 0 ? (
+              topIncluded.map((item) => (
+                <Badge key={item.key} variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200">
+                  {item.key} - {item.count}
+                </Badge>
+              ))
+            ) : (
+              <span className="text-xs text-muted-foreground">No verified fields yet</span>
+            )}
+          </div>
+        </div>
+        <div className="rounded-md border border-border bg-background p-3">
+          <p className="text-xs font-medium uppercase text-muted-foreground">Kept out until verified</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {topExcluded.length > 0 ? (
+              topExcluded.map((item) => (
+                <Badge key={item.key} variant="outline" className="bg-slate-50 text-slate-700 border-slate-200">
+                  {item.key} - {item.count}
+                </Badge>
+              ))
+            ) : (
+              <span className="text-xs text-muted-foreground">No excluded fields reported</span>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function PaginationControls({
   currentPage,
   safePage,
@@ -317,6 +432,8 @@ export function DashboardActionsTab({
   const [scanScope] = useState<PrioritizedActionScanScope>("latest_completed")
   const [latestCompletedJobId, setLatestCompletedJobId] = useState<string | null>(null)
   const [actionGroups, setActionGroups] = useState<PrioritizedActionGroup[]>([])
+  const [schemaFocus, setSchemaFocus] = useState(false)
+  const [schemaDiagnostic, setSchemaDiagnostic] = useState<ProductSchemaDiagnostic | null>(null)
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -327,7 +444,23 @@ export function DashboardActionsTab({
 
   useEffect(() => {
     setCurrentPage(1)
-  }, [statusFilter, debouncedSearchQuery, sortField, sortAsc, viewMode, groupMode])
+  }, [statusFilter, debouncedSearchQuery, sortField, sortAsc, viewMode, groupMode, schemaFocus])
+
+  useEffect(() => {
+    let cancelled = false
+
+    const loadSchemaDiagnostic = async () => {
+      const res = await fetchJSON<ProductSchemaDiagnostic>(`/projects/${projectId}/observability/product-schema`)
+      if (cancelled) return
+      setSchemaDiagnostic(res.error ? null : res.data ?? null)
+    }
+
+    void loadSchemaDiagnostic()
+
+    return () => {
+      cancelled = true
+    }
+  }, [projectId, refreshTrigger])
 
   useEffect(() => {
     const loadActions = async () => {
@@ -335,12 +468,15 @@ export function DashboardActionsTab({
         setLoading(true)
         setError(null)
         const serverStatus = statusFilter === "ALL" ? "ALL" : statusFilter
-        const requestParams = {
+        const requestParams: Record<string, string | number | boolean> = {
           status: serverStatus,
           search: debouncedSearchQuery,
           sort_by: sortField,
           sort_dir: sortAsc ? "asc" : "desc",
           scan_scope: scanScope,
+        }
+        if (schemaFocus) {
+          requestParams.action_type = "PRODUCT_SCHEMA_QUALITY"
         }
         const fetchPage = async (limit: number, offset: number) =>
           fetchJSON<PrioritizedActionsResponse>(`/projects/${projectId}/actions/prioritized`, {
@@ -387,7 +523,7 @@ export function DashboardActionsTab({
     }
 
     void loadActions()
-  }, [projectId, statusFilter, refreshTrigger, currentPage, debouncedSearchQuery, sortField, sortAsc, scanScope, viewMode, groupMode])
+  }, [projectId, statusFilter, refreshTrigger, currentPage, debouncedSearchQuery, sortField, sortAsc, scanScope, viewMode, groupMode, schemaFocus])
 
   const activeStatusLabel = useMemo(
     () => STATUS_TABS.find((tab) => tab.value === statusFilter)?.label ?? statusFilter,
@@ -556,6 +692,21 @@ export function DashboardActionsTab({
         </div>
       ) : null}
 
+      {schemaDiagnostic ? (
+        <ProductSchemaReviewPanel
+          diagnostic={schemaDiagnostic}
+          focused={schemaFocus}
+          onFocus={() => {
+            setSchemaFocus(true)
+            setViewMode("list")
+            setStatusFilter("ALL")
+            setSearchQuery("")
+            setDebouncedSearchQuery("")
+          }}
+          onClearFocus={() => setSchemaFocus(false)}
+        />
+      ) : null}
+
       {/* Bulk-review safety banner */}
       {proposedCount > 0 && onBatchApprove && viewMode === "grouped" && (
         <div className="flex items-center justify-between rounded-lg border border-primary/20 bg-primary/5 px-4 py-3">
@@ -575,6 +726,7 @@ export function DashboardActionsTab({
             <span className="font-data tabular-nums">{totalFromServer || filteredActions.length}</span>{" "}
             recommendation{(totalFromServer || filteredActions.length) !== 1 ? "s" : ""}{" "}
             {statusFilter !== "ALL" ? `(${activeStatusLabel.toLowerCase()})` : ""}
+            {schemaFocus ? " - Product Schema only" : ""}
             {viewMode === "grouped" && groupedActions.length > 0 && (
               <> &middot; {groupedActions.length} {groupingLabel}{groupedActions.length !== 1 ? "s" : ""}</>
             )}

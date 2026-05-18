@@ -516,6 +516,83 @@ def test_build_prioritized_action_groups_payload_uses_exact_counts_and_bounded_i
     assert action_type_calls == [None]
 
 
+def test_build_prioritized_action_groups_payload_filters_previews_by_action_type(monkeypatch):
+    class _FakeCursor:
+        def __init__(self, docs):
+            self._docs = list(docs)
+
+        def sort(self, *_args, **_kwargs):
+            return self
+
+        def limit(self, value):
+            self._docs = self._docs[:value]
+            return self
+
+        def __iter__(self):
+            return iter(self._docs)
+
+    class _FakeCollection:
+        def count_documents(self, query):
+            assert query["type"] == "PRODUCT_SCHEMA_QUALITY"
+            return 1
+
+        def aggregate(self, pipeline):
+            assert pipeline[0]["$match"]["type"] == "PRODUCT_SCHEMA_QUALITY"
+            return [{"_id": "structured_data_quality", "total": 1, "proposed_count": 1}]
+
+        def find(self, query, _projection=None):
+            assert query["type"] == "PRODUCT_SCHEMA_QUALITY"
+            return _FakeCursor([{"_id": "schema-1"}])
+
+    build_query_calls: list[str | None] = []
+    priority_calls: list[dict] = []
+
+    def _fake_build_prioritized_query(**kwargs):
+        build_query_calls.append(kwargs["action_type"])
+        return (
+            {"project_id": kwargs["project_id"], "type": kwargs["action_type"]},
+            {"id": "job-1", "finished_at": "2026-04-18T00:00:00Z"},
+        )
+
+    def _fake_list_actions_with_priority(**kwargs):
+        priority_calls.append(kwargs)
+        assert kwargs["action_type"] == "PRODUCT_SCHEMA_QUALITY"
+        return (
+            [
+                {
+                    "id": "schema-1",
+                    "type": "PRODUCT_SCHEMA_QUALITY",
+                    "status": "PROPOSED",
+                    "business_context": {"outcome": "structured_data_quality"},
+                    "priority_score": 95,
+                    "updated_at": "2026-04-18T00:00:00Z",
+                }
+            ],
+            1,
+            {"scan_scope": "latest_completed"},
+        )
+
+    monkeypatch.setattr("app.services.actions._col", lambda db=None: _FakeCollection())
+    monkeypatch.setattr("app.services.actions._build_prioritized_query", _fake_build_prioritized_query)
+    monkeypatch.setattr("app.services.actions.list_actions_with_priority", _fake_list_actions_with_priority)
+
+    payload = build_prioritized_action_groups_payload(
+        project_id="project-1",
+        status="ALL",
+        action_type="PRODUCT_SCHEMA_QUALITY",
+        scan_scope="latest_completed",
+        group_by="business_outcome",
+    )
+
+    assert build_query_calls == ["PRODUCT_SCHEMA_QUALITY"]
+    assert len(priority_calls) == 1
+    assert payload["total"] == 1
+    assert payload["group_by"] == "business_outcome"
+    assert payload["groups"][0]["type"] == "structured_data_quality"
+    assert payload["groups"][0]["items"][0]["type"] == "PRODUCT_SCHEMA_QUALITY"
+    assert payload["groups"][0]["proposed_action_ids"] == ["schema-1"]
+
+
 def test_build_prioritized_action_groups_payload_groups_legacy_actions_under_template_impact(monkeypatch):
     class _FakeCursor:
         def __init__(self, docs):
