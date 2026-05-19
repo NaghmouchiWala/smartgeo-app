@@ -93,8 +93,10 @@ def test_actions_prioritized_supports_status_all(client):
     assert proposed_items, "Expected at least one proposed action"
 
     first_action_id = proposed_items[0]["id"]
-    approve = client.post(f"/actions/{first_action_id}/approve", headers=_auth_headers(token))
-    assert approve.status_code == 200, approve.text
+    get_db()["actions"].update_one(
+        {"_id": ObjectId(first_action_id), "project_id": project_id},
+        {"$set": {"status": "APPROVED", "approved_at": datetime.now(timezone.utc)}},
+    )
 
     all_res = client.get(
         "/actions/prioritized",

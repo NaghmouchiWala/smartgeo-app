@@ -19,7 +19,9 @@ def _action(**overrides):
         "status": "PROPOSED",
         "quality_gate": {"visible": True, "payload_safe": True, "publish_eligible": True},
         "write_policy": {"mode": "auto_safe", "safe": True},
-        "payload": {"proposed": "A clear buyer-facing meta description for this page."},
+        "payload": {
+            "proposed": "A clear buyer-facing search summary with useful details for customers choosing this page."
+        },
     }
     base.update(overrides)
     return base

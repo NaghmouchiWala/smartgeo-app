@@ -75,23 +75,47 @@ class TestApproveActionGuard:
 
     def test_approve_proposed_action_succeeds(self):
         pid = str(ObjectId())
-        aid = _insert_action(project_id=pid, status=STATUS_PROPOSED)
+        aid = _insert_action(
+            project_id=pid,
+            status=STATUS_PROPOSED,
+            action_type="UPDATE_META_DESCRIPTION",
+            extra={
+                "payload": {
+                    "current": "",
+                    "proposed": "A clear meta description that is specific enough to review before publishing.",
+                },
+                "write_policy": {"mode": "auto_safe", "safe": True},
+                "needs_reaudit": False,
+            },
+        )
         result = approve_action(aid)
         assert result is not None
         assert result["status"] == STATUS_APPROVED
 
-    def test_approve_rejected_action_succeeds(self):
+    def test_approve_rejected_action_is_noop(self):
         pid = str(ObjectId())
-        aid = _insert_action(project_id=pid, status=STATUS_REJECTED)
+        aid = _insert_action(
+            project_id=pid,
+            status=STATUS_REJECTED,
+            action_type="UPDATE_META_DESCRIPTION",
+            extra={
+                "payload": {
+                    "current": "",
+                    "proposed": "A clear meta description that is specific enough to review before publishing.",
+                },
+                "write_policy": {"mode": "auto_safe", "safe": True},
+                "needs_reaudit": False,
+            },
+        )
         get_db()["actions"].update_one(
             {"_id": ObjectId(aid)},
             {"$set": {"rejected_at": datetime.now(timezone.utc), "rejection_reason": "too risky"}},
         )
         result = approve_action(aid)
         assert result is not None
-        assert result["status"] == STATUS_APPROVED
-        assert not result.get("rejected_at")
-        assert not result.get("rejection_reason")
+        assert result["status"] == STATUS_REJECTED
+        assert result.get("rejected_at")
+        assert result.get("rejection_reason") == "too risky"
 
     def test_approve_applied_action_is_noop(self):
         """APPLIED actions must NOT be re-approved (would allow re-execution)."""
@@ -119,6 +143,8 @@ class TestApproveActionGuard:
                 "automation_level": "manual_only",
                 "business_context": {"action_plan": {"automation_level": "manual_only"}},
                 "quality_gate": {"visible": True, "payload_safe": True},
+                "write_policy": {"mode": "manual_review", "safe": False},
+                "needs_reaudit": False,
             },
         )
         result = approve_action(aid)
@@ -127,7 +153,19 @@ class TestApproveActionGuard:
 
     def test_batch_approve_skips_manual_only_actions(self):
         pid = str(ObjectId())
-        safe_id = _insert_action(project_id=pid, status=STATUS_PROPOSED)
+        safe_id = _insert_action(
+            project_id=pid,
+            status=STATUS_PROPOSED,
+            action_type="UPDATE_META_DESCRIPTION",
+            extra={
+                "payload": {
+                    "current": "",
+                    "proposed": "A clear meta description that is specific enough to review before publishing.",
+                },
+                "write_policy": {"mode": "auto_safe", "safe": True},
+                "needs_reaudit": False,
+            },
+        )
         manual_id = _insert_action(
             project_id=pid,
             status=STATUS_PROPOSED,
@@ -137,6 +175,8 @@ class TestApproveActionGuard:
                 "automation_level": "manual_only",
                 "business_context": {"action_plan": {"automation_level": "manual_only"}},
                 "quality_gate": {"visible": True, "payload_safe": True},
+                "write_policy": {"mode": "manual_review", "safe": False},
+                "needs_reaudit": False,
             },
         )
 

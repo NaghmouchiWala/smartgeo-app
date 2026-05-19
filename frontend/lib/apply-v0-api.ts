@@ -1,5 +1,5 @@
 import { fetchJSON } from "./api-client"
-import type { DryRunResult } from "./executions-api"
+import type { DryRunResult, ExecutionResult } from "./executions-api"
 
 export interface ApplyV0Candidate {
   action_id: string
@@ -137,6 +137,15 @@ export interface ApplyV0ApprovalResponse {
   guardrails: string[]
 }
 
+export interface ApplyV0RemoveApprovalResponse {
+  project_id: string
+  removed: number
+  skipped: number
+  max_batch: number
+  results: ApplyV0ApprovalResult[]
+  guardrails: string[]
+}
+
 export async function getApplyV0Candidates(projectId: string, limit = 5): Promise<ApplyV0Report> {
   const res = await fetchJSON<ApplyV0Report>(`/projects/${projectId}/observability/apply-v0-candidates`, {
     limit,
@@ -163,12 +172,45 @@ export async function approveApplyV0DryRun(
   return res.data
 }
 
+export async function removeApplyV0DryRunApproval(
+  projectId: string,
+  actionIds: string[],
+): Promise<ApplyV0RemoveApprovalResponse> {
+  const res = await fetchJSON<ApplyV0RemoveApprovalResponse>(
+    `/projects/${projectId}/executions/apply-v0/remove-dry-run-approval`,
+    undefined,
+    {
+      method: "POST",
+      body: { action_ids: actionIds },
+    },
+  )
+  if (res.error) throw new Error(res.error)
+  if (!res.data) throw new Error("No approval removal response returned")
+  return res.data
+}
+
 export async function dryRunApplyV0(
   projectId: string,
   actionIds: string[],
 ): Promise<{ results: DryRunResult[]; guardrails?: string[] }> {
   const res = await fetchJSON<{ results: DryRunResult[]; guardrails?: string[] }>(
     `/projects/${projectId}/executions/apply-v0/dry-run`,
+    undefined,
+    {
+      method: "POST",
+      body: { action_ids: actionIds },
+    },
+  )
+  if (res.error) throw new Error(res.error)
+  return res.data || { results: [] }
+}
+
+export async function applyApplyV0(
+  projectId: string,
+  actionIds: string[],
+): Promise<{ results: ExecutionResult[]; guardrails?: string[] }> {
+  const res = await fetchJSON<{ results: ExecutionResult[]; guardrails?: string[] }>(
+    `/projects/${projectId}/executions/apply-v0/apply`,
     undefined,
     {
       method: "POST",

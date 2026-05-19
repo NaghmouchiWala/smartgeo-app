@@ -15,6 +15,7 @@ from app.services.utils import stable_json, validate_object_id
 
 COLLECTION_APPLY_V0_APPROVALS = "apply_v0_dry_run_approvals"
 APPLY_V0_APPROVAL_STATUS_ACTIVE = "APPROVED_FOR_DRY_RUN"
+APPLY_V0_APPROVAL_STATUS_REMOVED = "APPROVAL_REMOVED"
 APPLY_V0_APPROVAL_PURPOSE = "dry_run"
 APPLY_V0_MAX_DRY_RUN_BATCH = 3
 APPLY_V0_SUPPORTED_ACTION_TYPES = {"UPDATE_META_DESCRIPTION"}
@@ -115,7 +116,43 @@ def strong_apply_v0_text_suggestion(value: Any, *, action_type: str) -> bool:
     if action_type == "UPDATE_TITLE":
         return 10 <= len(text) <= 75
     if action_type == "UPDATE_META_DESCRIPTION":
-        return 40 <= len(text) <= 180
+        if not 40 <= len(text) <= 180:
+            return False
+        words = re.findall(r"[^\W\d_][\w'-]*", text, re.UNICODE)
+        if len(words) < 12:
+            return False
+        lower = text.lower()
+        if re.search(r"\s[-–—]\s*t?discount\s*$", lower) and not re.search(r"[,.!?;:]", text):
+            return False
+        commerce_context_markers = {
+            "acheter",
+            "choisir",
+            "comparez",
+            "consultez",
+            "decouvrez",
+            "découvrez",
+            "disponibilite",
+            "disponibilité",
+            "informations",
+            "details",
+            "détails",
+            "livraison",
+            "prix",
+            "qualite",
+            "qualité",
+            "search",
+            "selection",
+            "sélection",
+            "shop",
+            "summary",
+            "tunis",
+            "tunisie",
+            "verifiez",
+            "vérifiez",
+        }
+        if not any(marker in lower for marker in commerce_context_markers):
+            return False
+        return True
     return bool(text)
 
 
@@ -196,6 +233,63 @@ def approved_apply_v0_action_ids(project_id: str, *, db: Database | None = None)
             {"_id": 0, "action_id": 1},
         )
         if str(item.get("action_id") or "")
+    }
+
+
+def remove_apply_v0_dry_run_approval(
+    *,
+    project_id: str,
+    action_ids: list[str],
+    user_id: str,
+    db: Database | None = None,
+) -> dict[str, Any]:
+    validate_object_id(project_id, "project_id")
+    cleaned_ids: list[str] = []
+    for action_id in action_ids:
+        cleaned = str(action_id or "").strip()
+        validate_object_id(cleaned, "action_id")
+        if cleaned not in cleaned_ids:
+            cleaned_ids.append(cleaned)
+    if not cleaned_ids or len(cleaned_ids) > APPLY_V0_MAX_DRY_RUN_BATCH:
+        raise ValueError(f"Select 1..{APPLY_V0_MAX_DRY_RUN_BATCH} preview approvals to remove.")
+
+    database = _get_db(db)
+    now = _now()
+    results: list[dict[str, Any]] = []
+    for action_id in cleaned_ids:
+        result = database[COLLECTION_APPLY_V0_APPROVALS].update_one(
+            {
+                "project_id": project_id,
+                "action_id": action_id,
+                "purpose": APPLY_V0_APPROVAL_PURPOSE,
+                "status": APPLY_V0_APPROVAL_STATUS_ACTIVE,
+            },
+            {
+                "$set": {
+                    "status": APPLY_V0_APPROVAL_STATUS_REMOVED,
+                    "removed_by": user_id,
+                    "removed_at": now,
+                    "updated_at": now,
+                },
+            },
+        )
+        if result.modified_count:
+            results.append({"action_id": action_id, "status": APPLY_V0_APPROVAL_STATUS_REMOVED})
+        else:
+            results.append({"action_id": action_id, "status": "SKIPPED", "reason": "approval_not_active"})
+
+    removed_count = sum(1 for item in results if item["status"] == APPLY_V0_APPROVAL_STATUS_REMOVED)
+    return {
+        "project_id": project_id,
+        "removed": removed_count,
+        "skipped": len(results) - removed_count,
+        "max_batch": APPLY_V0_MAX_DRY_RUN_BATCH,
+        "results": results,
+        "guardrails": [
+            "Removing approval only cancels the preview approval.",
+            "No WordPress content is changed.",
+            "The recommendation can be approved again later if it still passes the checks.",
+        ],
     }
 
 

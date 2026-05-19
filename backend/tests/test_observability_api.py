@@ -455,7 +455,10 @@ def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
                 "page_type": "article",
                 "type": "UPDATE_META_DESCRIPTION",
                 "status": "PROPOSED",
-                "payload": {"current": "", "proposed": "A concise private page summary for search results."},
+                "payload": {
+                    "current": "",
+                    "proposed": "A concise private page search summary with useful details for customers choosing this service.",
+                },
                 "quality_gate": {"visible": True, "publish_eligible": True, "payload_safe": True},
                 "business_context": {"outcome": "seo_clicks"},
                 "priority_score": 88,
@@ -468,7 +471,10 @@ def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
                 "page_type": "product",
                 "type": "UPDATE_META_DESCRIPTION",
                 "status": "PROPOSED",
-                "payload": {"current": "", "proposed": "A concise product summary for search results."},
+                "payload": {
+                    "current": "",
+                    "proposed": "A concise product search summary with useful details for customers choosing this item.",
+                },
                 "quality_gate": {"visible": True, "publish_eligible": True, "payload_safe": True},
                 "business_context": {"outcome": "seo_clicks"},
                 "priority_score": 55,

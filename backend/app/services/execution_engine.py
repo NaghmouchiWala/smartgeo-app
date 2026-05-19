@@ -401,6 +401,20 @@ class ExecutionEngine:
         )
         return _with_id(doc)
 
+    def _find_apply_v0_preview_for_action(self, action_id: str, approval_id: str) -> dict[str, Any] | None:
+        doc = self._col_executions().find_one(
+            {
+                "project_id": self.project_id,
+                "action_id": action_id,
+                "status": STATUS_DRY_RUN_OK,
+                "dry_run": True,
+                "approval_scope": "apply_v0_dry_run",
+                "dry_run_approval_id": approval_id,
+            },
+            sort=[("updated_at", DESCENDING), ("created_at", DESCENDING)],
+        )
+        return _with_id(doc)
+
     def faq_companion_support_error(self) -> str | None:
         return self._faq_companion_support_error()
 
@@ -1094,9 +1108,9 @@ class ExecutionEngine:
         """Preview the first controlled publish test without normal approval.
 
         This path is intentionally narrower than ``dry_run``. It accepts only
-        explicit Apply/Publish V0 dry-run approvals for low-risk title, meta
-        description, and media alt text candidates. Real apply still requires
-        a separate confirmation and is not reachable from this method.
+        explicit Apply/Publish V0 dry-run approvals for low-risk meta
+        description candidates. Real apply still requires a separate
+        confirmation and is not reachable from this method.
         """
         if not action_ids or len(action_ids) > APPLY_V0_MAX_DRY_RUN_BATCH:
             raise ValueError(f"action_ids must contain 1..{APPLY_V0_MAX_DRY_RUN_BATCH} IDs")
@@ -1405,6 +1419,400 @@ class ExecutionEngine:
                 "This endpoint previews the approved changes only.",
                 "No CMS content is changed.",
                 "Real publish still requires a separate confirmation.",
+            ],
+        }
+
+    async def execute_apply_v0(self, action_ids: list[str]) -> dict[str, Any]:
+        """Publish the first controlled V0 batch after a successful preview.
+
+        This is intentionally narrower than ``execute``. It only publishes
+        meta descriptions through the SmartGEO Companion SEO field, and only
+        when the same candidate was approved and previewed successfully first.
+        """
+        if not action_ids or len(action_ids) > APPLY_V0_MAX_DRY_RUN_BATCH:
+            raise ValueError(f"action_ids must contain 1..{APPLY_V0_MAX_DRY_RUN_BATCH} IDs")
+
+        results: list[dict[str, Any]] = []
+        for action_id in action_ids:
+            inserted_execution_id: str | None = None
+            remote_apply_succeeded = False
+            execution_key = ""
+            mapping: dict[str, Any] | None = None
+            policy: dict[str, Any] | None = None
+            try:
+                action = self._fetch_action_for_project(action_id)
+            except ValueError as exc:
+                results.append({"action_id": action_id, "status": RESULT_ERROR, "error": str(exc)})
+                continue
+
+            if not action:
+                results.append({"action_id": action_id, "status": RESULT_ERROR, "error": "Action not found"})
+                continue
+
+            action_id_str = str(action["id"])
+            action_type = str(action.get("type") or "")
+            field = _action_to_field_for_apply(action_type)
+            proposed_value = _extract_proposed_value(action)
+            execution_key = self._compute_execution_key(
+                action_id=action_id_str,
+                field=field or "unsupported",
+                proposed_value=proposed_value,
+                purpose="apply_v0_execute",
+            )
+
+            if action_type != "UPDATE_META_DESCRIPTION" or field != "meta_description":
+                results.append(
+                    {
+                        "action_id": action_id_str,
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": "Controlled publish V0 is limited to meta descriptions.",
+                        "block_reason": "unsupported_action_type",
+                    }
+                )
+                continue
+
+            approval_check = validate_apply_v0_dry_run_approval(
+                project_id=self.project_id,
+                action=action,
+                db=self.db,
+            )
+            if not approval_check.get("ok"):
+                reason = str(approval_check.get("reason") or "dry_run_approval_missing")
+                results.append(
+                    {
+                        "action_id": action_id_str,
+                        "status": RESULT_SKIPPED_NOT_APPROVED,
+                        "error": (
+                            "Approve and preview this change before publishing."
+                            if reason == "dry_run_approval_missing"
+                            else "This candidate changed after approval. Review it again before publishing."
+                        ),
+                        "block_reason": reason,
+                    }
+                )
+                continue
+
+            approval = approval_check.get("approval") or {}
+            approval_id = str(approval.get("_id") or "")
+            preview = self._find_apply_v0_preview_for_action(action_id_str, approval_id)
+            if not preview:
+                results.append(
+                    {
+                        "action_id": action_id_str,
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": "Preview this approved change before publishing.",
+                        "block_reason": "preview_required",
+                    }
+                )
+                continue
+
+            if self._action_needs_reaudit(action):
+                results.append(
+                    {
+                        "action_id": action_id_str,
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": "Action requires re-audit before publishing.",
+                        "block_reason": "stale_data",
+                    }
+                )
+                continue
+
+            quality_gate_error = self._quality_gate_error(action)
+            if quality_gate_error:
+                results.append(
+                    {
+                        "action_id": action_id_str,
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": quality_gate_error,
+                        "block_reason": "quality_gate_failed",
+                    }
+                )
+                continue
+
+            active_execution = self._find_active_execution_for_action(action_id_str)
+            if active_execution is not None:
+                results.append(
+                    {
+                        "action_id": action_id_str,
+                        "status": RESULT_SKIPPED_ALREADY_CLAIMED,
+                        "execution_id": str(active_execution.get("id") or ""),
+                        "error": None,
+                    }
+                )
+                continue
+
+            existing = self._col_executions().find_one(
+                {
+                    "project_id": self.project_id,
+                    "execution_key": execution_key,
+                    "status": STATUS_APPLIED,
+                }
+            )
+            if existing:
+                results.append(
+                    {
+                        "action_id": action_id_str,
+                        "status": RESULT_SKIPPED_IDEMPOTENT,
+                        "execution_id": str(existing.get("_id")),
+                        "error": None,
+                    }
+                )
+                continue
+
+            mapping = self._load_mapping(str(action.get("page_id") or ""))
+            if mapping is None:
+                results.append(
+                    {
+                        "action_id": action_id_str,
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": "Page is not matched in the CMS yet.",
+                        "block_reason": "cms_mapping_missing",
+                    }
+                )
+                continue
+
+            policy = self._resolve_write_policy(action, mapping)
+            if policy.get("mode") == MANUAL_REVIEW or not bool(policy.get("safe")):
+                results.append(
+                    {
+                        "action_id": action_id_str,
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": str(policy.get("warning") or "This change needs a safer publishing path before publishing."),
+                        "block_reason": "write_policy_not_safe",
+                        "mode": policy.get("mode"),
+                        "write_target": policy.get("write_target"),
+                        "provider": policy.get("provider"),
+                    }
+                )
+                continue
+
+            write_target = str(policy.get("write_target") or "")
+            if write_target != "companion_seo_meta_description":
+                results.append(
+                    {
+                        "action_id": action_id_str,
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": "Controlled publish V0 requires SmartGEO Companion meta description support.",
+                        "block_reason": "companion_meta_description_required",
+                        "mode": policy.get("mode"),
+                        "write_target": policy.get("write_target"),
+                        "provider": policy.get("provider"),
+                    }
+                )
+                continue
+
+            if not strong_apply_v0_text_suggestion(proposed_value, action_type=action_type):
+                results.append(
+                    {
+                        "action_id": action_id_str,
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": "The suggested meta description needs review before publishing.",
+                        "block_reason": "weak_proposed_text",
+                    }
+                )
+                continue
+
+            resource_type = str(mapping.get("cms_resource_type") or "page")
+            resource_id = str(mapping.get("cms_resource_id") or "")
+
+            try:
+                current_value, before_remote = await self._read_companion_seo_value(
+                    write_target=write_target,
+                    resource_type=resource_type,
+                    resource_id=resource_id,
+                )
+                preview_before = str((preview.get("before_snapshot") or {}).get("value") or "")
+                if current_value != preview_before:
+                    results.append(
+                        {
+                            "action_id": action_id_str,
+                            "status": STATUS_SKIPPED_UNSUPPORTED,
+                            "error": "The WordPress SEO field changed after preview. Preview it again before publishing.",
+                            "block_reason": "preview_stale",
+                        }
+                    )
+                    continue
+
+                now = _utc_now()
+                claim = self._col_actions().find_one_and_update(
+                    {
+                        "_id": validate_object_id(action_id_str, "action_id"),
+                        "project_id": self.project_id,
+                        "status": "PROPOSED",
+                        "$or": [
+                            {"execution_claim_key": {"$exists": False}},
+                            {"execution_claim_key": None},
+                        ],
+                    },
+                    {
+                        "$set": {
+                            "execution_claim_key": execution_key,
+                            "execution_claimed_at": now,
+                            "updated_at": now,
+                        }
+                    },
+                    return_document=ReturnDocument.AFTER,
+                )
+                if claim is None:
+                    current = self._fetch_action_for_project(action_id_str)
+                    status = (
+                        RESULT_SKIPPED_NOT_APPROVED
+                        if current and current.get("status") != "PROPOSED"
+                        else RESULT_SKIPPED_ALREADY_CLAIMED
+                    )
+                    results.append({"action_id": action_id_str, "status": status, "error": None})
+                    continue
+
+                applying_doc = self._build_execution_doc(
+                    action=action,
+                    mapping=mapping,
+                    field=field,
+                    status=STATUS_APPLYING,
+                    dry_run=False,
+                    execution_key=execution_key,
+                    before_snapshot={
+                        "value": current_value,
+                        "remote_updated_at": before_remote,
+                        "etag": None,
+                    },
+                    after_snapshot={
+                        "value": proposed_value,
+                        "remote_updated_at": None,
+                    },
+                    write_policy=policy,
+                )
+                applying_doc["approval_scope"] = "apply_v0_publish"
+                applying_doc["dry_run_approval_id"] = approval_id
+                applying_doc["preview_execution_id"] = str(preview.get("id") or preview.get("_id") or "")
+                inserted = self._insert_execution(applying_doc)
+                inserted_execution_id = inserted["id"]
+
+                after_value, after_remote = await self._apply_companion_seo_value(
+                    write_target=write_target,
+                    resource_type=resource_type,
+                    resource_id=resource_id,
+                    value=proposed_value,
+                )
+                remote_apply_succeeded = True
+                applied_now = _utc_now()
+
+                self._col_executions().update_one(
+                    {"_id": validate_object_id(inserted_execution_id, "execution_id")},
+                    {
+                        "$set": {
+                            "status": STATUS_APPLIED,
+                            "after_snapshot": {
+                                "value": after_value,
+                                "remote_updated_at": after_remote,
+                            },
+                            "applied_at": applied_now,
+                            "reconcile_needed": False,
+                            "updated_at": applied_now,
+                            "error_detail": None,
+                        }
+                    },
+                )
+
+                self._col_actions().update_one(
+                    {
+                        "_id": validate_object_id(action_id_str, "action_id"),
+                        "project_id": self.project_id,
+                        "status": "PROPOSED",
+                        "execution_claim_key": execution_key,
+                    },
+                    {
+                        "$set": {
+                            "status": STATUS_APPLIED,
+                            "applied_at": applied_now,
+                            "updated_at": applied_now,
+                        },
+                        "$unset": {
+                            "execution_claim_key": "",
+                            "execution_claimed_at": "",
+                        },
+                    },
+                )
+
+                self._schedule_post_apply_recrawl(
+                    page_url=str(action.get("url") or mapping.get("url") or ""),
+                    applied_at=applied_now,
+                )
+                self._create_measurement_job(action=action, execution_id=inserted_execution_id)
+
+                results.append(
+                    {
+                        "action_id": action_id_str,
+                        "status": STATUS_APPLIED,
+                        "execution_id": inserted_execution_id,
+                        "error": None,
+                        "field": field,
+                        "write_target": write_target,
+                        "provider": policy.get("provider"),
+                        "rollback_value_available": True,
+                    }
+                )
+            except Exception as exc:  # noqa: BLE001
+                error_text = str(exc)
+                if inserted_execution_id:
+                    if remote_apply_succeeded:
+                        self._mark_apply_reconcile_needed(inserted_execution_id, error_text)
+                    else:
+                        self._col_executions().update_one(
+                            {"_id": validate_object_id(inserted_execution_id, "execution_id")},
+                            {
+                                "$set": {
+                                    "status": STATUS_APPLY_FAILED,
+                                    "error_detail": error_text,
+                                    "updated_at": _utc_now(),
+                                }
+                            },
+                        )
+                else:
+                    failed_doc = self._build_execution_doc(
+                        action=action,
+                        mapping=mapping,
+                        field=field or "meta_description",
+                        status=STATUS_APPLY_FAILED,
+                        dry_run=False,
+                        execution_key=execution_key,
+                        error_detail=error_text,
+                        write_policy=policy,
+                    )
+                    inserted = self._insert_execution(failed_doc)
+                    inserted_execution_id = inserted["id"]
+
+                self._col_actions().update_one(
+                    {
+                        "_id": validate_object_id(action_id_str, "action_id"),
+                        "project_id": self.project_id,
+                        "execution_claim_key": execution_key,
+                    },
+                    {
+                        "$unset": {
+                            "execution_claim_key": "",
+                            "execution_claimed_at": "",
+                        },
+                        "$set": {"updated_at": _utc_now()},
+                    },
+                )
+
+                results.append(
+                    {
+                        "action_id": action_id_str,
+                        "status": STATUS_APPLY_FAILED,
+                        "execution_id": inserted_execution_id,
+                        "error": error_text,
+                    }
+                )
+
+            await asyncio.sleep(1)
+
+        return {
+            "results": results,
+            "guardrails": [
+                "Only previewed meta descriptions are eligible.",
+                "Product Schema, titles, and alt text are not published by Apply V0.",
+                "Rollback data is saved before WordPress is changed.",
             ],
         }
 

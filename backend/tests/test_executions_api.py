@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from bson import ObjectId
 
 from app.services.mongo import get_db
+from app.services.apply_v0 import COLLECTION_APPLY_V0_APPROVALS, APPLY_V0_APPROVAL_STATUS_ACTIVE
 
 
 def _auth_headers(token: str) -> dict[str, str]:
@@ -123,6 +124,77 @@ def test_apply_v0_dry_run_endpoint_uses_dedicated_engine_method(client, monkeypa
     assert res.status_code == 200, res.text
     assert res.json()["results"][0]["status"] == "DRY_RUN_OK"
     assert res.json()["results"][0]["publish_requires_separate_confirmation"] is True
+
+
+def test_apply_v0_apply_endpoint_uses_dedicated_engine_method(client, monkeypatch):
+    _prepare_execution_route(monkeypatch)
+    monkeypatch.setattr("app.api.executions.ExecutionEngine.cleanup_zombie_executions", lambda **kwargs: 0)
+
+    async def _fake_apply_v0(self, action_ids):
+        return {
+            "results": [
+                {
+                    "action_id": action_ids[0],
+                    "status": "APPLIED",
+                    "execution_id": "exec-v0-apply",
+                    "field": "meta_description",
+                }
+            ],
+            "guardrails": ["Only previewed meta descriptions are eligible."],
+        }
+
+    monkeypatch.setattr("app.api.executions.ExecutionEngine.execute_apply_v0", _fake_apply_v0)
+
+    auth = _signup(client, name="Exec Apply V0 Publish", email="exec_apply_v0_publish@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="Exec Apply V0 Publish Project", base_url="https://example.com")
+    action_id = str(ObjectId())
+
+    res = client.post(
+        f"/projects/{project_id}/executions/apply-v0/apply",
+        headers=_auth_headers(auth["access_token"]),
+        json={"action_ids": [action_id]},
+    )
+
+    assert res.status_code == 200, res.text
+    assert res.json()["results"][0]["status"] == "APPLIED"
+    assert res.json()["results"][0]["field"] == "meta_description"
+
+
+def test_apply_v0_remove_dry_run_approval_marks_active_approval_removed(client):
+    auth = _signup(client, name="Exec Apply V0 Remove", email="exec_apply_v0_remove@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="Exec Apply V0 Remove Project", base_url="https://example.com")
+    action_id = str(ObjectId())
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    db[COLLECTION_APPLY_V0_APPROVALS].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "action_id": action_id,
+            "purpose": "dry_run",
+            "status": APPLY_V0_APPROVAL_STATUS_ACTIVE,
+            "user_id": auth["user"]["id"],
+            "approved_by": auth["user"]["id"],
+            "approved_at": now,
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+
+    res = client.post(
+        f"/projects/{project_id}/executions/apply-v0/remove-dry-run-approval",
+        headers=_auth_headers(auth["access_token"]),
+        json={"action_ids": [action_id]},
+    )
+
+    assert res.status_code == 200, res.text
+    assert res.json()["removed"] == 1
+    assert (
+        db[COLLECTION_APPLY_V0_APPROVALS].count_documents(
+            {"project_id": project_id, "action_id": action_id, "status": APPLY_V0_APPROVAL_STATUS_ACTIVE}
+        )
+        == 0
+    )
 
 
 def test_post_apply_returns_per_action_results(client, monkeypatch):

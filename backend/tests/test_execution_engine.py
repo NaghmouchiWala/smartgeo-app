@@ -17,7 +17,12 @@ from app.services.execution_engine import (
     STATUS_ROLLBACK_CONFLICT,
     STATUS_SKIPPED_UNSUPPORTED,
 )
-from app.services.apply_v0 import approve_apply_v0_dry_run, COLLECTION_APPLY_V0_APPROVALS
+from app.services.apply_v0 import (
+    COLLECTION_APPLY_V0_APPROVALS,
+    approve_apply_v0_dry_run,
+    remove_apply_v0_dry_run_approval,
+    strong_apply_v0_text_suggestion,
+)
 from app.services.audit_engine import ENGINE_VERSION
 from app.services.mongo import close_client, get_db
 
@@ -27,8 +32,10 @@ class _FakeCmsClient:
         self.resources: dict[tuple[str, str], dict] = {}
         self.media: dict[str, dict] = {}
         self.faq_state: dict[tuple[str, str], dict] = {}
+        self.companion_seo_state: dict[tuple[str, str], dict] = {}
         self.fail_next_update = False
         self.update_calls = 0
+        self.companion_seo_update_calls = 0
         self._tick = 0
 
     def add_resource(self, *, resource_type: str, resource_id: str, title: str = "Old", content: str = "Old", excerpt: str = "Old") -> None:
@@ -116,6 +123,25 @@ class _FakeCmsClient:
         self.faq_state[(resource_type, resource_id)] = copy.deepcopy(state)
         return copy.deepcopy(state)
 
+    async def get_companion_seo(self, resource_type: str, resource_id: str) -> dict:
+        return copy.deepcopy(
+            self.companion_seo_state.get(
+                (resource_type, resource_id),
+                {"seo_title": "", "meta_description": "", "updated_at": None},
+            )
+        )
+
+    async def update_companion_seo(self, resource_type: str, resource_id: str, payload: dict) -> dict:
+        self.companion_seo_update_calls += 1
+        state = await self.get_companion_seo(resource_type, resource_id)
+        if "seo_title" in payload:
+            state["seo_title"] = str(payload["seo_title"] or "")
+        if "meta_description" in payload:
+            state["meta_description"] = str(payload["meta_description"] or "")
+        state["updated_at"] = "2026-02-01T10:45:00+00:00"
+        self.companion_seo_state[(resource_type, resource_id)] = copy.deepcopy(state)
+        return copy.deepcopy(state)
+
 
 class _PostUpdateReadFailureCmsClient(_FakeCmsClient):
     def __init__(self) -> None:
@@ -140,6 +166,7 @@ def _clean_execution_collections(test_env):
     db = get_db()
     db["actions"].delete_many({})
     db["cms_page_mappings"].delete_many({})
+    db["cms_connections"].delete_many({})
     db["action_executions"].delete_many({})
     db[COLLECTION_APPLY_V0_APPROVALS].delete_many({})
     yield
@@ -160,6 +187,27 @@ def _insert_mapping(*, project_id: str, page_id: str, resource_type: str = "page
             "cms_resource_slug": "page",
             "cms_title": "Page",
             "sync_status": "SYNCED",
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+
+
+def _insert_wordpress_connection(*, project_id: str, user_id: str | None = None) -> None:
+    now = datetime.now(timezone.utc)
+    db = get_db()
+    db["cms_connections"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "user_id": user_id or str(ObjectId()),
+            "cms_type": "wordpress",
+            "status": "CONNECTED",
+            "seo_provider": "yoast",
+            "companion_installed": True,
+            "companion_compatible": True,
+            "companion_version": "0.2.1",
+            "companion_capabilities": ["companion_seo_read", "companion_meta_description_write"],
             "created_at": now,
             "updated_at": now,
         }
@@ -205,6 +253,7 @@ def _build_engine(
     companion_installed: bool = False,
     companion_compatible: bool = False,
     companion_capabilities: list[str] | None = None,
+    seo_provider: str = "unknown",
 ) -> ExecutionEngine:
     return ExecutionEngine(
         project_id=project_id,
@@ -214,8 +263,24 @@ def _build_engine(
         cms_connection={
             "companion_installed": companion_installed,
             "companion_compatible": companion_compatible,
+            "companion_version": "0.2.1" if companion_installed else None,
             "companion_capabilities": companion_capabilities or [],
+            "seo_provider": seo_provider,
         },
+    )
+
+
+def test_apply_v0_meta_description_gate_rejects_title_like_text():
+    assert not strong_apply_v0_text_suggestion(
+        "Stylo à Bille Schneider Lisse Vizz M - Tdiscount",
+        action_type="UPDATE_META_DESCRIPTION",
+    )
+
+
+def test_apply_v0_meta_description_gate_accepts_useful_commerce_summary():
+    assert strong_apply_v0_text_suggestion(
+        "Consultez Casque Micro Logitech USB Noir chez Tdiscount : caractéristiques, disponibilité et informations utiles pour choisir en confiance.",
+        action_type="UPDATE_META_DESCRIPTION",
     )
 
 
@@ -703,32 +768,12 @@ async def test_apply_v0_dry_run_uses_separate_approval_without_action_approval()
     action_id = _insert_action(
         project_id=project_id,
         page_id=page_id,
-        action_type="ADD_ALT_TEXT",
+        action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="",
+        proposed="A clear search summary for this page that can be reviewed before publishing.",
     )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_type="page", resource_id="101")
     db = get_db()
-    db["actions"].update_one(
-        {"_id": ObjectId(action_id)},
-        {
-            "$set": {
-                "payload": {
-                    "manual_only": False,
-                    "support_mode": "auto_supported",
-                    "targets": [
-                        {
-                            "media_id": "201",
-                            "img_src": "https://example.com/wp-content/uploads/2026/03/a.jpg",
-                            "current_alt": "",
-                            "proposed_alt": "Gaming laptop",
-                            "resolved_by": "wp-image-class",
-                            "image_index": 0,
-                        }
-                    ],
-                }
-            }
-        },
-    )
 
     approval_payload = approve_apply_v0_dry_run(
         project_id=project_id,
@@ -740,15 +785,15 @@ async def test_apply_v0_dry_run_uses_separate_approval_without_action_approval()
     assert db["actions"].find_one({"_id": ObjectId(action_id)})["status"] == "PROPOSED"
 
     cms = _FakeCmsClient()
-    cms.add_media(media_id="201", source_url="https://example.com/wp-content/uploads/2026/03/a.jpg", alt_text="")
+    cms.add_resource(resource_type="page", resource_id="101", excerpt="Existing summary")
     engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
 
     payload = await engine.dry_run_apply_v0([action_id])
     result = payload["results"][0]
     assert result["status"] == STATUS_DRY_RUN_OK
     assert result["publish_requires_separate_confirmation"] is True
-    assert "Gaming laptop" in (result.get("diff_preview") or "")
-    assert cms.media["201"]["alt_text"] == ""
+    assert result["proposed_value"] == "A clear search summary for this page that can be reviewed before publishing."
+    assert cms.update_calls == 0
 
 
 @pytest.mark.anyio
@@ -789,53 +834,266 @@ async def test_apply_v0_dry_run_supports_meta_description_without_publishing():
 
 
 @pytest.mark.anyio
+async def test_apply_v0_execute_requires_successful_preview_first():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="UPDATE_META_DESCRIPTION",
+        status="PROPOSED",
+        proposed="A clear search summary for this page that can be safely published.",
+    )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="101")
+    _insert_wordpress_connection(project_id=project_id)
+    db = get_db()
+
+    approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=str(ObjectId()),
+        db=db,
+    )
+
+    cms = _FakeCmsClient()
+    engine = _build_engine(
+        project_id=project_id,
+        user_id=str(ObjectId()),
+        cms_client=cms,
+        companion_installed=True,
+        companion_compatible=True,
+        companion_capabilities=["companion_seo_read", "companion_meta_description_write"],
+        seo_provider="yoast",
+    )
+
+    payload = await engine.execute_apply_v0([action_id])
+
+    assert payload["results"][0]["status"] == STATUS_SKIPPED_UNSUPPORTED
+    assert payload["results"][0]["block_reason"] == "preview_required"
+    assert cms.companion_seo_update_calls == 0
+    assert db["actions"].find_one({"_id": ObjectId(action_id)})["status"] == "PROPOSED"
+
+
+@pytest.mark.anyio
+async def test_apply_v0_execute_publishes_companion_meta_description_after_preview(monkeypatch):
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="UPDATE_META_DESCRIPTION",
+        status="PROPOSED",
+        proposed="A clear search summary for this page that can be safely published.",
+    )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="101")
+    _insert_wordpress_connection(project_id=project_id)
+    db = get_db()
+
+    approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=str(ObjectId()),
+        db=db,
+    )
+
+    cms = _FakeCmsClient()
+    cms.companion_seo_state[("product", "101")] = {"seo_title": "", "meta_description": "", "updated_at": None}
+    engine = _build_engine(
+        project_id=project_id,
+        user_id=str(ObjectId()),
+        cms_client=cms,
+        companion_installed=True,
+        companion_compatible=True,
+        companion_capabilities=["companion_seo_read", "companion_meta_description_write"],
+        seo_provider="yoast",
+    )
+    scheduled_recrawls: list[dict] = []
+    measurement_jobs: list[dict] = []
+    monkeypatch.setattr(
+        "app.services.execution_engine.schedule_post_apply_recrawl",
+        lambda **kwargs: scheduled_recrawls.append(kwargs) or {"mode": "scheduled", "job_id": "recrawl-job"},
+    )
+    monkeypatch.setattr(
+        "app.services.execution_engine.create_measurement_job",
+        lambda **kwargs: measurement_jobs.append(kwargs) or {"id": "measurement-job"},
+    )
+
+    dry_run = await engine.dry_run_apply_v0([action_id])
+    assert dry_run["results"][0]["status"] == STATUS_DRY_RUN_OK
+    assert cms.companion_seo_update_calls == 0
+
+    applied = await engine.execute_apply_v0([action_id])
+
+    result = applied["results"][0]
+    assert result["status"] == STATUS_APPLIED
+    assert result["write_target"] == "companion_seo_meta_description"
+    assert cms.companion_seo_state[("product", "101")]["meta_description"] == (
+        "A clear search summary for this page that can be safely published."
+    )
+    action = db["actions"].find_one({"_id": ObjectId(action_id)})
+    assert action["status"] == STATUS_APPLIED
+    execution = db["action_executions"].find_one({"_id": ObjectId(result["execution_id"])})
+    assert execution["approval_scope"] == "apply_v0_publish"
+    assert execution["before_snapshot"]["value"] == ""
+    assert execution["after_snapshot"]["value"] == "A clear search summary for this page that can be safely published."
+    assert scheduled_recrawls
+    assert measurement_jobs
+
+
+@pytest.mark.anyio
+async def test_apply_v0_execute_blocks_when_preview_is_stale():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="UPDATE_META_DESCRIPTION",
+        status="PROPOSED",
+        proposed="A clear search summary for this page that can be safely published.",
+    )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="101")
+    _insert_wordpress_connection(project_id=project_id)
+    db = get_db()
+
+    approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=str(ObjectId()),
+        db=db,
+    )
+
+    cms = _FakeCmsClient()
+    engine = _build_engine(
+        project_id=project_id,
+        user_id=str(ObjectId()),
+        cms_client=cms,
+        companion_installed=True,
+        companion_compatible=True,
+        companion_capabilities=["companion_seo_read", "companion_meta_description_write"],
+        seo_provider="yoast",
+    )
+
+    dry_run = await engine.dry_run_apply_v0([action_id])
+    assert dry_run["results"][0]["status"] == STATUS_DRY_RUN_OK
+    cms.companion_seo_state[("product", "101")] = {
+        "seo_title": "",
+        "meta_description": "Changed in WordPress",
+        "updated_at": "2026-02-01T10:50:00+00:00",
+    }
+
+    applied = await engine.execute_apply_v0([action_id])
+
+    assert applied["results"][0]["status"] == STATUS_SKIPPED_UNSUPPORTED
+    assert applied["results"][0]["block_reason"] == "preview_stale"
+    assert cms.companion_seo_update_calls == 0
+    assert db["actions"].find_one({"_id": ObjectId(action_id)})["status"] == "PROPOSED"
+
+
+@pytest.mark.anyio
+async def test_apply_v0_execute_blocks_after_preview_approval_removed():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    user_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="UPDATE_META_DESCRIPTION",
+        status="PROPOSED",
+        proposed="A clear search summary for this page that can be safely published.",
+    )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="101")
+    _insert_wordpress_connection(project_id=project_id)
+    db = get_db()
+
+    approve_apply_v0_dry_run(project_id=project_id, action_ids=[action_id], user_id=user_id, db=db)
+    cms = _FakeCmsClient()
+    engine = _build_engine(
+        project_id=project_id,
+        user_id=user_id,
+        cms_client=cms,
+        companion_installed=True,
+        companion_compatible=True,
+        companion_capabilities=["companion_seo_read", "companion_meta_description_write"],
+        seo_provider="yoast",
+    )
+    dry_run = await engine.dry_run_apply_v0([action_id])
+    assert dry_run["results"][0]["status"] == STATUS_DRY_RUN_OK
+
+    remove_apply_v0_dry_run_approval(project_id=project_id, action_ids=[action_id], user_id=user_id, db=db)
+    applied = await engine.execute_apply_v0([action_id])
+
+    assert applied["results"][0]["status"] == "SKIPPED_NOT_APPROVED"
+    assert applied["results"][0]["block_reason"] == "dry_run_approval_missing"
+    assert cms.companion_seo_update_calls == 0
+    assert db["actions"].find_one({"_id": ObjectId(action_id)})["status"] == "PROPOSED"
+
+
+@pytest.mark.anyio
+async def test_apply_v0_execute_keeps_product_schema_out_of_publish_path():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="PRODUCT_SCHEMA_QUALITY",
+        status="PROPOSED",
+        proposed="{}",
+    )
+    db = get_db()
+    cms = _FakeCmsClient()
+    engine = _build_engine(
+        project_id=project_id,
+        user_id=str(ObjectId()),
+        cms_client=cms,
+        companion_installed=True,
+        companion_compatible=True,
+        companion_capabilities=["companion_seo_read", "companion_meta_description_write"],
+    )
+
+    payload = await engine.execute_apply_v0([action_id])
+
+    assert payload["results"][0]["status"] == STATUS_SKIPPED_UNSUPPORTED
+    assert payload["results"][0]["block_reason"] == "unsupported_action_type"
+    assert db["actions"].find_one({"_id": ObjectId(action_id)})["status"] == "PROPOSED"
+    assert cms.companion_seo_update_calls == 0
+
+
+@pytest.mark.anyio
 async def test_apply_v0_dry_run_blocks_candidate_changed_after_approval():
     project_id = str(ObjectId())
     page_id = str(ObjectId())
     action_id = _insert_action(
         project_id=project_id,
         page_id=page_id,
-        action_type="ADD_ALT_TEXT",
+        action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="",
+        proposed="A clear search summary for this page that can be reviewed before publishing.",
     )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="101")
+    _insert_wordpress_connection(project_id=project_id)
     db = get_db()
-    db["actions"].update_one(
-        {"_id": ObjectId(action_id)},
-        {
-            "$set": {
-                "payload": {
-                    "manual_only": False,
-                    "support_mode": "auto_supported",
-                    "targets": [
-                        {
-                            "media_id": "201",
-                            "img_src": "https://example.com/wp-content/uploads/2026/03/a.jpg",
-                            "current_alt": "",
-                            "proposed_alt": "Gaming laptop",
-                            "resolved_by": "wp-image-class",
-                            "image_index": 0,
-                        }
-                    ],
-                }
-            }
-        },
-    )
     approve_apply_v0_dry_run(project_id=project_id, action_ids=[action_id], user_id=str(ObjectId()), db=db)
     db["actions"].update_one(
         {"_id": ObjectId(action_id)},
-        {"$set": {"payload.targets.0.proposed_alt": "Changed alt text"}},
+        {"$set": {"payload.proposed": "A changed search summary for this page that needs a new preview."}},
     )
 
     cms = _FakeCmsClient()
-    cms.add_media(media_id="201", source_url="https://example.com/wp-content/uploads/2026/03/a.jpg", alt_text="")
-    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
+    engine = _build_engine(
+        project_id=project_id,
+        user_id=str(ObjectId()),
+        cms_client=cms,
+        companion_installed=True,
+        companion_compatible=True,
+        companion_capabilities=["companion_seo_read", "companion_meta_description_write"],
+        seo_provider="yoast",
+    )
 
     payload = await engine.dry_run_apply_v0([action_id])
     result = payload["results"][0]
     assert result["status"] == STATUS_SKIPPED_UNSUPPORTED
     assert result["block_reason"] == "candidate_changed_after_approval"
-    assert cms.media["201"]["alt_text"] == ""
+    assert cms.companion_seo_update_calls == 0
 
 
 def test_apply_v0_dry_run_approval_rejects_alt_text_outside_initial_scope():

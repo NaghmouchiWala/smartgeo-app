@@ -3,18 +3,30 @@
 import { useEffect, useMemo, useState } from "react"
 import { AlertCircle, CheckCircle2, Eye, ShieldCheck } from "lucide-react"
 
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
+  applyApplyV0,
   approveApplyV0DryRun,
   dryRunApplyV0,
   getApplyV0Candidates,
+  removeApplyV0DryRunApproval,
   type ApplyV0Report,
 } from "@/lib/apply-v0-api"
-import type { DryRunResult } from "@/lib/executions-api"
+import type { DryRunResult, ExecutionResult } from "@/lib/executions-api"
 
 function formatCount(value: number | undefined) {
   return Number(value || 0).toLocaleString()
@@ -56,9 +68,13 @@ export function ApplyV0ReadinessCard({
   const [error, setError] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [approving, setApproving] = useState(false)
+  const [removingApproval, setRemovingApproval] = useState(false)
   const [previewing, setPreviewing] = useState(false)
+  const [publishing, setPublishing] = useState(false)
+  const [confirmPublishOpen, setConfirmPublishOpen] = useState(false)
   const [actionMessage, setActionMessage] = useState<string | null>(null)
   const [previewResults, setPreviewResults] = useState<DryRunResult[]>([])
+  const [publishResults, setPublishResults] = useState<ExecutionResult[]>([])
 
   useEffect(() => {
     let cancelled = false
@@ -120,6 +136,13 @@ export function ApplyV0ReadinessCard({
     .filter((item) => item.dry_run_available_now)
     .slice(0, 3)
     .map((item) => item.action_id)
+  const previewReadyIds = useMemo(
+    () => previewResults
+      .filter((result) => result.status === "DRY_RUN_OK")
+      .map((result) => result.action_id)
+      .slice(0, 3),
+    [previewResults],
+  )
 
   useEffect(() => {
     if (!report) return
@@ -144,6 +167,7 @@ export function ApplyV0ReadinessCard({
     setApproving(true)
     setActionMessage(null)
     setPreviewResults([])
+    setPublishResults([])
     try {
       const payload = await approveApplyV0DryRun(projectId, selectedApprovableIds)
       const skipped = payload.results.filter((item) => item.status !== "APPROVED_FOR_DRY_RUN")
@@ -160,11 +184,34 @@ export function ApplyV0ReadinessCard({
     }
   }
 
+  async function handleRemovePreviewApproval(actionIds = approvedPreviewIds) {
+    const ids = actionIds.slice(0, 3)
+    if (ids.length === 0) return
+    setRemovingApproval(true)
+    setActionMessage(null)
+    setPreviewResults([])
+    setPublishResults([])
+    try {
+      const payload = await removeApplyV0DryRunApproval(projectId, ids)
+      setActionMessage(
+        payload.removed > 0
+          ? `${payload.removed} preview approval${payload.removed !== 1 ? "s" : ""} removed. Nothing has been published.`
+          : "No active preview approval was found.",
+      )
+      await refreshReport()
+    } catch (err) {
+      setActionMessage(err instanceof Error ? err.message : "Could not remove the preview approval.")
+    } finally {
+      setRemovingApproval(false)
+    }
+  }
+
   async function handlePreviewApproved() {
     if (approvedPreviewIds.length === 0) return
     setPreviewing(true)
     setActionMessage(null)
     setPreviewResults([])
+    setPublishResults([])
     try {
       const payload = await dryRunApplyV0(projectId, approvedPreviewIds)
       setPreviewResults(payload.results || [])
@@ -174,6 +221,32 @@ export function ApplyV0ReadinessCard({
       setActionMessage(err instanceof Error ? err.message : "Could not preview the approved changes.")
     } finally {
       setPreviewing(false)
+    }
+  }
+
+  async function handlePublishPreviewed() {
+    if (previewReadyIds.length === 0) return
+    setPublishing(true)
+    setActionMessage(null)
+    setPublishResults([])
+    try {
+      const payload = await applyApplyV0(projectId, previewReadyIds)
+      const results = payload.results || []
+      setPublishResults(results)
+      const appliedCount = results.filter((result) => result.status === "APPLIED").length
+      const failedCount = results.length - appliedCount
+      setActionMessage(
+        failedCount > 0
+          ? `${appliedCount} published. ${failedCount} item${failedCount !== 1 ? "s" : ""} need another check before publishing.`
+          : `${appliedCount} meta description${appliedCount !== 1 ? "s" : ""} published. A rollback snapshot was saved.`,
+      )
+      setPreviewResults([])
+      await refreshReport()
+    } catch (err) {
+      setActionMessage(err instanceof Error ? err.message : "Could not publish the previewed meta description.")
+    } finally {
+      setPublishing(false)
+      setConfirmPublishOpen(false)
     }
   }
 
@@ -211,7 +284,7 @@ export function ApplyV0ReadinessCard({
                 </p>
               </div>
               <div className="rounded-md border border-border p-3">
-                <p className="text-[11px] font-medium uppercase text-muted-foreground">Approved</p>
+                <p className="text-[11px] font-medium uppercase text-muted-foreground">Preview approved</p>
                 <p className="mt-1 font-data text-2xl font-bold tabular-nums">
                   {formatCount(totals.approved_for_dry_run)}
                 </p>
@@ -310,9 +383,22 @@ export function ApplyV0ReadinessCard({
                           </span>
                         </span>
                       </div>
-                      <Badge variant={item.dry_run_available_now ? "default" : "outline"} className="shrink-0 text-xs">
-                        {item.dry_run_available_now ? "Ready to preview" : "Approve first"}
-                      </Badge>
+                      <div className="flex shrink-0 flex-col items-end gap-2">
+                        <Badge variant={item.dry_run_available_now ? "default" : "outline"} className="text-xs">
+                          {item.dry_run_available_now ? "Ready to preview" : "Approve first"}
+                        </Badge>
+                        {item.dry_run_available_now ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-2 text-xs"
+                            disabled={removingApproval || previewing || publishing}
+                            onClick={() => handleRemovePreviewApproval([item.action_id])}
+                          >
+                            Remove approval
+                          </Button>
+                        ) : null}
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -322,7 +408,7 @@ export function ApplyV0ReadinessCard({
                     disabled={selectedCount === 0 || approving}
                     onClick={handleApproveForPreview}
                   >
-                    {approving ? "Approving..." : `Approve selected${selectedCount ? ` (${selectedCount})` : ""}`}
+                    {approving ? "Approving..." : `Approve for preview${selectedCount ? ` (${selectedCount})` : ""}`}
                   </Button>
                   <Button
                     size="sm"
@@ -331,6 +417,16 @@ export function ApplyV0ReadinessCard({
                     onClick={handlePreviewApproved}
                   >
                     {previewing ? "Generating preview..." : `Preview approved${approvedPreviewIds.length ? ` (${approvedPreviewIds.length})` : ""}`}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={approvedPreviewIds.length === 0 || removingApproval || previewing || publishing}
+                    onClick={() => handleRemovePreviewApproval()}
+                  >
+                    {removingApproval
+                      ? "Removing..."
+                      : `Remove approval${approvedPreviewIds.length !== 1 ? "s" : ""}${approvedPreviewIds.length ? ` (${approvedPreviewIds.length})` : ""}`}
                   </Button>
                 </div>
               </div>
@@ -344,11 +440,22 @@ export function ApplyV0ReadinessCard({
 
             {previewResults.length > 0 ? (
               <div className="space-y-2 rounded-md border border-border p-3">
-                <p className="text-xs font-medium uppercase text-muted-foreground">Preview results</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-medium uppercase text-muted-foreground">Preview results</p>
+                  <Button
+                    size="sm"
+                    disabled={previewReadyIds.length === 0 || publishing}
+                    onClick={() => setConfirmPublishOpen(true)}
+                  >
+                    {publishing
+                      ? "Publishing..."
+                      : `Publish previewed${previewReadyIds.length ? ` (${previewReadyIds.length})` : ""}`}
+                  </Button>
+                </div>
                 {previewResults.map((result) => (
                   <div key={result.action_id} className="space-y-1 text-sm">
                     <div className="flex items-center justify-between gap-3">
-                      <span className="font-medium">{result.status === "DRY_RUN_OK" ? "Ready to review" : "Needs attention"}</span>
+                      <span className="font-medium">{result.status === "DRY_RUN_OK" ? "Ready to publish" : "Needs attention"}</span>
                       <Badge variant={result.status === "DRY_RUN_OK" ? "secondary" : "outline"}>{result.status}</Badge>
                     </div>
                     {result.diff_preview ? (
@@ -374,6 +481,19 @@ export function ApplyV0ReadinessCard({
                     ) : result.error ? (
                       <p className="text-xs text-muted-foreground">{result.error}</p>
                     ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            {publishResults.length > 0 ? (
+              <div className="space-y-2 rounded-md border border-border p-3">
+                <p className="text-xs font-medium uppercase text-muted-foreground">Publish results</p>
+                {publishResults.map((result) => (
+                  <div key={`${result.action_id}-${result.execution_id || result.status}`} className="flex items-center justify-between gap-3 text-sm">
+                    <span className="font-medium">{result.status === "APPLIED" ? "Published" : "Needs attention"}</span>
+                    <Badge variant={result.status === "APPLIED" ? "secondary" : "outline"}>{result.status}</Badge>
+                    {result.error ? <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{result.error}</span> : null}
                   </div>
                 ))}
               </div>
@@ -405,6 +525,27 @@ export function ApplyV0ReadinessCard({
           </div>
         )}
       </CardContent>
+      <AlertDialog open={confirmPublishOpen} onOpenChange={setConfirmPublishOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Publish previewed meta description?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This will update {previewReadyIds.length} Yoast SEO meta description
+              {previewReadyIds.length !== 1 ? "s" : ""} in WordPress. Visible page content, Product Schema,
+              titles, and alt text will not be changed.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="rounded-md border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
+            SmartGEO will re-check the preview before publishing and save the previous value for rollback.
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={publishing}>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={publishing || previewReadyIds.length === 0} onClick={handlePublishPreviewed}>
+              {publishing ? "Publishing..." : "Publish meta description"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Card>
   )
 }

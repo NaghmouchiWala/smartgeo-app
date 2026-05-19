@@ -255,9 +255,9 @@ def test_enrich_actions_with_write_policy_skips_recompute_when_present(monkeypat
             {
                 "id": "action-1",
                 "page_id": "page-1",
-                "type": "UPDATE_TITLE",
+                "type": "UPDATE_META_DESCRIPTION",
                 "status": "PROPOSED",
-                "payload": {"proposed": "A specific title draft for this important page."},
+                "payload": {"proposed": "A specific meta description draft for this important page."},
                 "write_policy": {"mode": "auto_safe", "safe": True},
                 "needs_reaudit": False,
             }
@@ -431,9 +431,9 @@ def test_build_prioritized_action_groups_payload_uses_exact_counts_and_bounded_i
     docs = [
         {
             "_id": "a1",
-            "type": "UPDATE_TITLE",
+            "type": "UPDATE_META_DESCRIPTION",
             "status": "PROPOSED",
-            "payload": {"proposed": "A specific page title for this product category."},
+            "payload": {"proposed": "A specific buyer-facing meta description for this page."},
             "write_policy": {"mode": "auto_safe", "safe": True},
             "needs_reaudit": False,
         },
@@ -454,8 +454,8 @@ def test_build_prioritized_action_groups_payload_uses_exact_counts_and_bounded_i
 
         def aggregate(self, _pipeline):
             return [
-                {"_id": "UPDATE_TITLE", "total": 2, "proposed_count": 1},
-                {"_id": "UPDATE_META_DESCRIPTION", "total": 1, "proposed_count": 1},
+                {"_id": "UPDATE_META_DESCRIPTION", "total": 2, "proposed_count": 2},
+                {"_id": "UPDATE_TITLE", "total": 1, "proposed_count": 0},
             ]
 
         def find(self, query, _projection=None):
@@ -475,15 +475,15 @@ def test_build_prioritized_action_groups_payload_uses_exact_counts_and_bounded_i
             return (
                 [
                     {
-                        "id": "UPDATE_TITLE-preview",
-                        "type": "UPDATE_TITLE",
+                        "id": "UPDATE_META_DESCRIPTION-preview",
+                        "type": "UPDATE_META_DESCRIPTION",
                         "status": "PROPOSED",
                         "priority_score": 75,
                         "updated_at": "2026-04-18T00:00:00Z",
                     },
                     {
-                        "id": "UPDATE_META_DESCRIPTION-preview",
-                        "type": "UPDATE_META_DESCRIPTION",
+                        "id": "UPDATE_TITLE-preview",
+                        "type": "UPDATE_TITLE",
                         "status": "PROPOSED",
                         "priority_score": 65,
                         "updated_at": "2026-04-18T00:00:00Z",
@@ -527,9 +527,9 @@ def test_build_prioritized_action_groups_payload_uses_exact_counts_and_bounded_i
 
     assert payload["total"] == 3
     assert payload["group_count"] == 2
-    assert payload["groups"][0]["type"] == "UPDATE_TITLE"
+    assert payload["groups"][0]["type"] == "UPDATE_META_DESCRIPTION"
     assert payload["groups"][0]["total"] == 2
-    assert payload["groups"][0]["proposed_action_ids"] == ["a1"]
+    assert payload["groups"][0]["proposed_action_ids"] == ["a1", "a3"]
     assert payload["groups"][0]["items_truncated"] is True
     assert payload["status_counts"]["PROPOSED"] == 2
     assert action_type_calls == [None]
@@ -655,9 +655,9 @@ def test_build_prioritized_action_groups_payload_groups_legacy_actions_under_tem
                 [
                     {
                         "_id": "legacy-action",
-                        "type": "UPDATE_TITLE",
+                        "type": "UPDATE_META_DESCRIPTION",
                         "status": "PROPOSED",
-                        "payload": {"proposed": "A specific page title for this product category."},
+                        "payload": {"proposed": "A specific buyer-facing meta description for this page."},
                         "write_policy": {"mode": "auto_safe", "safe": True},
                         "needs_reaudit": False,
                     }
@@ -672,7 +672,7 @@ def test_build_prioritized_action_groups_payload_groups_legacy_actions_under_tem
             [
                 {
                     "id": "legacy-action",
-                    "type": "UPDATE_TITLE",
+                    "type": "UPDATE_META_DESCRIPTION",
                     "status": "PROPOSED",
                     "business_context": {"outcome": "template_impact"},
                     "business_value_score": 40,

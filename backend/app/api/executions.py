@@ -12,6 +12,7 @@ from app.services.apply_v0 import (
     APPLY_V0_MAX_DRY_RUN_BATCH,
     compute_apply_v0_alt_target_fingerprints_from_resolved,
     approve_apply_v0_dry_run,
+    remove_apply_v0_dry_run_approval,
 )
 from app.services.cms_connections import get_cms_connection, get_cms_credentials
 from app.services.cms_factory import build_cms_client_from_credentials
@@ -142,6 +143,27 @@ async def approve_apply_v0_dry_run_actions(
     return isoify(payload)
 
 
+@router.post("/apply-v0/remove-dry-run-approval")
+async def remove_apply_v0_dry_run_approval_actions(
+    project_id: str,
+    body: ActionIdsRequest,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
+    _validate_apply_v0_action_ids(body.action_ids)
+    try:
+        payload = await asyncio.to_thread(
+            remove_apply_v0_dry_run_approval,
+            project_id=project_id,
+            action_ids=body.action_ids,
+            user_id=current_user["id"],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return isoify(payload)
+
+
 @router.post("/apply-v0/dry-run")
 async def dry_run_apply_v0_actions(
     project_id: str,
@@ -156,6 +178,28 @@ async def dry_run_apply_v0_actions(
         engine = await _build_engine(project_id=project_id, current_user=current_user)
         try:
             payload = await engine.dry_run_apply_v0(body.action_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return isoify(payload)
+    finally:
+        await _close_engine(engine)
+
+
+@router.post("/apply-v0/apply")
+async def apply_apply_v0_actions(
+    project_id: str,
+    body: ActionIdsRequest,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
+    _validate_apply_v0_action_ids(body.action_ids)
+    engine: ExecutionEngine | None = None
+    try:
+        engine = await _build_engine(project_id=project_id, current_user=current_user)
+        await asyncio.to_thread(ExecutionEngine.cleanup_zombie_executions)
+        try:
+            payload = await engine.execute_apply_v0(body.action_ids)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return isoify(payload)
