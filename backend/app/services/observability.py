@@ -43,6 +43,13 @@ BLOCK_REASONS = {
     "product_schema_partial_preview",
     "product_schema_needs_verified_offer_data",
     "product_schema_review_required",
+    "publishable_but_not_visible",
+    "publishable_but_not_reviewable",
+    "measured_without_applied_execution",
+    "measurement_pending_without_applied_execution",
+    "product_schema_publishable",
+    "product_schema_write_ready",
+    "low_confidence_schema_preview_fact",
 }
 
 BLOCK_REASON_LABELS = {
@@ -71,6 +78,13 @@ BLOCK_REASON_LABELS = {
     "product_schema_partial_preview": "Product Schema preview is missing verified fields",
     "product_schema_needs_verified_offer_data": "Needs verified price and currency for Product Schema review",
     "product_schema_review_required": "Product Schema needs manual review before it can be published",
+    "publishable_but_not_visible": "Publishable recommendation is not visible",
+    "publishable_but_not_reviewable": "Publishable recommendation is not in review",
+    "measured_without_applied_execution": "Measurement exists without an applied execution",
+    "measurement_pending_without_applied_execution": "Pending measurement exists without an applied execution",
+    "product_schema_publishable": "Product Schema is unexpectedly publishable",
+    "product_schema_write_ready": "Product Schema write path is unexpectedly enabled",
+    "low_confidence_schema_preview_fact": "Product Schema preview used a low-confidence fact",
     "not_publishable_policy": "Not ready to publish yet",
 }
 
@@ -553,6 +567,19 @@ def _block_reason_details(reasons: Counter[str]) -> list[dict[str, Any]]:
         }
         for code, count in sorted(reasons.items())
     ]
+
+
+def _passes_publish_rules_without_visibility(action: dict[str, Any]) -> bool:
+    quality_gate = action.get("quality_gate") if isinstance(action.get("quality_gate"), dict) else {}
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+    return (
+        str(action.get("status") or "PROPOSED") == "PROPOSED"
+        and quality_gate.get("publish_eligible") is not False
+        and action.get("automation_level") != "manual_only"
+        and payload.get("manual_only") is not True
+        and action.get("needs_reaudit") is not True
+        and action.get("stale_engine") is not True
+    )
 
 
 def _counter_items(counter: Counter[str], *, limit: int | None = None) -> list[dict[str, Any]]:
@@ -1319,6 +1346,25 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
         actions=visible_actions,
         db=database,
     )
+    applied_execution_ids = {
+        str(row.get("_id") or row.get("id") or "")
+        for row in database["action_executions"].find(
+            {"project_id": project_id, "status": {"$in": ["APPLIED", "COMPLETED", "SUCCEEDED"]}},
+            {"_id": 1, "id": 1},
+        )
+    }
+    measured_jobs = list(
+        database["measurement_jobs"].find(
+            {"project_id": project_id, "status": {"$in": ["validated", "neutral", "regressed", "inconclusive"]}},
+            {"_id": 0, "execution_id": 1, "status": 1},
+        )
+    )
+    pending_measurement_jobs = list(
+        database["measurement_jobs"].find(
+            {"project_id": project_id, "status": "pending"},
+            {"_id": 0, "execution_id": 1},
+        )
+    )
 
     totals = {
         "recommendations": len(action_docs),
@@ -1338,6 +1384,9 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
         "not_publishable_but_measurable": 0,
         "not_publishable_not_measurable": 0,
     }
+    totals["measurement_pending"] = len(pending_measurement_jobs)
+    totals["measured"] = len(measured_jobs)
+    totals["measurement_inconclusive"] = sum(1 for job in measured_jobs if str(job.get("status") or "") == "inconclusive")
     non_publishable_reasons: Counter[str] = Counter()
     measurement_states: Counter[str] = Counter()
     non_publishable_by_type: Counter[tuple[str, str]] = Counter()
@@ -1393,6 +1442,13 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
         non_publishable_by_outcome[(outcome, reason)] += 1
         not_publishable_by_family[family] += 1
 
+    sanity_checks = _publishability_sanity_checks(
+        action_docs=action_docs,
+        measured_jobs=measured_jobs,
+        pending_measurement_jobs=pending_measurement_jobs,
+        applied_execution_ids=applied_execution_ids,
+        product_schema_diagnostic=product_schema_diagnostic,
+    )
     reason_details = _block_reason_details(non_publishable_reasons)
     return {
         "project_id": project_id,
@@ -1433,6 +1489,7 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
             "publishable_by_family": _counter_items(publishable_by_family),
             "not_publishable_by_family": _counter_items(not_publishable_by_family),
         },
+        "sanity_checks": sanity_checks,
         "media_mapping": media_mapping_diagnostic,
         "product_schema": product_schema_diagnostic,
         "interpretation": [
@@ -1441,6 +1498,66 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
             "Measurement ready, pending, measured and inconclusive are tracked separately from publishability.",
             "Do not relax safety gates from this report alone; fix the dominant reason codes one by one.",
         ],
+    }
+
+
+def _publishability_sanity_checks(
+    *,
+    action_docs: list[dict[str, Any]],
+    measured_jobs: list[dict[str, Any]],
+    pending_measurement_jobs: list[dict[str, Any]],
+    applied_execution_ids: set[str],
+    product_schema_diagnostic: dict[str, Any],
+) -> dict[str, Any]:
+    counts: Counter[str] = Counter()
+    for action in action_docs:
+        action_type = str(action.get("type") or "")
+        if _passes_publish_rules_without_visibility(action) and not _is_visible_action(action):
+            counts["publishable_but_not_visible"] += 1
+        if _is_publishable_action(action) and str(action.get("status") or "PROPOSED") != "PROPOSED":
+            counts["publishable_but_not_reviewable"] += 1
+        if action_type == "PRODUCT_SCHEMA_QUALITY":
+            if _is_publishable_action(action):
+                counts["product_schema_publishable"] += 1
+            preview = _product_schema_preview(action)
+            if preview.get("schema_write_ready") is True:
+                counts["product_schema_write_ready"] += 1
+            field_sources = preview.get("field_sources") if isinstance(preview.get("field_sources"), dict) else {}
+            for source in field_sources.values():
+                if isinstance(source, dict) and str(source.get("confidence") or "").lower() == "low":
+                    counts["low_confidence_schema_preview_fact"] += 1
+                    break
+
+    for job in measured_jobs:
+        execution_id = str(job.get("execution_id") or "")
+        if execution_id not in applied_execution_ids:
+            counts["measured_without_applied_execution"] += 1
+    for job in pending_measurement_jobs:
+        execution_id = str(job.get("execution_id") or "")
+        if execution_id not in applied_execution_ids:
+            counts["measurement_pending_without_applied_execution"] += 1
+
+    check_codes = [
+        "publishable_but_not_visible",
+        "publishable_but_not_reviewable",
+        "measured_without_applied_execution",
+        "measurement_pending_without_applied_execution",
+        "product_schema_publishable",
+        "product_schema_write_ready",
+        "low_confidence_schema_preview_fact",
+    ]
+    details = [
+        {
+            "code": code,
+            "label": BLOCK_REASON_LABELS.get(code, code.replace("_", " ").capitalize()),
+            "count": int(counts.get(code, 0)),
+            "passed": int(counts.get(code, 0)) == 0,
+        }
+        for code in check_codes
+    ]
+    return {
+        "passed": all(item["passed"] for item in details),
+        "details": details,
     }
 
 

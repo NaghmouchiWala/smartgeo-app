@@ -1328,6 +1328,8 @@ def test_publishability_diagnostic_uses_schema_preview_over_legacy_missing_field
     assert report["capabilities"]["not_measurement_ready"] == 1
     assert report["product_schema"]["totals"]["schema_write_ready"] == 0
     assert report["product_schema"]["totals"]["publishable"] == 0
+    assert report["sanity_checks"]["passed"] is True
+    assert all(item["count"] == 0 for item in report["sanity_checks"]["details"])
 
 
 def test_publishability_diagnostic_uses_verified_cms_offer_facts(test_env):
@@ -1381,6 +1383,78 @@ def test_publishability_diagnostic_uses_verified_cms_offer_facts(test_env):
     report = get_project_publishability_diagnostic(project_id, db=db)
 
     assert report["publishability_gap"]["top_reasons"][0]["code"] == "schema_write_path_disabled"
+
+
+def test_publishability_diagnostic_reports_sanity_check_failures(test_env):
+    from app.services.observability import get_project_publishability_diagnostic
+
+    db = get_db()
+    project_id = str(ObjectId())
+    job_id = str(ObjectId())
+    execution_id = str(ObjectId())
+    db.crawl_jobs.insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "finished_at": datetime(2026, 5, 1, tzinfo=timezone.utc),
+        }
+    )
+    db.actions.insert_many(
+        [
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": str(ObjectId()),
+                "page_type": "category",
+                "type": "UPDATE_META_DESCRIPTION",
+                "status": "PROPOSED",
+                "quality_gate": {"visible": False, "publish_eligible": True},
+                "business_context": {"outcome": "product_category_growth"},
+            },
+            {
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": str(ObjectId()),
+                "page_type": "product",
+                "type": "PRODUCT_SCHEMA_QUALITY",
+                "status": "PROPOSED",
+                "quality_gate": {"visible": True, "publish_eligible": True},
+                "payload": {
+                    "schema_preview": {
+                        "preview_only": True,
+                        "schema_write_ready": True,
+                        "jsonld": {"@type": "Product"},
+                        "field_sources": {
+                            "Offer.price": {
+                                "field": "price",
+                                "source": "weak_extract",
+                                "confidence": "low",
+                            }
+                        },
+                    }
+                },
+                "business_context": {"outcome": "structured_data_quality"},
+            },
+        ]
+    )
+    db.measurement_jobs.insert_many(
+        [
+            {"project_id": project_id, "execution_id": execution_id, "status": "validated"},
+            {"project_id": project_id, "execution_id": str(ObjectId()), "status": "pending"},
+        ]
+    )
+
+    report = get_project_publishability_diagnostic(project_id, db=db)
+    sanity = {item["code"]: item for item in report["sanity_checks"]["details"]}
+
+    assert report["sanity_checks"]["passed"] is False
+    assert sanity["publishable_but_not_visible"]["count"] == 1
+    assert sanity["measured_without_applied_execution"]["count"] == 1
+    assert sanity["measurement_pending_without_applied_execution"]["count"] == 1
+    assert sanity["product_schema_publishable"]["count"] == 1
+    assert sanity["product_schema_write_ready"]["count"] == 1
+    assert sanity["low_confidence_schema_preview_fact"]["count"] == 1
 
 
 def test_observability_funnel_uses_latest_completed_scan_scope(test_env):
