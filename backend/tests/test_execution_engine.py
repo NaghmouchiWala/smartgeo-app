@@ -926,6 +926,51 @@ def test_apply_v0_dry_run_approval_rejects_code_like_alt_text():
     assert payload["results"][0]["reason"] == "alt_text_suggestion_missing"
 
 
+def test_apply_v0_dry_run_approval_rejects_meta_without_cms_mapping():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="UPDATE_META_DESCRIPTION",
+        status="PROPOSED",
+        proposed="A clear search summary that should not be previewed without a CMS page match.",
+    )
+
+    payload = approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=str(ObjectId()),
+        db=get_db(),
+    )
+
+    assert payload["approved"] == 0
+    assert payload["results"][0]["reason"] == "cms_mapping_missing"
+
+
+def test_apply_v0_dry_run_approval_rejects_unsafe_meta_write_policy():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="UPDATE_META_DESCRIPTION",
+        status="PROPOSED",
+        proposed="A clear product search summary that still needs a safe SEO write target.",
+    )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="501")
+
+    payload = approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=str(ObjectId()),
+        db=get_db(),
+    )
+
+    assert payload["approved"] == 0
+    assert payload["results"][0]["reason"] == "write_policy_not_safe"
+
+
 def test_apply_v0_dry_run_approval_rejects_product_schema():
     project_id = str(ObjectId())
     page_id = str(ObjectId())

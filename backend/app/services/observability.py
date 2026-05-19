@@ -118,6 +118,23 @@ _APPLY_V0_ACTION_ORDER = {
     "UPDATE_TITLE": 1,
     "ADD_ALT_TEXT": 2,
 }
+_APPLY_V0_REASON_GROUP_LABELS = {
+    "ready": "Ready for dry-run approval",
+    "wordpress_setup": "WordPress setup",
+    "draft_or_target_quality": "Draft or target quality",
+    "safety_or_freshness": "Safety or fresh scan",
+    "already_reviewed_or_not_waiting": "Already reviewed or not waiting",
+    "outside_v0_scope": "Outside Apply V0 scope",
+    "measurement_only": "Measurement only",
+}
+_APPLY_V0_REASON_GROUP_NEXT_STEPS = {
+    "wordpress_setup": "Improve WordPress matching or safe write targets before publishing.",
+    "draft_or_target_quality": "Improve the proposed text or image target before preview.",
+    "safety_or_freshness": "Refresh the audit evidence or fix the safety gate first.",
+    "already_reviewed_or_not_waiting": "Use the regular publish preview only for approved ready items.",
+    "outside_v0_scope": "Keep these recommendations in review or manual workflows for now.",
+    "measurement_only": "Keep publishability separate from Search Console measurement.",
+}
 _COMMERCE_ACTION_TYPES = {
     "UPDATE_TITLE",
     "UPDATE_META_DESCRIPTION",
@@ -650,6 +667,53 @@ def _nested_counter_items(counter: Counter[tuple[str, str]], *, limit: int | Non
         {"key": key, "reason": reason, "count": int(count)}
         for (key, reason), count in counter.most_common(limit)
     ]
+
+
+def _apply_v0_reason_group(reason: str | None) -> str:
+    code = str(reason or "")
+    if not code:
+        return "ready"
+    if code in {"cms_connection_missing", "cms_mapping_missing", "write_policy_not_safe"}:
+        return "wordpress_setup"
+    if code in {
+        "alt_text_targets_missing",
+        "alt_text_suggestion_missing",
+        "media_target_not_resolved",
+        "weak_proposed_text",
+    }:
+        return "draft_or_target_quality"
+    if code in {
+        "quality_gate_failed",
+        "payload_unsafe",
+        "snapshot_untrusted",
+        "render_required",
+        "render_budget_exhausted",
+        "stale_data",
+        "quality_gate_needs_refresh",
+    }:
+        return "safety_or_freshness"
+    if code in {"not_in_review_queue", "not_waiting_for_review"}:
+        return "already_reviewed_or_not_waiting"
+    if code in {
+        "search_console_not_connected",
+        "search_console_sync_pending",
+        "no_search_console_data_for_page",
+        "low_impressions",
+        "measurement_pending",
+    }:
+        return "measurement_only"
+    return "outside_v0_scope"
+
+
+def _normalized_block_reason(reason: Any) -> str:
+    code = str(reason or "").strip()
+    if code == "unsafe_payload":
+        return "payload_unsafe"
+    if code == "unreliable_snapshot":
+        return "snapshot_untrusted"
+    if code in BLOCK_REASONS:
+        return code
+    return ""
 
 
 def _media_url_normalized(value: Any) -> str:
@@ -1595,8 +1659,8 @@ def _apply_v0_block_reason(
     if action_type not in _APPLY_V0_ACTION_TYPES:
         return "not_apply_v0_candidate"
     if not _is_visible_action(action):
-        reason = str(quality_gate.get("suppression_reason") or "")
-        if reason in BLOCK_REASONS:
+        reason = _normalized_block_reason(quality_gate.get("suppression_reason"))
+        if reason:
             return reason
         return "quality_gate_failed"
     if str(action.get("status") or "PROPOSED") != "PROPOSED":
@@ -1698,6 +1762,9 @@ def get_project_apply_v0_candidates(
     candidates: list[dict[str, Any]] = []
     excluded_reasons: Counter[str] = Counter()
     excluded_by_type: Counter[tuple[str, str]] = Counter()
+    excluded_by_group: Counter[str] = Counter()
+    supported_excluded_by_group: Counter[str] = Counter()
+    checked_by_type: Counter[str] = Counter()
     candidate_types: Counter[str] = Counter()
     measurement_states: Counter[str] = Counter()
     approval_states: Counter[str] = Counter()
@@ -1705,6 +1772,7 @@ def get_project_apply_v0_candidates(
 
     for action in action_docs:
         action_type = str(action.get("type") or "")
+        checked_by_type[action_type or "unknown"] += 1
         page_id = str(action.get("page_id") or "")
         mapping = mapping_by_page_id.get(page_id)
         policy = _resolve_apply_v0_policy(
@@ -1722,6 +1790,10 @@ def get_project_apply_v0_candidates(
         if block_reason:
             excluded_reasons[block_reason] += 1
             excluded_by_type[(action_type or "unknown", block_reason)] += 1
+            reason_group = _apply_v0_reason_group(block_reason)
+            excluded_by_group[reason_group] += 1
+            if action_type in _APPLY_V0_ACTION_TYPES:
+                supported_excluded_by_group[reason_group] += 1
             continue
 
         measurement_state = _measurement_state_for_action(
@@ -1774,6 +1846,10 @@ def get_project_apply_v0_candidates(
     )
     first_batch = candidates[:bounded_limit]
     approved_for_dry_run = int(approval_states.get("approved_for_dry_run", 0))
+    top_excluded_group = excluded_by_group.most_common(1)[0][0] if excluded_by_group else ""
+    top_supported_excluded_group = (
+        supported_excluded_by_group.most_common(1)[0][0] if supported_excluded_by_group else ""
+    )
     return {
         "project_id": project_id,
         "scan_scope": SCAN_SCOPE_LATEST_COMPLETED,
@@ -1789,6 +1865,12 @@ def get_project_apply_v0_candidates(
         },
         "totals": {
             "recommendations_checked": len(action_docs),
+            "supported_action_types_checked": sum(
+                count for action_type, count in checked_by_type.items() if action_type in _APPLY_V0_ACTION_TYPES
+            ),
+            "outside_apply_v0_scope": sum(
+                count for action_type, count in checked_by_type.items() if action_type not in _APPLY_V0_ACTION_TYPES
+            ),
             "ready_for_review": len(candidates),
             "approved_for_dry_run": approved_for_dry_run,
             "ready_for_dry_run": approved_for_dry_run,
@@ -1796,6 +1878,15 @@ def get_project_apply_v0_candidates(
             "excluded": max(0, len(action_docs) - len(candidates)),
         },
         "distribution": {
+            "checked_by_action_type": [
+                {
+                    "key": item["key"],
+                    "label": _APPLY_V0_ACTION_LABELS.get(item["key"], item["key"].replace("_", " ").title()),
+                    "count": item["count"],
+                    "in_apply_v0_scope": item["key"] in _APPLY_V0_ACTION_TYPES,
+                }
+                for item in _counter_items(checked_by_type, limit=20)
+            ],
             "ready_by_action_type": [
                 {
                     "key": item["key"],
@@ -1828,7 +1919,47 @@ def get_project_apply_v0_candidates(
                 }
                 for item in _counter_items(excluded_reasons, limit=12)
             ],
+            "excluded_reason_groups": [
+                {
+                    "key": item["key"],
+                    "label": _APPLY_V0_REASON_GROUP_LABELS.get(item["key"], item["key"].replace("_", " ").capitalize()),
+                    "count": item["count"],
+                    "next_step": _APPLY_V0_REASON_GROUP_NEXT_STEPS.get(item["key"], ""),
+                }
+                for item in _counter_items(excluded_by_group, limit=8)
+            ],
+            "supported_excluded_reason_groups": [
+                {
+                    "key": item["key"],
+                    "label": _APPLY_V0_REASON_GROUP_LABELS.get(item["key"], item["key"].replace("_", " ").capitalize()),
+                    "count": item["count"],
+                    "next_step": _APPLY_V0_REASON_GROUP_NEXT_STEPS.get(item["key"], ""),
+                }
+                for item in _counter_items(supported_excluded_by_group, limit=8)
+            ],
             "excluded_by_action_type": _nested_counter_items(excluded_by_type, limit=20),
+        },
+        "diagnostic": {
+            "candidate_count": len(candidates),
+            "has_previewable_candidates": bool(candidates),
+            "primary_blocker_group": top_excluded_group or None,
+            "primary_blocker_label": _APPLY_V0_REASON_GROUP_LABELS.get(top_excluded_group, "") if top_excluded_group else None,
+            "primary_supported_blocker_group": top_supported_excluded_group or None,
+            "primary_supported_blocker_label": (
+                _APPLY_V0_REASON_GROUP_LABELS.get(top_supported_excluded_group, "")
+                if top_supported_excluded_group
+                else None
+            ),
+            "recommended_next_step": (
+                _APPLY_V0_REASON_GROUP_NEXT_STEPS.get(top_supported_excluded_group or top_excluded_group)
+                if (top_supported_excluded_group or top_excluded_group)
+                else "Approve a tiny batch and run the dry-run preview."
+            ),
+            "publishability_separation": {
+                "search_console_blocks_publish": False,
+                "product_schema_in_apply_v0": False,
+                "dry_run_approval_changes_cms": False,
+            },
         },
         "first_batch": first_batch,
         "guardrails": [

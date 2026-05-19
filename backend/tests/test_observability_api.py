@@ -489,6 +489,8 @@ def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
     assert res.status_code == 200, res.text
     payload = res.json()
     assert payload["read_only"] is True
+    assert payload["totals"]["supported_action_types_checked"] == 1
+    assert payload["totals"]["outside_apply_v0_scope"] == 1
     assert payload["totals"]["ready_for_review"] == 1
     assert payload["totals"]["ready_for_dry_run"] == 0
     assert payload["totals"]["approved_for_dry_run"] == 0
@@ -503,6 +505,11 @@ def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
     assert payload["first_batch"][0]["manual_approval_required"] is True
     assert any(item["key"] == "needs_approval" for item in payload["distribution"]["approval_states"])
     assert any(item["key"] == "not_apply_v0_candidate" for item in payload["distribution"]["excluded_reasons"])
+    assert any(item["key"] == "outside_v0_scope" for item in payload["distribution"]["excluded_reason_groups"])
+    assert payload["distribution"]["supported_excluded_reason_groups"] == []
+    assert payload["diagnostic"]["has_previewable_candidates"] is True
+    assert payload["diagnostic"]["publishability_separation"]["product_schema_in_apply_v0"] is False
+    assert payload["diagnostic"]["publishability_separation"]["dry_run_approval_changes_cms"] is False
     serialized = str(payload)
     assert "https://" not in serialized
     assert "example.com" not in serialized

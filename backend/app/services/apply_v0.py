@@ -7,6 +7,8 @@ from typing import Any
 
 from pymongo.database import Database
 
+from app.services.cms_connections import get_cms_connection
+from app.services.cms_write_policy import resolve_action_write_policy
 from app.services.mongo import get_db
 from app.services.utils import stable_json, validate_object_id
 
@@ -220,6 +222,52 @@ def validate_apply_v0_dry_run_approval(
     return {"ok": True, "reason": None, "approval": approval}
 
 
+def _load_apply_v0_mapping(action: dict[str, Any], *, project_id: str, db: Database) -> dict[str, Any] | None:
+    page_id = str(action.get("page_id") or "")
+    if not page_id:
+        return None
+    return db["cms_page_mappings"].find_one(
+        {"project_id": project_id, "page_id": page_id},
+        {"_id": 0, "cms_type": 1, "cms_resource_type": 1, "cms_resource_id": 1},
+    )
+
+
+def _apply_v0_write_policy_block_reason(
+    action: dict[str, Any],
+    *,
+    project_id: str,
+    db: Database,
+) -> str | None:
+    action_type = str(action.get("type") or "")
+    if action_type not in APPLY_V0_SUPPORTED_ACTION_TYPES:
+        return "unsupported_action_type"
+    if action_type in {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"}:
+        mapping = _load_apply_v0_mapping(action, project_id=project_id, db=db)
+        if mapping is None:
+            return "cms_mapping_missing"
+        cms_connection = get_cms_connection(project_id, db=db) or {}
+        cms_type = str(cms_connection.get("cms_type") or mapping.get("cms_type") or "wordpress")
+        resource_type = str(mapping.get("cms_resource_type") or action.get("cms_resource_type") or "page")
+        policy = resolve_action_write_policy(
+            action=action,
+            cms_type=cms_type,
+            resource_type=resource_type,
+            cms_connection=cms_connection,
+        )
+        if not bool(policy.get("safe")):
+            return "write_policy_not_safe"
+    if action_type == "ADD_ALT_TEXT":
+        policy = resolve_action_write_policy(
+            action=action,
+            cms_type="wordpress",
+            resource_type="media",
+            cms_connection=get_cms_connection(project_id, db=db) or {},
+        )
+        if not bool(policy.get("safe")):
+            return "write_policy_not_safe"
+    return None
+
+
 def approve_apply_v0_dry_run(
     *,
     project_id: str,
@@ -272,6 +320,10 @@ def approve_apply_v0_dry_run(
             continue
         if quality_gate.get("publish_eligible") is False:
             results.append({"action_id": action_id, "status": "SKIPPED", "reason": "not_publishable_policy"})
+            continue
+        write_policy_block_reason = _apply_v0_write_policy_block_reason(action, project_id=project_id, db=database)
+        if write_policy_block_reason:
+            results.append({"action_id": action_id, "status": "SKIPPED", "reason": write_policy_block_reason})
             continue
         target_fingerprints: list[dict[str, Any]] = []
         if action_type == "ADD_ALT_TEXT":
