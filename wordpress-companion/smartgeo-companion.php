@@ -2,8 +2,8 @@
 /**
  * Plugin Name: SmartGEO Companion
  * Plugin URI: https://smartgeo.ai
- * Description: Companion plugin for SmartGEO. Supports approved FAQ blocks and SEO-only meta fields for supported WordPress SEO plugins.
- * Version: 0.2.0
+ * Description: Companion plugin for SmartGEO. Supports approved FAQ blocks and SEO-only meta description fields for supported WordPress SEO plugins.
+ * Version: 0.2.1
  * Author: SmartGEO
  * License: GPL-2.0-or-later
  * Text Domain: smartgeo-companion
@@ -14,7 +14,7 @@ if (!defined('ABSPATH')) {
 }
 
 final class SmartGEO_Companion {
-    const VERSION = '0.2.0';
+    const VERSION = '0.2.1';
     const NAMESPACE = 'smartgeo/v1';
     const FAQ_ENABLED_META = '_seo_opt_faq_enabled';
     const FAQ_DATA_META = '_seo_opt_faq_data';
@@ -34,11 +34,10 @@ final class SmartGEO_Companion {
             'companion_faq_render',
             'companion_jsonld_render',
             'companion_meta_sync',
-            'companion_media_hooks',
         );
         if (self::supports_seo_routes()) {
             $capabilities[] = 'companion_seo_read';
-            $capabilities[] = 'companion_seo_write';
+            $capabilities[] = 'companion_meta_description_write';
         }
         return $capabilities;
     }
@@ -205,8 +204,16 @@ final class SmartGEO_Companion {
             );
         }
 
+        if (array_key_exists('seo_title', $payload)) {
+            return new WP_Error(
+                'smartgeo_unsupported_seo_field',
+                'SEO title publishing is not enabled in this Companion version.',
+                array('status' => 400)
+            );
+        }
+
         $keys = self::seo_meta_keys($provider);
-        if (empty($keys['title']) || empty($keys['description'])) {
+        if (empty($keys['description'])) {
             return new WP_Error(
                 'smartgeo_missing_seo_keys',
                 'SEO meta keys could not be resolved for this provider.',
@@ -214,24 +221,18 @@ final class SmartGEO_Companion {
             );
         }
 
-        $has_change = false;
-        if (array_key_exists('seo_title', $payload)) {
-            update_post_meta($post_id, $keys['title'], sanitize_text_field((string) $payload['seo_title']));
-            $has_change = true;
-        }
         if (array_key_exists('meta_description', $payload)) {
             update_post_meta($post_id, $keys['description'], sanitize_text_field((string) $payload['meta_description']));
-            $has_change = true;
+            return rest_ensure_response(self::get_seo_state($post_id));
         }
-        if (!$has_change) {
+
+        if (!array_key_exists('meta_description', $payload)) {
             return new WP_Error(
                 'smartgeo_empty_seo_update',
-                'No SEO fields were provided to update.',
+                'No supported SEO fields were provided to update.',
                 array('status' => 400)
             );
         }
-
-        return rest_ensure_response(self::get_seo_state($post_id));
     }
 
     private static function sanitize_resource_type($resource_type) {

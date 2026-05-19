@@ -195,27 +195,12 @@ class WordPressClient:
         resource_kind = str(resource_type or "").strip().lower()
         provider = str(seo_provider or SEO_PROVIDER_UNKNOWN).strip().lower() or SEO_PROVIDER_UNKNOWN
         if resource_kind == "product":
-            if companion_seo_enabled and provider in {SEO_PROVIDER_YOAST, SEO_PROVIDER_RANKMATH}:
-                return {
-                    "target": "companion_seo_title",
-                    "safe": True,
-                    "provider": provider,
-                    "applies_to_visible_content": False,
-                }
             return {
                 "target": "product_name",
                 "safe": False,
                 "provider": SEO_PROVIDER_NATIVE,
                 "warning": "Publishing this title directly would change the visible WooCommerce product name, not only the SEO title.",
                 "applies_to_visible_content": True,
-            }
-
-        if companion_seo_enabled and provider in {SEO_PROVIDER_YOAST, SEO_PROVIDER_RANKMATH}:
-            return {
-                "target": "companion_seo_title",
-                "safe": True,
-                "provider": provider,
-                "applies_to_visible_content": False,
             }
 
         return {

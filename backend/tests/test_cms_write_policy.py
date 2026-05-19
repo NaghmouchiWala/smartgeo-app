@@ -36,7 +36,7 @@ def test_update_title_product_requires_manual_review_without_safe_seo_target():
     assert policy["companion_recommended"] is True
 
 
-def test_update_title_product_prefers_companion_seo_when_available():
+def test_update_title_product_stays_manual_even_when_companion_meta_description_is_available():
     policy = resolve_action_write_policy(
         action={"type": "UPDATE_TITLE"},
         cms_type="wordpress",
@@ -45,15 +45,15 @@ def test_update_title_product_prefers_companion_seo_when_available():
             seo_provider="yoast",
             companion_installed=True,
             companion_compatible=True,
-            companion_version="0.2.0",
-            companion_capabilities=["companion_seo_read", "companion_seo_write"],
+            companion_version="0.2.1",
+            companion_capabilities=["companion_seo_read", "companion_meta_description_write"],
         ),
     )
 
-    assert policy["mode"] == COMPANION_ENHANCED
-    assert policy["safe"] is True
-    assert policy["write_target"] == "companion_seo_title"
-    assert policy["applies_to_visible_content"] is False
+    assert policy["mode"] == MANUAL_REVIEW
+    assert policy["safe"] is False
+    assert policy["write_target"] == "product_name"
+    assert policy["applies_to_visible_content"] is True
 
 
 def test_update_meta_description_product_blocks_without_safe_seo_only_target():
@@ -78,8 +78,8 @@ def test_update_meta_description_product_prefers_companion_seo_when_available():
             seo_provider="yoast",
             companion_installed=True,
             companion_compatible=True,
-            companion_version="0.2.0",
-            companion_capabilities=["companion_seo_read", "companion_seo_write"],
+            companion_version="0.2.1",
+            companion_capabilities=["companion_seo_read", "companion_meta_description_write"],
         ),
     )
 
@@ -261,8 +261,8 @@ def test_companion_seopress_detection_does_not_enable_companion_seo_write_path()
             seo_provider="seopress",
             companion_installed=True,
             companion_compatible=True,
-            companion_version="0.2.0",
-            companion_capabilities=["companion_seo_read", "companion_seo_write"],
+            companion_version="0.2.1",
+            companion_capabilities=["companion_seo_read", "companion_meta_description_write"],
         ),
     )
 
@@ -294,7 +294,7 @@ def test_companion_old_version_does_not_enable_companion_seo_write_path():
             companion_installed=True,
             companion_compatible=True,
             companion_version="0.1.0",
-            companion_capabilities=["companion_seo_read", "companion_seo_write"],
+            companion_capabilities=["companion_seo_read", "companion_meta_description_write"],
         ),
     )
 

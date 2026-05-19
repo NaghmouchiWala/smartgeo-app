@@ -6,7 +6,7 @@ The plugin is intentionally narrow. It is not a universal CMS bridge and it does
 
 ## Current Scope
 
-Today the Companion supports SmartGEO-managed FAQ rendering and SEO-only metadata updates on supported WordPress resources.
+Today the Companion supports SmartGEO-managed FAQ rendering and SEO-only meta description updates on supported WordPress resources.
 
 It can:
 
@@ -17,7 +17,8 @@ It can:
 - render a visible FAQ block below content
 - inject matching FAQPage JSON-LD only when the visible FAQ block is rendered
 - remove stored FAQ payloads for rollback
-- read and update SEO title/meta description fields for supported SEO plugins
+- read SEO title and meta description fields for supported SEO plugins
+- update meta description fields for supported SEO plugins
 
 It does not currently claim:
 
@@ -25,6 +26,7 @@ It does not currently claim:
 - universal CMS parity outside WordPress
 - ownership of all SEO/GEO action types
 - ownership of the current `ADD_ALT_TEXT` execution path
+- media-library matching or media hooks
 - Product Schema publishing
 
 ## Supported Resource Types

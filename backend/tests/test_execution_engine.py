@@ -838,7 +838,7 @@ async def test_apply_v0_dry_run_blocks_candidate_changed_after_approval():
     assert cms.media["201"]["alt_text"] == ""
 
 
-def test_apply_v0_dry_run_approval_rejects_slug_like_alt_text():
+def test_apply_v0_dry_run_approval_rejects_alt_text_outside_initial_scope():
     project_id = str(ObjectId())
     page_id = str(ObjectId())
     action_id = _insert_action(
@@ -879,10 +879,10 @@ def test_apply_v0_dry_run_approval_rejects_slug_like_alt_text():
     )
 
     assert payload["approved"] == 0
-    assert payload["results"][0]["reason"] == "alt_text_suggestion_missing"
+    assert payload["results"][0]["reason"] == "unsupported_action_type"
 
 
-def test_apply_v0_dry_run_approval_rejects_code_like_alt_text():
+def test_apply_v0_dry_run_approval_rejects_code_like_alt_text_outside_initial_scope():
     project_id = str(ObjectId())
     page_id = str(ObjectId())
     action_id = _insert_action(
@@ -923,7 +923,7 @@ def test_apply_v0_dry_run_approval_rejects_code_like_alt_text():
     )
 
     assert payload["approved"] == 0
-    assert payload["results"][0]["reason"] == "alt_text_suggestion_missing"
+    assert payload["results"][0]["reason"] == "unsupported_action_type"
 
 
 def test_apply_v0_dry_run_approval_rejects_meta_without_cms_mapping():

@@ -19,7 +19,7 @@ def test_companion_rollback_none_current_value_is_normalized_to_empty_string():
         cms_connection={
             "companion_installed": True,
             "companion_compatible": True,
-            "companion_capabilities": ["companion_seo_read", "companion_seo_write"],
+            "companion_capabilities": ["companion_seo_read", "companion_meta_description_write"],
         },
     )
 

@@ -11,6 +11,7 @@ from pymongo.database import Database
 
 from app.services.actions import SCAN_SCOPE_LATEST_COMPLETED, STATUS_APPROVED, _build_scan_scope_filter
 from app.services.apply_v0 import (
+    APPLY_V0_SUPPORTED_ACTION_TYPES,
     approved_apply_v0_action_ids,
     strong_apply_v0_alt_suggestion,
     strong_apply_v0_text_suggestion,
@@ -107,7 +108,7 @@ BLOCK_REASON_LABELS = {
 
 PROJECT_BLOCK_REASONS = {"cms_mapping_missing", "search_console_not_connected", "search_console_sync_pending"}
 _COMMERCE_SNIPPET_ACTIONS = {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"}
-_APPLY_V0_ACTION_TYPES = {"UPDATE_META_DESCRIPTION", "UPDATE_TITLE", "ADD_ALT_TEXT"}
+_APPLY_V0_ACTION_TYPES = set(APPLY_V0_SUPPORTED_ACTION_TYPES)
 _APPLY_V0_ACTION_LABELS = {
     "UPDATE_META_DESCRIPTION": "Meta description",
     "UPDATE_TITLE": "Meta title",
@@ -1708,7 +1709,7 @@ def _apply_v0_meta_description_path_summary(
             "seo_write_available": bool(
                 cms_connection.get("companion_installed")
                 and cms_connection.get("companion_compatible")
-                and "companion_seo_write" in list(cms_connection.get("companion_capabilities") or [])
+                and "companion_meta_description_write" in list(cms_connection.get("companion_capabilities") or [])
             ),
         },
         "next_step": (
