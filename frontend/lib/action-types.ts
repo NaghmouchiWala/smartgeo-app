@@ -20,6 +20,14 @@ export type PrioritizedActionGroupBy = "type" | "business_outcome" | "template"
 export type PrioritizedActionSortField = "priority_score" | "business_value_score" | "updated_at" | "clicks"
 export type PrioritizedActionSortDir = "asc" | "desc"
 export type PrioritizedActionScanScope = "latest_completed" | "all_current"
+export type RecommendationReadinessBucket =
+  | "ALL"
+  | "NEEDS_APPROVAL"
+  | "CAN_PUBLISH"
+  | "NEEDS_SETUP"
+  | "MANUAL_WORK"
+  | "SAFETY_CHECKS"
+  | "DONE"
 
 export interface WritePolicy {
   mode?: WritePolicyMode
@@ -199,6 +207,19 @@ export interface DashboardAction {
   payload_safe?: boolean
   publish_eligible?: boolean
   write_policy?: WritePolicy
+  execution_readiness?: {
+    bucket?: RecommendationReadinessBucket
+    label?: string
+    detail?: string
+    next_step?: string
+    reason_codes?: string[]
+    reviewable?: boolean
+    ready_to_publish?: boolean
+    needs_setup?: boolean
+    manual_work?: boolean
+    safety_blocked?: boolean
+    measurement_ready?: boolean
+  }
 }
 
 export interface PrioritizedActionsResponse {
@@ -210,6 +231,7 @@ export interface PrioritizedActionsResponse {
   sorted_by?: PrioritizedActionSortField
   sort_dir?: PrioritizedActionSortDir
   search?: string | null
+  readiness?: RecommendationReadinessBucket
   scan_scope?: PrioritizedActionScanScope
   listing_context?: {
     latest_completed_job_id?: string | null
@@ -245,6 +267,7 @@ export interface PrioritizedActionGroupsResponse {
   sorted_by?: PrioritizedActionSortField
   sort_dir?: PrioritizedActionSortDir
   search?: string | null
+  readiness?: RecommendationReadinessBucket
   scan_scope?: PrioritizedActionScanScope
   listing_context?: {
     latest_completed_job_id?: string | null

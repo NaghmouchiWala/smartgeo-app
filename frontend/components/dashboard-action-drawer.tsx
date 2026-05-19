@@ -11,6 +11,7 @@ import type { DashboardAction } from "@/lib/action-types"
 import { getAuditHistoryById, getPageAuditHistory } from "@/lib/audit-api"
 import type { AuditHistorySeriesItem } from "@/lib/audit-types"
 import { CompanionBadge, RecommendationConfidenceBadge, VisibleContentBadge, WritePolicyBadge } from "@/components/write-policy-badge"
+import type { RecommendationReadinessBucket } from "@/lib/action-types"
 
 interface ActionDrawerProps {
   action: DashboardAction | null
@@ -23,8 +24,11 @@ interface ActionDrawerProps {
 
 function formatWriteTarget(value?: string | null) {
   if (!value) return null
-  if (value === "manual_only") return "Manual review"
+  if (value === "manual_only") return "Manual task"
   if (value === "seo_meta") return "SEO metadata"
+  if (value === "wp_meta_description_chain") return "SEO meta description"
+  if (value === "wp_title_chain") return "SEO title"
+  if (value === "wp_media_alt_text") return "Image alt text"
   if (value === "structured_data") return "Structured data"
   return value
     .replaceAll("_", " ")
@@ -35,18 +39,58 @@ function formatWriteTarget(value?: string | null) {
 function formatWritePolicyWarning(value?: string | null) {
   if (!value) return null
   if (/not explicitly classified/i.test(value) || /CMS write path/i.test(value)) {
-    return "This recommendation needs a supported publishing path before it can be applied safely."
+    return "SmartGEO cannot publish this change until the WordPress target is confirmed."
   }
   return value
 }
 
-function formatFieldModified(value?: string | null) {
+function formatProvider(value?: string | null) {
   if (!value) return null
-  if (value === "manual_recommendation") return "Manual review"
+  if (value === "yoast") return "Yoast SEO"
+  if (value === "rankmath") return "Rank Math"
+  if (value === "wordpress") return "WordPress"
   return value
     .replaceAll("_", " ")
     .toLowerCase()
     .replace(/^\w/, (letter) => letter.toUpperCase())
+}
+
+function formatFieldModified(value?: string | null) {
+  if (!value) return null
+  if (value === "manual_recommendation") return "Manual task"
+  return value
+    .replaceAll("_", " ")
+    .toLowerCase()
+    .replace(/^\w/, (letter) => letter.toUpperCase())
+}
+
+function readinessTone(bucket?: RecommendationReadinessBucket) {
+  if (bucket === "CAN_PUBLISH") return "border-emerald-200 bg-emerald-50 text-emerald-700"
+  if (bucket === "NEEDS_APPROVAL") return "border-blue-200 bg-blue-50 text-blue-700"
+  if (bucket === "NEEDS_SETUP") return "border-amber-200 bg-amber-50 text-amber-800"
+  if (bucket === "MANUAL_WORK") return "border-slate-200 bg-slate-50 text-slate-700"
+  if (bucket === "SAFETY_CHECKS") return "border-red-200 bg-red-50 text-red-700"
+  return "border-border bg-background text-muted-foreground"
+}
+
+function readinessTitle(bucket?: RecommendationReadinessBucket) {
+  if (bucket === "CAN_PUBLISH") return "Ready for Publish"
+  if (bucket === "NEEDS_APPROVAL") return "Needs review"
+  if (bucket === "NEEDS_SETUP") return "WordPress setup"
+  if (bucket === "MANUAL_WORK") return "Manual task"
+  if (bucket === "SAFETY_CHECKS") return "Safety hold"
+  if (bucket === "DONE") return "Done"
+  return "Work queue"
+}
+
+function statusLabel(value?: string) {
+  if (value === "PROPOSED") return "To review"
+  if (value === "APPROVED") return "Approved"
+  if (value === "REJECTED") return "Rejected"
+  if (value === "APPLIED") return "Published"
+  return value
+    ? value.replaceAll("_", " ").toLowerCase().replace(/^\w/, (letter) => letter.toUpperCase())
+    : "Updated"
 }
 
 const PRODUCT_SCHEMA_STATE_LABELS: Record<string, string> = {
@@ -62,7 +106,7 @@ const PRODUCT_SCHEMA_REASON_LABELS: Record<string, string> = {
   missing_visible_currency: "Currency is not verified",
   missing_offer: "Price or availability details are missing",
   missing_product: "Product Schema is missing",
-  manual_review_before_publish: "Review required before publishing",
+  manual_review_before_publish: "Needs Product Schema review",
   "Offer.price": "Price needs verification",
   "Offer.priceCurrency": "Currency needs verification",
   price: "Price needs verification",
@@ -113,7 +157,7 @@ function formatProductSchemaState(value?: string | null) {
 function formatProductSchemaSummary(value?: string | null) {
   if (!value) return null
   if (/Product\/Offer JSON-LD/i.test(value)) {
-    return "Review Product Schema against the details shoppers can see before publishing."
+    return "Review Product Schema against the product details shoppers can see."
   }
   return value
     .replace(/Product\/Offer JSON-LD/gi, "Product Schema")
@@ -269,9 +313,21 @@ export function DashboardActionDrawer({
     productSchemaOffers?.priceCurrency ? ["Currency", String(productSchemaOffers.priceCurrency)] : null,
     productSchemaOffers?.availability ? ["Availability", String(productSchemaOffers.availability).replace("https://schema.org/", "")] : null,
   ].filter(Boolean) as Array<[string, string]>
-  const writeTargetLabel = formatWriteTarget(action.write_policy?.write_target)
-  const writeWarningLabel = formatWritePolicyWarning(action.write_policy?.warning)
+  const rawWriteTarget = action.write_policy?.write_target
   const fieldModifiedLabel = formatFieldModified(action.field_modified)
+  const readiness = action.execution_readiness
+  const readinessBucket = readiness?.bucket
+  const writeTargetLabel =
+    readinessBucket === "NEEDS_SETUP" && rawWriteTarget === "manual_only"
+      ? "Not matched yet"
+      : formatWriteTarget(rawWriteTarget)
+  const providerLabel = formatProvider(action.write_policy?.provider)
+  const writeWarningLabel =
+    readinessBucket === "MANUAL_WORK"
+      ? "This stays as manual work; SmartGEO will not publish it automatically."
+      : formatWritePolicyWarning(action.write_policy?.warning)
+  const canApproveForPublishReview = action.status === "PROPOSED" && readinessBucket === "NEEDS_APPROVAL"
+  const canDismiss = action.status === "PROPOSED" && readinessBucket !== "NEEDS_APPROVAL"
 
   return (
     <>
@@ -317,6 +373,32 @@ export function DashboardActionDrawer({
             <label className="text-sm font-medium text-muted-foreground uppercase">URL</label>
             <p className="mt-2 p-3 bg-muted rounded-lg font-mono text-sm break-all">{action.url}</p>
           </div>
+
+          {readiness ? (
+            <div>
+              <label className="text-sm font-medium text-muted-foreground uppercase">Work queue</label>
+              <div className="mt-2 rounded-lg border border-border bg-muted/20 p-3 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline" className={readinessTone(readinessBucket)}>
+                    {readiness.label || readinessTitle(readinessBucket)}
+                  </Badge>
+                  {readiness.measurement_ready ? (
+                    <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700">
+                      Search Console baseline available
+                    </Badge>
+                  ) : null}
+                </div>
+                {readiness.detail ? (
+                  <p className="text-sm text-muted-foreground leading-relaxed">{readiness.detail}</p>
+                ) : null}
+                {readiness.next_step ? (
+                  <p className="text-xs text-muted-foreground">
+                    Next step: <span className="font-medium text-foreground">{readiness.next_step}</span>
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
           <div>
             <label className="text-sm font-medium text-muted-foreground uppercase">Page reference</label>
@@ -384,7 +466,7 @@ export function DashboardActionDrawer({
                 ) : null}
                 {action.value_summary ? (
                   <p className="text-xs text-muted-foreground">
-                    Value: {action.value_summary}
+                    Value: {isProductSchemaRecommendation ? formatProductSchemaSummary(action.value_summary) : action.value_summary}
                   </p>
                 ) : null}
                 {fieldModifiedLabel ? (
@@ -447,12 +529,14 @@ export function DashboardActionDrawer({
 
           {action.write_policy && (
             <div>
-              <label className="text-sm font-medium text-muted-foreground uppercase">Publishing path</label>
+              <label className="text-sm font-medium text-muted-foreground uppercase">
+                {readinessBucket === "MANUAL_WORK" ? "Publish path" : "WordPress target"}
+              </label>
               <div className="mt-2 rounded-lg border border-border bg-muted/20 p-3 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <WritePolicyBadge mode={action.write_policy.mode} />
-                  {action.write_policy.provider ? (
-                    <Badge variant="outline">{action.write_policy.provider}</Badge>
+                  {providerLabel ? (
+                    <Badge variant="outline">{providerLabel}</Badge>
                   ) : null}
                   {action.write_policy.mode === "companion_enhanced" ? <CompanionBadge /> : null}
                   {action.write_policy.applies_to_visible_content ? <VisibleContentBadge /> : null}
@@ -495,7 +579,7 @@ export function DashboardActionDrawer({
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status={action.payload.manual_only ? "PROPOSED" : "APPROVED"} />
                   <span className="text-xs text-muted-foreground">
-                    {action.payload.manual_only ? "Needs review before publishing" : "Media target resolved; review before publishing"}
+                    {action.payload.manual_only ? "Manual wording needed" : "Media target matched; final preview required"}
                   </span>
                 </div>
                 {action.payload.summary ? <p className="text-sm text-muted-foreground leading-relaxed">{action.payload.summary}</p> : null}
@@ -636,7 +720,7 @@ export function DashboardActionDrawer({
                   </pre>
                 </details>
                 <p className="text-xs text-amber-800">
-                  Nothing is changed here. Review which product details are trusted before publishing Product Schema.
+                  Nothing is changed here. Product Schema publishing is not enabled from this workflow.
                 </p>
               </div>
             </div>
@@ -694,19 +778,30 @@ export function DashboardActionDrawer({
           </div>
 
           <div className="flex gap-3 pt-4 border-t border-border">
-            {action.status === "PROPOSED" && (
+            {canApproveForPublishReview ? (
               <>
                 <Button onClick={() => onApprove?.(action.id)} className="flex-1" disabled={!onApprove || isProcessing}>
                   {isProcessing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                  Approve
+                  Approve for final preview
                 </Button>
                 <Button onClick={() => onReject?.(action.id)} variant="outline" className="flex-1" disabled={!onReject || isProcessing}>
                   Reject
                 </Button>
               </>
-            )}
+            ) : null}
+            {canDismiss ? (
+              <div className="w-full space-y-3">
+                <p className="text-xs text-muted-foreground">
+                  This recommendation is not eligible for Publish approval from this view.
+                </p>
+                <Button onClick={() => onReject?.(action.id)} variant="outline" className="w-full" disabled={!onReject || isProcessing}>
+                  {isProcessing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+                  Dismiss recommendation
+                </Button>
+              </div>
+            ) : null}
             {action.status !== "PROPOSED" && (
-              <p className="text-xs text-muted-foreground py-2">Action is {action.status.toLowerCase()}</p>
+              <p className="text-xs text-muted-foreground py-2">Status: {statusLabel(action.status)}.</p>
             )}
           </div>
         </div>

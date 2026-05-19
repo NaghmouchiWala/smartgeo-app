@@ -166,7 +166,7 @@ describe("DashboardActionsTab", () => {
     })
 
     expect(screen.queryByRole("button", { name: "2" })).not.toBeInTheDocument()
-    expect(await screen.findByText(/grouped by business outcome/i)).toBeInTheDocument()
+    expect(await screen.findByText(/grouped by recommended outcome/i)).toBeInTheDocument()
   })
 
   it("labels approved actions truthfully instead of ready-to-publish", async () => {
@@ -191,9 +191,29 @@ describe("DashboardActionsTab", () => {
       )
       expect(screen.getByRole("tab", { name: /approved/i })).toHaveAttribute("data-state", "active")
       expect(screen.getByText("Publish").closest("div")).toHaveTextContent(
-        "Approved actions can still include items that are already scheduled or running. Use Publish for one-click-ready execution state.",
+        "Approved means you accepted the recommendation. Use Publish only for changes that pass preview, CMS mapping, freshness, and safety checks.",
       )
     })
+  })
+
+  it("filters by execution path separately from approval status", async () => {
+    const user = userEvent.setup()
+    render(<DashboardActionsTab projectId="project-1" refreshTrigger={0} />)
+
+    expect(await screen.findByText("Work queue")).toBeInTheDocument()
+    await user.click(screen.getByRole("tab", { name: /ready for publish/i }))
+
+    await waitFor(() => {
+      expect(fetchJSONMock).toHaveBeenLastCalledWith(
+        "/projects/project-1/actions/prioritized/groups",
+        expect.objectContaining({
+          status: "ALL",
+          readiness: "CAN_PUBLISH",
+        }),
+      )
+    })
+    expect(screen.getByText(/Separate recommendations that need review/i)).toBeInTheDocument()
+    expect(screen.getByRole("tab", { name: /wordpress setup/i })).toBeInTheDocument()
   })
 
   it("keeps concrete action labels visible in grouped rows", async () => {
@@ -307,14 +327,14 @@ describe("DashboardActionsTab", () => {
 
     await user.click(await screen.findByRole("button", { name: /approve/i }))
     expect(approve).not.toHaveBeenCalled()
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("Approve group actions?")
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Approve reviewable changes?")
     expect(screen.getByRole("alertdialog")).toHaveTextContent("50 reviewable actions")
     await user.click(screen.getByRole("button", { name: /approve reviewable actions/i }))
     await waitFor(() => expect(approve).toHaveBeenCalledWith(expect.arrayContaining(["action-1"])))
 
-    await user.click(await screen.findByRole("button", { name: /reject all/i }))
+    await user.click(await screen.findByRole("button", { name: /reject batch/i }))
     expect(reject).not.toHaveBeenCalled()
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("Reject group actions?")
+    expect(screen.getByRole("alertdialog")).toHaveTextContent("Reject reviewable changes?")
     await user.click(screen.getByRole("button", { name: /reject reviewable actions/i }))
     await waitFor(() => expect(reject).toHaveBeenCalledWith(expect.arrayContaining(["action-1"])))
   })
@@ -365,7 +385,7 @@ describe("DashboardActionsTab", () => {
     expect(screen.queryByText(/gsc_missing|manual_only|suppressed|raw|unknown/i)).not.toBeInTheDocument()
   })
 
-  it("shows Product Schema groups as review-only batches instead of empty review groups", async () => {
+  it("shows Product Schema groups as manual tasks instead of approvable review groups", async () => {
     fetchJSONMock.mockImplementation(async (path: string) => {
       if (path.endsWith("/actions/prioritized/groups")) {
         return {
@@ -407,8 +427,8 @@ describe("DashboardActionsTab", () => {
 
     render(<DashboardActionsTab projectId="project-1" refreshTrigger={0} onBatchApprove={vi.fn()} />)
 
-    expect(await screen.findByText("Needs review")).toBeInTheDocument()
-    expect(screen.getByText("Product Schema needs review")).toBeInTheDocument()
+    expect(await screen.findByText("Manual task")).toBeInTheDocument()
+    expect(screen.getByText("516 items need manual work")).toBeInTheDocument()
     expect(screen.getByText(/516 Improve Product Schema/i)).toBeInTheDocument()
     expect(screen.queryByText("No items pending review")).not.toBeInTheDocument()
     expect(screen.queryByRole("button", { name: /approve/i })).not.toBeInTheDocument()

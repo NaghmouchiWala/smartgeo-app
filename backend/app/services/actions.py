@@ -19,6 +19,13 @@ from app.services.confidence_engine import (
     record_approval,
     record_rejection,
 )
+from app.services.recommendation_readiness import (
+    READINESS_ALL,
+    READINESS_NEEDS_APPROVAL,
+    classify_recommendation_readiness,
+    normalize_readiness_filter,
+    readiness_matches,
+)
 from app.services.template_detection import build_template_group_key, detect_template_fingerprint
 from app.services.utils import stable_json, updated_at_sort_key, utc_now, validate_object_id, with_id, get_logger
 
@@ -42,6 +49,7 @@ PRIORITIZED_SCAN_SCOPES = {SCAN_SCOPE_LATEST_COMPLETED, SCAN_SCOPE_ALL_CURRENT}
 _PRIORITY_SCORE_WINDOW_MULTIPLIER = 4
 _PRIORITY_SCORE_WINDOW_MIN = 200
 _PRIORITY_SCORE_WINDOW_MAX = 1000
+_READINESS_FILTER_WINDOW_MAX = 2500
 _COMMERCE_URL_RE = r"/(?:produit|product|products|categorie-produit|category|categories|collection|collections|shop)(?:/|$)"
 _TECHNICAL_FOUNDATION_ACTIONS = ["SET_HTML_LANG", "SET_VIEWPORT", "SET_CANONICAL", "ADD_H1"]
 _AI_READINESS_ACTIONS = [
@@ -576,6 +584,10 @@ def approve_action(action_id: str, db: Optional[Database] = None) -> dict | None
         return with_id(doc)
     if _is_manual_only_action(doc):
         return with_id(doc)
+    project_id = str(doc.get("project_id") or "")
+    enriched_doc = enrich_actions_with_write_policy(project_id=project_id, items=[with_id(doc) or doc], db=db)[0]
+    if (enriched_doc.get("execution_readiness") or {}).get("bucket") != READINESS_NEEDS_APPROVAL:
+        return with_id(doc)
 
     now = _utc_now()
     _col(db).update_one(
@@ -586,9 +598,9 @@ def approve_action(action_id: str, db: Optional[Database] = None) -> dict | None
         },
     )
     try:
-        connection = get_cms_connection(str(doc.get("project_id") or ""), db=db) or {}
+        connection = get_cms_connection(project_id, db=db) or {}
         record_approval(
-            project_id=str(doc.get("project_id") or ""),
+            project_id=project_id,
             action_type=str(doc.get("type") or ""),
             template_fingerprint=str(doc.get("template_fingerprint") or ""),
             cms_type=str(connection.get("cms_type") or ""),
@@ -667,15 +679,18 @@ def batch_approve_actions(
             "status": STATUS_PROPOSED,
     }
     _merge_and_filter_visible(approval_query)
-    _merge_and_filter_reviewable(approval_query)
-    approved_signal_docs = list(
-        _col(db).find(
-            approval_query,
-            {"type": 1, "template_fingerprint": 1},
-        )
-    )
+    candidate_docs = [with_id(doc) or doc for doc in _col(db).find(approval_query)]
+    enriched_candidates = enrich_actions_with_write_policy(project_id=project_id, items=candidate_docs, db=db)
+    approved_signal_docs = [
+        doc
+        for doc in enriched_candidates
+        if (doc.get("execution_readiness") or {}).get("bucket") == READINESS_NEEDS_APPROVAL
+    ]
+    approvable_oids = [validate_object_id(str(doc.get("id") or doc.get("_id") or ""), "action_id") for doc in approved_signal_docs]
+    if not approvable_oids:
+        return {"updated": 0, "skipped": total_requested, "total": total_requested}
     result = _col(db).update_many(
-        approval_query,
+        {"_id": {"$in": approvable_oids}, "project_id": project_id, "status": STATUS_PROPOSED},
         {"$set": {"status": STATUS_APPROVED, "approved_at": now, "updated_at": now}},
     )
     updated = result.modified_count
@@ -748,6 +763,7 @@ def list_actions_with_priority(
     sort_by: str = "priority_score",
     sort_dir: str = "desc",
     scan_scope: str = SCAN_SCOPE_ALL_CURRENT,
+    readiness: str | None = None,
     db: Optional[Database] = None,
 ) -> tuple[list[dict], int, dict[str, Any]]:
     """
@@ -768,6 +784,7 @@ def list_actions_with_priority(
     normalized_sort_by = sort_by if sort_by in PRIORITIZED_SORT_FIELDS else "priority_score"
     normalized_sort_dir = sort_dir if sort_dir in PRIORITIZED_SORT_DIRECTIONS else "desc"
     normalized_scan_scope = scan_scope if scan_scope in PRIORITIZED_SCAN_SCOPES else SCAN_SCOPE_ALL_CURRENT
+    normalized_readiness = normalize_readiness_filter(readiness)
     logged_status = status if status is not None else "ALL"
     q, latest_completed_job = _build_prioritized_query(
         project_id=project_id,
@@ -783,9 +800,12 @@ def list_actions_with_priority(
 
     db_started = perf_counter()
     seeded_gsc_metrics_map: dict[str, dict[str, Any]] = {}
+    fetch_offset = 0 if normalized_readiness else offset
+    fetch_limit = min(_READINESS_FILTER_WINDOW_MAX, max(limit, total)) if normalized_readiness else limit
+
     if normalized_sort_by == "updated_at":
         mongo_direction = DESCENDING if normalized_sort_dir == "desc" else 1
-        cursor = _col(db).find(q).sort("updated_at", mongo_direction).skip(offset).limit(limit)
+        cursor = _col(db).find(q).sort("updated_at", mongo_direction).skip(fetch_offset).limit(fetch_limit)
         actions = [normalized for doc in cursor if (normalized := with_id(doc)) is not None]
     elif normalized_sort_by == "clicks":
         mongo_direction = -1 if normalized_sort_dir == "desc" else 1
@@ -817,8 +837,8 @@ def list_actions_with_priority(
                 }
             },
             {"$sort": {"_sort_clicks": mongo_direction, "updated_at": DESCENDING}},
-            {"$skip": offset},
-            {"$limit": limit},
+            {"$skip": fetch_offset},
+            {"$limit": fetch_limit},
         ]
         actions = []
         for doc in _col(db).aggregate(pipeline):
@@ -835,8 +855,8 @@ def list_actions_with_priority(
     else:
         actions = _load_priority_score_candidates(
             q=q,
-            limit=limit,
-            offset=offset,
+            limit=fetch_limit if normalized_readiness else limit,
+            offset=0 if normalized_readiness else offset,
             sort_dir=normalized_sort_dir,
             total=total,
             db=db,
@@ -1017,9 +1037,14 @@ def list_actions_with_priority(
         }
         doc["search_console_status"] = search_console_status
         doc["search_console_message"] = search_console_message
+        doc["execution_readiness"] = classify_recommendation_readiness(doc)
     scoring_ms = round((perf_counter() - score_started) * 1000, 2)
 
     serialize_started = perf_counter()
+    if normalized_readiness:
+        actions = [action for action in actions if readiness_matches(action, normalized_readiness)]
+        total = len(actions)
+
     if normalized_sort_by in {"priority_score", "business_value_score"}:
         score_field = "business_value_score" if normalized_sort_by == "business_value_score" else "priority_score"
         actions.sort(
@@ -1030,14 +1055,17 @@ def list_actions_with_priority(
             reverse=normalized_sort_dir == "desc",
         )
         paged_actions = actions[offset : offset + limit]
+    elif normalized_readiness:
+        paged_actions = actions[offset : offset + limit]
     else:
         paged_actions = actions
     serialize_ms = round((perf_counter() - serialize_started) * 1000, 2)
 
     logger.info(
-        "prioritized_actions project_id=%s status=%s scan_scope=%s sort_by=%s sort_dir=%s search=%s total=%s returned=%s timings_ms=%s",
+        "prioritized_actions project_id=%s status=%s readiness=%s scan_scope=%s sort_by=%s sort_dir=%s search=%s total=%s returned=%s timings_ms=%s",
         project_id,
         logged_status,
+        normalized_readiness or READINESS_ALL,
         normalized_scan_scope,
         normalized_sort_by,
         normalized_sort_dir,
@@ -1163,9 +1191,11 @@ def build_prioritized_actions_payload(
     sort_by: str = "priority_score",
     sort_dir: str = "desc",
     scan_scope: str = SCAN_SCOPE_ALL_CURRENT,
+    readiness: str | None = None,
     include_status_counts: bool = False,
     db: Optional[Database] = None,
 ) -> dict[str, Any]:
+    normalized_readiness = normalize_readiness_filter(readiness)
     items, total, listing_context = list_actions_with_priority(
         status=None if status == "ALL" else status,
         project_id=project_id,
@@ -1178,6 +1208,7 @@ def build_prioritized_actions_payload(
         sort_by=sort_by,
         sort_dir=sort_dir,
         scan_scope=scan_scope,
+        readiness=normalized_readiness,
         db=db,
     )
 
@@ -1193,6 +1224,7 @@ def build_prioritized_actions_payload(
         "search": search,
         "action_type": action_type,
         "business_outcome": business_outcome,
+        "readiness": normalized_readiness or READINESS_ALL,
         "scan_scope": listing_context["scan_scope"],
         "listing_context": listing_context,
     }
@@ -1223,6 +1255,7 @@ def build_prioritized_action_groups_payload(
     scan_scope: str = SCAN_SCOPE_ALL_CURRENT,
     items_per_group: int = 50,
     group_by: str = "type",
+    readiness: str | None = None,
     include_status_counts: bool = False,
     db: Optional[Database] = None,
 ) -> dict[str, Any]:
@@ -1231,6 +1264,7 @@ def build_prioritized_action_groups_payload(
     normalized_sort_by = sort_by if sort_by in PRIORITIZED_SORT_FIELDS else "priority_score"
     normalized_sort_dir = sort_dir if sort_dir in PRIORITIZED_SORT_DIRECTIONS else "desc"
     normalized_scan_scope = scan_scope if scan_scope in PRIORITIZED_SCAN_SCOPES else SCAN_SCOPE_ALL_CURRENT
+    normalized_readiness = normalize_readiness_filter(readiness)
     preview_limit = max(1, min(items_per_group, 100))
 
     q, latest_completed_job = _build_prioritized_query(
@@ -1245,6 +1279,120 @@ def build_prioritized_action_groups_payload(
     )
     total = _col(db).count_documents(q)
     normalized_group_by = group_by if group_by in {"business_outcome", "template"} else "type"
+
+    def _group_sort_value(group: dict[str, Any]) -> tuple[float, float]:
+        first_item = (group.get("items") or [{}])[0] if group.get("items") else {}
+        if normalized_sort_by == "clicks":
+            metrics = first_item.get("gsc_metrics") if isinstance(first_item, dict) else None
+            value = float((metrics or {}).get("clicks") or 0)
+        elif normalized_sort_by == "updated_at":
+            value = updated_at_sort_key(
+                first_item.get("updated_at") if isinstance(first_item, dict) else None
+            ).timestamp()
+        elif normalized_sort_by == "business_value_score":
+            value = float(first_item.get("business_value_score") or 0) if isinstance(first_item, dict) else 0
+        else:
+            value = float(first_item.get("priority_score") or 0) if isinstance(first_item, dict) else 0
+        return value, float(group.get("total") or 0)
+
+    if normalized_readiness:
+        filtered_items, filtered_total, listing_context = list_actions_with_priority(
+            project_id=project_id,
+            status=normalized_status,
+            limit=_READINESS_FILTER_WINDOW_MAX,
+            offset=0,
+            search=search,
+            action_type=action_type,
+            business_outcome=None,
+            template_group_key=None,
+            sort_by=normalized_sort_by,
+            sort_dir=normalized_sort_dir,
+            scan_scope=normalized_scan_scope,
+            readiness=normalized_readiness,
+            db=db,
+        )
+        preview_by_group: dict[str, list[dict[str, Any]]] = {}
+        totals_by_group: dict[str, int] = {}
+        action_types_by_group: dict[str, list[str]] = {}
+        reviewable_types_by_group: dict[str, list[str]] = {}
+        proposed_ids_by_group: dict[str, list[str]] = {}
+        proposed_ids_truncated_by_group: dict[str, bool] = {}
+        proposed_count_by_group: dict[str, int] = {}
+        reviewable_count_by_group: dict[str, int] = {}
+
+        for item in filtered_items:
+            group_key = _action_group_key(item, normalized_group_by)
+            if not group_key:
+                continue
+            totals_by_group[group_key] = totals_by_group.get(group_key, 0) + 1
+            action_types_by_group.setdefault(group_key, []).append(str(item.get("type") or ""))
+            if str(item.get("status") or "") == STATUS_PROPOSED:
+                proposed_count_by_group[group_key] = proposed_count_by_group.get(group_key, 0) + 1
+                readiness_bucket = ((item.get("execution_readiness") or {}).get("bucket") or "")
+                if readiness_bucket == READINESS_NEEDS_APPROVAL:
+                    reviewable_count_by_group[group_key] = reviewable_count_by_group.get(group_key, 0) + 1
+                    reviewable_types_by_group.setdefault(group_key, []).append(str(item.get("type") or ""))
+                    ids = proposed_ids_by_group.setdefault(group_key, [])
+                    if len(ids) < 500:
+                        ids.append(str(item.get("id") or item.get("_id") or ""))
+                    else:
+                        proposed_ids_truncated_by_group[group_key] = True
+            preview = preview_by_group.setdefault(group_key, [])
+            if len(preview) < preview_limit:
+                preview.append(item)
+
+        groups: list[dict[str, Any]] = []
+        for group_key, group_total in totals_by_group.items():
+            group_label = (
+                _business_outcome_label(group_key)
+                if normalized_group_by == "business_outcome"
+                else _template_group_label(group_key)
+                if normalized_group_by == "template"
+                else None
+            )
+            groups.append(
+                {
+                    "type": group_key,
+                    "group_by": normalized_group_by,
+                    "group_label": group_label,
+                    "group_label_source": "backend_humanized" if group_label else None,
+                    "debug_group_key": group_key,
+                    "total": group_total,
+                    "proposed_count": proposed_count_by_group.get(group_key, 0),
+                    "reviewable_count": reviewable_count_by_group.get(group_key, 0),
+                    "items": preview_by_group.get(group_key, []),
+                    "items_truncated": group_total > len(preview_by_group.get(group_key, [])),
+                    "proposed_action_ids": proposed_ids_by_group.get(group_key, []),
+                    "reviewable_action_ids": proposed_ids_by_group.get(group_key, []),
+                    "proposed_action_ids_truncated": proposed_ids_truncated_by_group.get(group_key, False),
+                    "action_type_counts": _count_group_values(action_types_by_group.get(group_key)),
+                    "reviewable_action_type_counts": _count_group_values(reviewable_types_by_group.get(group_key)),
+                }
+            )
+
+        groups.sort(key=_group_sort_value, reverse=normalized_sort_dir == "desc")
+        payload: dict[str, Any] = {
+            "groups": groups,
+            "total": filtered_total,
+            "group_count": len(groups),
+            "items_per_group": preview_limit,
+            "group_by": normalized_group_by,
+            "status": status or STATUS_PROPOSED,
+            "readiness": normalized_readiness or READINESS_ALL,
+            "project_id": project_id,
+            "sorted_by": normalized_sort_by,
+            "sort_dir": normalized_sort_dir,
+            "search": search,
+            "scan_scope": normalized_scan_scope,
+            "listing_context": listing_context,
+        }
+        if include_status_counts:
+            payload["status_counts"] = count_actions_by_status(project_id, scan_scope=normalized_scan_scope, db=db)
+            payload["quality_counts"] = {
+                "suppressed": count_suppressed_actions_by_reason(project_id, scan_scope=normalized_scan_scope, db=db)
+            }
+        return payload
+
     if normalized_group_by == "business_outcome":
         group_field: Any = _business_outcome_group_expression()
     elif normalized_group_by == "template":
@@ -1252,14 +1400,6 @@ def build_prioritized_action_groups_payload(
     else:
         group_field = "$type"
 
-    reviewable_condition: dict[str, Any] = {
-        "$and": [
-            {"$eq": ["$status", STATUS_PROPOSED]},
-            {"$ne": ["$automation_level", "manual_only"]},
-            {"$ne": ["$business_context.action_plan.automation_level", "manual_only"]},
-            {"$ne": ["$payload.manual_only", True]},
-        ]
-    }
     type_rows = list(
         _col(db).aggregate(
             [
@@ -1271,19 +1411,7 @@ def build_prioritized_action_groups_payload(
                         "proposed_count": {
                             "$sum": {"$cond": [{"$eq": ["$status", STATUS_PROPOSED]}, 1, 0]}
                         },
-                        "reviewable_count": {
-                            "$sum": {
-                                "$cond": [
-                                    reviewable_condition,
-                                    1,
-                                    0,
-                                ]
-                            }
-                        },
                         "action_types": {"$push": "$type"},
-                        "reviewable_action_types": {
-                            "$push": {"$cond": [reviewable_condition, "$type", None]}
-                        },
                     }
                 },
             ]
@@ -1345,6 +1473,8 @@ def build_prioritized_action_groups_payload(
 
         proposed_ids: list[str] = []
         proposed_ids_truncated = False
+        reviewable_count = 0
+        reviewable_action_type_counts: dict[str, int] = {}
         proposed_count = int(row.get("proposed_count") or 0)
         if proposed_count > 0:
             proposed_q = copy.deepcopy(q)
@@ -1355,15 +1485,27 @@ def build_prioritized_action_groups_payload(
             else:
                 proposed_q["type"] = group_key
             proposed_q["status"] = STATUS_PROPOSED
-            _merge_and_filter_reviewable(proposed_q)
-            cursor = _col(db).find(proposed_q, {"_id": 1}).sort("updated_at", DESCENDING).limit(501)
-            proposed_ids = [str(doc["_id"]) for doc in cursor if doc.get("_id") is not None]
+            candidate_docs = [
+                normalized
+                for doc in _col(db).find(proposed_q).sort("updated_at", DESCENDING).limit(_READINESS_FILTER_WINDOW_MAX + 1)
+                if (normalized := with_id(doc)) is not None
+            ]
+            proposed_ids_truncated = len(candidate_docs) > _READINESS_FILTER_WINDOW_MAX
+            if proposed_ids_truncated:
+                candidate_docs = candidate_docs[:_READINESS_FILTER_WINDOW_MAX]
+            enriched_candidates = enrich_actions_with_write_policy(project_id=project_id, items=candidate_docs, db=db)
+            reviewable_docs = [
+                doc
+                for doc in enriched_candidates
+                if (doc.get("execution_readiness") or {}).get("bucket") == READINESS_NEEDS_APPROVAL
+            ]
+            reviewable_count = len(reviewable_docs)
+            reviewable_action_type_counts = _count_group_values([str(doc.get("type") or "") for doc in reviewable_docs])
+            proposed_ids = [str(doc.get("id") or doc.get("_id") or "") for doc in reviewable_docs[:501]]
             if len(proposed_ids) > 500:
                 proposed_ids = proposed_ids[:500]
                 proposed_ids_truncated = True
-        reviewable_count = int(row.get("reviewable_count") or len(proposed_ids))
         action_type_counts = _count_group_values(row.get("action_types"))
-        reviewable_action_type_counts = _count_group_values(row.get("reviewable_action_types"))
         group_label = (
             _business_outcome_label(group_key)
             if normalized_group_by == "business_outcome"
@@ -1392,21 +1534,6 @@ def build_prioritized_action_groups_payload(
             }
         )
 
-    def _group_sort_value(group: dict[str, Any]) -> tuple[float, float]:
-        first_item = (group.get("items") or [{}])[0] if group.get("items") else {}
-        if normalized_sort_by == "clicks":
-            metrics = first_item.get("gsc_metrics") if isinstance(first_item, dict) else None
-            value = float((metrics or {}).get("clicks") or 0)
-        elif normalized_sort_by == "updated_at":
-            value = updated_at_sort_key(
-                first_item.get("updated_at") if isinstance(first_item, dict) else None
-            ).timestamp()
-        elif normalized_sort_by == "business_value_score":
-            value = float(first_item.get("business_value_score") or 0) if isinstance(first_item, dict) else 0
-        else:
-            value = float(first_item.get("priority_score") or 0) if isinstance(first_item, dict) else 0
-        return value, float(group.get("total") or 0)
-
     groups.sort(key=_group_sort_value, reverse=normalized_sort_dir == "desc")
 
     payload: dict[str, Any] = {
@@ -1416,6 +1543,7 @@ def build_prioritized_action_groups_payload(
         "items_per_group": preview_limit,
         "group_by": normalized_group_by,
         "status": status or STATUS_PROPOSED,
+        "readiness": normalized_readiness or READINESS_ALL,
         "project_id": project_id,
         "sorted_by": normalized_sort_by,
         "sort_dir": normalized_sort_dir,
@@ -2029,8 +2157,16 @@ def enrich_actions_with_write_policy(
     if not items:
         return items
 
-    if all("write_policy" in item and "needs_reaudit" in item for item in items):
+    if all("write_policy" in item and "needs_reaudit" in item and "execution_readiness" in item for item in items):
         return items
+
+    if all("write_policy" in item and "needs_reaudit" in item for item in items):
+        enriched: list[dict[str, Any]] = []
+        for item in items:
+            enriched_item = dict(item)
+            enriched_item["execution_readiness"] = classify_recommendation_readiness(enriched_item)
+            enriched.append(enriched_item)
+        return enriched
 
     connection = cms_connection or get_cms_connection(project_id, db=db) or {}
     cms_type = str(connection.get("cms_type") or "")
@@ -2059,6 +2195,7 @@ def enrich_actions_with_write_policy(
         enriched_item = dict(item)
         enriched_item["write_policy"] = policy
         enriched_item["needs_reaudit"] = mark_action_needs_reaudit(enriched_item, current_engine_version=ENGINE_VERSION)
+        enriched_item["execution_readiness"] = classify_recommendation_readiness(enriched_item)
         enriched.append(enriched_item)
     return enriched
 

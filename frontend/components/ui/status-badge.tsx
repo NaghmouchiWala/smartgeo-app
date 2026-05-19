@@ -46,7 +46,7 @@ export function StatusBadge({ status, className = "", showPing, label }: StatusB
 
     // Action States
     PROPOSED: { variant: "secondary", className: "bg-secondary text-secondary-foreground", label: "TO REVIEW" },
-    APPROVED: { variant: "outline", className: "border-green-500/40 text-green-600 bg-green-500/10", label: "READY" },
+    APPROVED: { variant: "outline", className: "border-green-500/40 text-green-600 bg-green-500/10", label: "APPROVED" },
     REJECTED: { variant: "destructive", className: "" },
     APPLIED: { variant: "outline", className: "border-blue-500/40 text-blue-600 bg-blue-500/10", label: "PUBLISHED" },
   }

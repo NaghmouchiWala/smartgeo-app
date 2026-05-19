@@ -1,148 +1,91 @@
-import { render, screen, waitFor } from "@testing-library/react"
-import { describe, expect, it, vi, beforeEach } from "vitest"
+import { render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { describe, expect, it, vi } from "vitest"
 import { DashboardActionDrawer } from "@/components/dashboard-action-drawer"
-
-const getPageAuditHistoryMock = vi.fn()
+import type { DashboardAction } from "@/lib/action-types"
 
 vi.mock("@/lib/audit-api", () => ({
-  getPageAuditHistory: (...args: unknown[]) => getPageAuditHistoryMock(...args),
+  getAuditHistoryById: vi.fn(),
+  getPageAuditHistory: vi.fn().mockResolvedValue({ items: [], series: [] }),
 }))
 
+function makeAction(overrides: Partial<DashboardAction> = {}): DashboardAction {
+  return {
+    id: "action-1",
+    page_id: "page-1",
+    url: "https://example.com/product",
+    type: "UPDATE_META_DESCRIPTION",
+    status: "PROPOSED",
+    priority_score: 82,
+    updated_at: "2026-04-18T00:00:00Z",
+    created_at: "2026-04-18T00:00:00Z",
+    payload: {
+      current: "",
+      proposed: "A clear buyer-facing meta description for this page.",
+    },
+    ...overrides,
+  }
+}
+
 describe("DashboardActionDrawer", () => {
-  beforeEach(() => {
-    getPageAuditHistoryMock.mockReset()
-  })
-
-  it("uses the most recent history point for the latest audit card", async () => {
-    getPageAuditHistoryMock.mockResolvedValue({
-      page_id: "page-1",
-      limit: 3,
-      items: [],
-      series: [
-        {
-          created_at: "2026-04-10T00:00:00Z",
-          score: 71,
-          score_delta_from_previous: null,
-          issues_count: 6,
-          actions_count: 5,
-        },
-        {
-          created_at: "2026-04-15T00:00:00Z",
-          score: 88,
-          score_delta_from_previous: 17,
-          issues_count: 2,
-          actions_count: 1,
-        },
-      ],
-    })
+  it("does not offer approval for manual tasks", async () => {
+    const user = userEvent.setup()
+    const onApprove = vi.fn()
+    const onReject = vi.fn()
 
     render(
       <DashboardActionDrawer
-        action={{
-          id: "action-1",
-          page_id: "page-1",
-          url: "https://example.com/page-1",
-          type: "UPDATE_TITLE",
-          status: "PROPOSED",
-          priority_score: 80,
-          updated_at: "2026-04-15T00:00:00Z",
-          created_at: "2026-04-15T00:00:00Z",
-          payload: { current: "Old", proposed: "New" },
-        }}
-        isOpen={true}
-        onClose={() => {}}
+        action={makeAction({
+          type: "ADD_TLDR_SUMMARY",
+          execution_readiness: {
+            bucket: "MANUAL_WORK",
+            label: "Manual task",
+            detail: "This recommendation is useful, but it is not part of the controlled publish workflow yet.",
+            next_step: "Review manually",
+            reason_codes: ["manual_work_required"],
+            reviewable: true,
+            ready_to_publish: false,
+            manual_work: true,
+          },
+        })}
+        isOpen
+        onClose={vi.fn()}
+        onApprove={onApprove}
+        onReject={onReject}
       />,
     )
 
-    await waitFor(() => {
-      expect(screen.getByText("Score 88")).toBeInTheDocument()
-    })
-    expect(screen.getByText("Delta +17")).toBeInTheDocument()
-    expect(screen.getByText("2")).toBeInTheDocument()
-    expect(screen.getByText("1")).toBeInTheDocument()
+    expect(screen.getByText("Work queue")).toBeInTheDocument()
+    expect(screen.getByText("Manual task")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /approve/i })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: /dismiss recommendation/i }))
+    expect(onApprove).not.toHaveBeenCalled()
+    expect(onReject).toHaveBeenCalledWith("action-1")
   })
 
-  it("renders Product Schema preview as manual review only", async () => {
-    getPageAuditHistoryMock.mockResolvedValue({
-      page_id: "page-schema",
-      limit: 3,
-      items: [],
-      series: [],
-    })
-
+  it("offers approval only for recommendations that need review", () => {
     render(
       <DashboardActionDrawer
-        action={{
-          id: "schema-action",
-          page_id: "",
-          url: "https://example.com/product",
-          type: "PRODUCT_SCHEMA_QUALITY",
-          status: "PROPOSED",
-          priority_score: 60,
-          updated_at: "2026-05-15T00:00:00Z",
-          created_at: "2026-05-15T00:00:00Z",
-          automation_level: "manual_only",
-          field_modified: "manual_recommendation",
-          write_policy: {
-            mode: "manual_review",
-            write_target: "manual_only",
-            safe: false,
-            warning: "This CMS write path is not explicitly classified yet. Review manually until a safe target is implemented.",
+        action={makeAction({
+          execution_readiness: {
+            bucket: "NEEDS_APPROVAL",
+            label: "Needs review",
+            detail: "Review the recommendation before it can enter the publish workflow.",
+            next_step: "Approve if correct",
+            reason_codes: [],
+            reviewable: true,
+            ready_to_publish: false,
           },
-          payload: {
-            manual_only: true,
-            summary: "Review Product/Offer JSON-LD against visible product data before publishing.",
-            missing_schema_fields: ["Offer.price", "Offer.priceCurrency"],
-            schema_preview: {
-              preview_only: true,
-              publishable: false,
-              review_state: "ready_for_schema_review",
-              included_fields: ["Product.name", "Offer.price", "Offer.priceCurrency"],
-              excluded_fields: [
-                { field: "AggregateRating", reason: "Ratings are never inferred without trusted review data." },
-              ],
-              jsonld: {
-                "@context": "https://schema.org",
-                "@type": "Product",
-                name: "Example product",
-                offers: {
-                  "@type": "Offer",
-                  price: "29",
-                  priceCurrency: "TND",
-                  availability: "https://schema.org/InStock",
-                },
-              },
-            },
-          },
-        }}
-        isOpen={true}
-        onClose={() => {}}
+        })}
+        isOpen
+        onClose={vi.fn()}
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
       />,
     )
 
-    expect(screen.getByText("Product Schema review")).toBeInTheDocument()
-    expect(screen.getByText("Improve Product Schema")).toBeInTheDocument()
-    expect(screen.getByText("Review only")).toBeInTheDocument()
-    expect(screen.getByText("Ready to review")).toBeInTheDocument()
-    expect(screen.getByText("Review Product Schema against the details shoppers can see before publishing.")).toBeInTheDocument()
-    expect(screen.getByText("Area: Manual review")).toBeInTheDocument()
-    expect(screen.getByText("Applies to: Manual review")).toBeInTheDocument()
-    expect(screen.getByText("This recommendation needs a supported publishing path before it can be applied safely.")).toBeInTheDocument()
-    expect(screen.getByText("Used in this check")).toBeInTheDocument()
-    expect(screen.getAllByText("Price").length).toBeGreaterThan(0)
-    expect(screen.getByText("Left out until verified")).toBeInTheDocument()
-    expect(screen.getByText("Ratings")).toBeInTheDocument()
-    expect(screen.getByText(/trusted review data/)).toBeInTheDocument()
-    expect(screen.getByText("29")).toBeInTheDocument()
-    expect(screen.getByText("TND")).toBeInTheDocument()
-    expect(screen.getByText("InStock")).toBeInTheDocument()
-    expect(screen.getByText("Product Schema preview")).toBeInTheDocument()
-    expect(screen.getByText(/Nothing is changed here/i)).toBeInTheDocument()
-    expect(screen.queryByText("Product details check")).not.toBeInTheDocument()
-    expect(screen.queryByText("Improve product details for search")).not.toBeInTheDocument()
-    expect(screen.queryByText("Preview only")).not.toBeInTheDocument()
-    expect(screen.queryByText("Ready for schema review")).not.toBeInTheDocument()
-    expect(screen.queryByText("Publishing target: Manual review")).not.toBeInTheDocument()
-    expect(screen.queryByText(/manual_only|manual_recommendation|CMS write path/i)).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /approve for final preview/i })).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /^reject$/i })).toBeInTheDocument()
   })
 })

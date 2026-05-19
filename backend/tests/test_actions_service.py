@@ -252,12 +252,15 @@ def test_template_grouping_prefers_stable_template_group_key():
 
 def test_enrich_actions_with_write_policy_skips_recompute_when_present(monkeypatch):
     items = [
-        {
-            "id": "action-1",
-            "page_id": "page-1",
-            "write_policy": {"mode": "auto_safe", "safe": True},
-            "needs_reaudit": False,
-        }
+            {
+                "id": "action-1",
+                "page_id": "page-1",
+                "type": "UPDATE_TITLE",
+                "status": "PROPOSED",
+                "payload": {"proposed": "A specific title draft for this important page."},
+                "write_policy": {"mode": "auto_safe", "safe": True},
+                "needs_reaudit": False,
+            }
     ]
 
     def _unexpected(*args, **kwargs):  # noqa: ANN002, ANN003
@@ -270,7 +273,9 @@ def test_enrich_actions_with_write_policy_skips_recompute_when_present(monkeypat
         items=items,
     )
 
-    assert enriched is items
+    assert enriched is not items
+    assert enriched[0]["write_policy"] == {"mode": "auto_safe", "safe": True}
+    assert enriched[0]["execution_readiness"]["bucket"] == "NEEDS_APPROVAL"
 
 
 def test_suppress_source_job_content_actions_for_crawl_blocker_hides_only_non_diagnostic_actions():
@@ -424,9 +429,23 @@ def test_build_prioritized_action_groups_payload_uses_exact_counts_and_bounded_i
             return iter(self._docs)
 
     docs = [
-        {"_id": "a1", "type": "UPDATE_TITLE", "status": "PROPOSED"},
+        {
+            "_id": "a1",
+            "type": "UPDATE_TITLE",
+            "status": "PROPOSED",
+            "payload": {"proposed": "A specific page title for this product category."},
+            "write_policy": {"mode": "auto_safe", "safe": True},
+            "needs_reaudit": False,
+        },
         {"_id": "a2", "type": "UPDATE_TITLE", "status": "APPROVED"},
-        {"_id": "a3", "type": "UPDATE_META_DESCRIPTION", "status": "PROPOSED"},
+        {
+            "_id": "a3",
+            "type": "UPDATE_META_DESCRIPTION",
+            "status": "PROPOSED",
+            "payload": {"proposed": "A specific buyer-facing meta description for this page."},
+            "write_policy": {"mode": "auto_safe", "safe": True},
+            "needs_reaudit": False,
+        },
     ]
 
     class _FakeCollection:
@@ -542,7 +561,18 @@ def test_build_prioritized_action_groups_payload_filters_previews_by_action_type
 
         def find(self, query, _projection=None):
             assert query["type"] == "PRODUCT_SCHEMA_QUALITY"
-            return _FakeCursor([{"_id": "schema-1"}])
+            return _FakeCursor(
+                [
+                    {
+                        "_id": "schema-1",
+                        "type": "PRODUCT_SCHEMA_QUALITY",
+                        "status": "PROPOSED",
+                        "payload": {"schema_preview": {"preview_only": True}},
+                        "write_policy": {"mode": "manual_review", "safe": False},
+                        "needs_reaudit": False,
+                    }
+                ]
+            )
 
     build_query_calls: list[str | None] = []
     priority_calls: list[dict] = []
@@ -590,7 +620,8 @@ def test_build_prioritized_action_groups_payload_filters_previews_by_action_type
     assert payload["group_by"] == "business_outcome"
     assert payload["groups"][0]["type"] == "structured_data_quality"
     assert payload["groups"][0]["items"][0]["type"] == "PRODUCT_SCHEMA_QUALITY"
-    assert payload["groups"][0]["proposed_action_ids"] == ["schema-1"]
+    assert payload["groups"][0]["reviewable_count"] == 0
+    assert payload["groups"][0]["proposed_action_ids"] == []
 
 
 def test_build_prioritized_action_groups_payload_groups_legacy_actions_under_template_impact(monkeypatch):
@@ -620,7 +651,18 @@ def test_build_prioritized_action_groups_payload_groups_legacy_actions_under_tem
                 "business_context.outcome": "template_impact",
                 "type": {"$nin": ["SET_HTML_LANG", "SET_VIEWPORT", "SET_CANONICAL", "ADD_H1"]},
             }
-            return _FakeCursor([{"_id": "legacy-action"}])
+            return _FakeCursor(
+                [
+                    {
+                        "_id": "legacy-action",
+                        "type": "UPDATE_TITLE",
+                        "status": "PROPOSED",
+                        "payload": {"proposed": "A specific page title for this product category."},
+                        "write_policy": {"mode": "auto_safe", "safe": True},
+                        "needs_reaudit": False,
+                    }
+                ]
+            )
 
     seen: list[str | None] = []
 

@@ -49,6 +49,8 @@ def test_v2_recommendation_pipeline_e2e_without_external_workers(test_env):
         "status": "PROPOSED",
         "page_type": "product",
         "payload": {"field": "meta_description", "value": "Review-ready product description."},
+        "write_policy": {"mode": "auto_safe", "safe": True, "write_target": "seo_meta"},
+        "needs_reaudit": False,
         "quality_gate": {
             "visible": True,
             "payload_safe": True,

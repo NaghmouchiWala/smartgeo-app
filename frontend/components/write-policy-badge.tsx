@@ -5,9 +5,9 @@ import type { WritePolicyMode } from "@/lib/action-types"
 import { AlertCircle, Plug } from "lucide-react"
 
 export function getWritePolicyModeLabel(mode?: WritePolicyMode | null): string {
-  if (mode === "auto_safe") return "Safe publishing path"
+  if (mode === "auto_safe") return "WordPress target ready"
   if (mode === "companion_enhanced") return "Companion supported"
-  return "Manual review"
+  return "Manual task"
 }
 
 export function WritePolicyBadge({ mode }: { mode?: WritePolicyMode | null }) {

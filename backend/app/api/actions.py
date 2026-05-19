@@ -27,6 +27,7 @@ from app.services.actions import (
     STATUS_REJECTED,
     STATUS_APPLIED,
 )
+from app.services.recommendation_readiness import READINESS_FILTERS, READINESS_ALL
 from app.services.serializers import isoify
 from app.services.auth import get_current_user
 from app.services.projects import ensure_user_has_access
@@ -84,6 +85,7 @@ def list_prioritized_actions(
     sort_by: str = Query(default="priority_score"),
     sort_dir: str = Query(default="desc"),
     scan_scope: str = Query(default=SCAN_SCOPE_ALL_CURRENT),
+    readiness: str = Query(default=READINESS_ALL),
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
 ):
@@ -110,6 +112,8 @@ def list_prioritized_actions(
         raise HTTPException(status_code=422, detail="Invalid sort_dir")
     if scan_scope not in _ALLOWED_SCAN_SCOPES:
         raise HTTPException(status_code=422, detail="Invalid scan_scope")
+    if str(readiness or "").strip().upper() not in READINESS_FILTERS:
+        raise HTTPException(status_code=422, detail="Invalid readiness")
     payload = build_prioritized_actions_payload(
         project_id=project_id,
         status=status,
@@ -121,6 +125,7 @@ def list_prioritized_actions(
         sort_by=sort_by,
         sort_dir=sort_dir,
         scan_scope=scan_scope,
+        readiness=readiness,
     )
     return isoify(payload)
 

@@ -14,7 +14,7 @@ import type {
   PrioritizedActionsResponse,
   PrioritizedActionSortField,
   PrioritizedActionScanScope,
-  PrioritizedActionGroupBy,
+  RecommendationReadinessBucket,
 } from "@/lib/action-types"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
@@ -32,7 +32,7 @@ import {
 import { ArrowUpDown, Search, Zap, CheckCircle2, XCircle, LayoutGrid, List, Loader2, ChevronDown, ChevronUp, ChevronLeft, ChevronRight } from "lucide-react"
 import { AppEmptyState } from "@/components/empty-state"
 import { StatusBadge } from "@/components/ui/status-badge"
-import { RecommendationConfidenceBadge, WritePolicyBadge } from "@/components/write-policy-badge"
+import { RecommendationConfidenceBadge } from "@/components/write-policy-badge"
 
 type SortField = PrioritizedActionSortField
 type ViewMode = "list" | "grouped"
@@ -45,20 +45,22 @@ const STATUS_TABS = [
   { value: "APPLIED", label: "Published" },
 ] as const
 
+const READINESS_TABS: Array<{ value: RecommendationReadinessBucket; label: string; description: string }> = [
+  { value: "ALL", label: "All", description: "Every visible recommendation" },
+  { value: "NEEDS_APPROVAL", label: "Needs review", description: "Can be approved before final Publish preview" },
+  { value: "CAN_PUBLISH", label: "Ready for Publish", description: "Approved and ready for final preview" },
+  { value: "NEEDS_SETUP", label: "WordPress setup", description: "Needs a page, media, or SEO plugin match first" },
+  { value: "MANUAL_WORK", label: "Manual tasks", description: "Useful, but not automated in SmartGEO yet" },
+  { value: "SAFETY_CHECKS", label: "Safety hold", description: "Needs fresher evidence or a safer draft" },
+]
+
 const PAGE_SIZE = 50
 const GROUPED_ITEMS_PER_GROUP = 50
-type GroupMode = Exclude<PrioritizedActionGroupBy, "type">
 type BulkActionKind = "approve" | "reject"
 type BulkConfirmState = { kind: BulkActionKind; group: PrioritizedActionGroup } | null
 
 type StatusFilter = (typeof STATUS_TABS)[number]["value"]
-
-function automationLabel(value?: string) {
-  if (value === "auto_publish_safe") return "Auto-safe"
-  if (value === "needs_review") return "Needs review"
-  if (value === "manual_only") return "Manual review"
-  return null
-}
+type ReadinessFilter = (typeof READINESS_TABS)[number]["value"]
 
 function confidenceLabel(value?: string) {
   if (value === "AUTO_PUBLISH_ELIGIBLE") return "Autopilot eligible"
@@ -73,10 +75,6 @@ function confidenceColor(value?: string) {
   if (value === "AUTO_DRAFT") return "border-blue-200 bg-blue-50 text-blue-700"
   if (value === "DIAGNOSTIC") return "border-slate-200 bg-slate-50 text-slate-700"
   return "border-amber-200 bg-amber-50 text-amber-700"
-}
-
-function groupModeLabel(value: GroupMode) {
-  return value === "template" ? "template" : "business outcome"
 }
 
 function isTechnicalCustomerLabel(value?: string | null) {
@@ -133,6 +131,24 @@ function priorityColor(score: number) {
   return "bg-blue-500/10 text-blue-700 border-blue-200"
 }
 
+function readinessTone(bucket?: RecommendationReadinessBucket) {
+  if (bucket === "CAN_PUBLISH") return "border-emerald-200 bg-emerald-50 text-emerald-700"
+  if (bucket === "NEEDS_APPROVAL") return "border-blue-200 bg-blue-50 text-blue-700"
+  if (bucket === "NEEDS_SETUP") return "border-amber-200 bg-amber-50 text-amber-800"
+  if (bucket === "MANUAL_WORK") return "border-slate-200 bg-slate-50 text-slate-700"
+  if (bucket === "SAFETY_CHECKS") return "border-red-200 bg-red-50 text-red-700"
+  return "border-border bg-background text-muted-foreground"
+}
+
+function customerValueSummary(action: DashboardAction, actionLabel: string) {
+  const value = action.value_summary
+  if (!value || value === actionLabel) return null
+  if (action.type === "PRODUCT_SCHEMA_QUALITY" && /Product\/Offer JSON-LD/i.test(value)) {
+    return "Review Product Schema against the product details shoppers can see."
+  }
+  return value
+}
+
 function reviewableActionIds(group: PrioritizedActionGroup) {
   return group.reviewable_action_ids ?? group.proposed_action_ids
 }
@@ -141,7 +157,7 @@ function reviewableCount(group: PrioritizedActionGroup) {
   return group.reviewable_count ?? reviewableActionIds(group).length
 }
 
-function manualOnlyCount(group: PrioritizedActionGroup) {
+function notReviewableCount(group: PrioritizedActionGroup) {
   return Math.max((group.proposed_count || 0) - reviewableCount(group), 0)
 }
 
@@ -192,29 +208,27 @@ function canBulkReviewGroup(group: PrioritizedActionGroup) {
   return bulkIds(group).length > 0 && entries.length === 1 && !group.proposed_action_ids_truncated
 }
 
-function groupHasActionType(group: PrioritizedActionGroup, actionType: string) {
-  return displayActionTypeEntries(group).some(([type]) => type === actionType) || (group.items || []).some((item) => item.type === actionType)
-}
-
-function isProductSchemaReviewGroup(group: PrioritizedActionGroup) {
-  return groupHasActionType(group, "PRODUCT_SCHEMA_QUALITY")
-}
-
-function manualReviewGroupSummary(group: PrioritizedActionGroup, manualOnlyInGroup: number) {
-  if (isProductSchemaReviewGroup(group)) {
+function nonReviewableGroupSummary(readinessFilter: ReadinessFilter, count: number) {
+  if (readinessFilter === "NEEDS_SETUP") {
     return {
-      label: "Needs review",
-      title: "Product Schema needs review",
-      detail:
-        "Review the trusted product details before publishing Product Schema. Nothing is changed from this batch.",
+      label: "WordPress setup",
+      title: `${count} item${count !== 1 ? "s" : ""} need WordPress setup`,
+      detail: "These recommendations need a page match, media match, or supported WordPress target before they can move to Publish.",
       tone: "border-amber-200 bg-amber-50 text-amber-800",
     }
   }
-
+  if (readinessFilter === "SAFETY_CHECKS") {
+    return {
+      label: "Safety hold",
+      title: `${count} item${count !== 1 ? "s" : ""} need safer evidence`,
+      detail: "These recommendations should not be approved until the evidence or draft is safer.",
+      tone: "border-red-200 bg-red-50 text-red-700",
+    }
+  }
   return {
-    label: "Manual review needed",
-    title: `${manualOnlyInGroup} item${manualOnlyInGroup !== 1 ? "s" : ""} need manual review`,
-    detail: "These recommendations need individual review before any status change.",
+    label: "Manual task",
+    title: `${count} item${count !== 1 ? "s" : ""} need manual work`,
+    detail: "These recommendations are useful, but they are not part of the automated Publish workflow yet.",
     tone: "border-slate-200 bg-slate-50 text-slate-700",
   }
 }
@@ -300,6 +314,7 @@ export function DashboardActionsTab({
 }) {
   const [actions, setActions] = useState<DashboardAction[]>([])
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL")
+  const [readinessFilter, setReadinessFilter] = useState<ReadinessFilter>("ALL")
   const [searchQuery, setSearchQuery] = useState("")
   const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("")
   const [sortField, setSortField] = useState<SortField>("priority_score")
@@ -307,7 +322,6 @@ export function DashboardActionsTab({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<ViewMode>("grouped")
-  const [groupMode, setGroupMode] = useState<GroupMode>("business_outcome")
   const [processingGroup, setProcessingGroup] = useState<string | null>(null)
   const [bulkConfirm, setBulkConfirm] = useState<BulkConfirmState>(null)
   const [expandedGroups, setExpandedGroups] = useState<Set<string>>(new Set())
@@ -327,7 +341,7 @@ export function DashboardActionsTab({
 
   useEffect(() => {
     setCurrentPage(1)
-  }, [statusFilter, debouncedSearchQuery, sortField, sortAsc, viewMode, groupMode])
+  }, [statusFilter, readinessFilter, debouncedSearchQuery, sortField, sortAsc, viewMode])
 
   useEffect(() => {
     const loadActions = async () => {
@@ -341,6 +355,7 @@ export function DashboardActionsTab({
           sort_by: sortField,
           sort_dir: sortAsc ? "asc" : "desc",
           scan_scope: scanScope,
+          readiness: readinessFilter,
         }
         const fetchPage = async (limit: number, offset: number) =>
           fetchJSON<PrioritizedActionsResponse>(`/projects/${projectId}/actions/prioritized`, {
@@ -353,7 +368,7 @@ export function DashboardActionsTab({
           const groupedRes = await fetchJSON<PrioritizedActionGroupsResponse>(`/projects/${projectId}/actions/prioritized/groups`, {
             ...requestParams,
             items_per_group: GROUPED_ITEMS_PER_GROUP,
-            group_by: groupMode,
+            group_by: "business_outcome",
           })
           if (groupedRes.error) {
             throw new Error(groupedRes.error)
@@ -387,11 +402,15 @@ export function DashboardActionsTab({
     }
 
     void loadActions()
-  }, [projectId, statusFilter, refreshTrigger, currentPage, debouncedSearchQuery, sortField, sortAsc, scanScope, viewMode, groupMode])
+  }, [projectId, statusFilter, readinessFilter, refreshTrigger, currentPage, debouncedSearchQuery, sortField, sortAsc, scanScope, viewMode])
 
   const activeStatusLabel = useMemo(
     () => STATUS_TABS.find((tab) => tab.value === statusFilter)?.label ?? statusFilter,
     [statusFilter],
+  )
+  const activeReadinessLabel = useMemo(
+    () => READINESS_TABS.find((tab) => tab.value === readinessFilter)?.label ?? readinessFilter,
+    [readinessFilter],
   )
 
   const filteredActions = actions
@@ -406,7 +425,7 @@ export function DashboardActionsTab({
   }, [currentPage, safePage])
 
   const groupedActions = actionGroups
-  const groupingLabel = groupModeLabel(groupMode)
+  const groupingLabel = "group"
 
   const requestBatchApproveGroup = (group: PrioritizedActionGroup) => {
     if (!onBatchApprove || !canBulkReviewGroup(group)) return
@@ -442,6 +461,21 @@ export function DashboardActionsTab({
     () => groupedActions.some((group) => group.proposed_action_ids_truncated),
     [groupedActions],
   )
+
+  const emptyDescription =
+    searchQuery
+      ? "Try adjusting your search query."
+      : readinessFilter === "NEEDS_APPROVAL"
+        ? "No recommendations need review right now."
+        : readinessFilter === "CAN_PUBLISH"
+          ? "No approved recommendations are ready for final Publish preview yet."
+          : readinessFilter === "NEEDS_SETUP"
+            ? "No recommendations need WordPress matching right now."
+            : readinessFilter === "MANUAL_WORK"
+              ? "No manual tasks match this filter right now."
+              : readinessFilter === "SAFETY_CHECKS"
+                ? "No recommendations are on safety hold right now."
+                : "No recommendations match this filter yet. Run a site scan to discover opportunities."
 
   if (error) {
     return (
@@ -480,6 +514,36 @@ export function DashboardActionsTab({
           ))}
         </TabsList>
       </Tabs>
+
+      <div className="rounded-lg border border-border bg-background p-3">
+        <div className="mb-3 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-medium text-foreground">Work queue</p>
+            <p className="text-xs text-muted-foreground">
+              Separate recommendations that need review, WordPress matching, manual work, or final Publish preview.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Execution readiness">
+          {READINESS_TABS.map((tab) => (
+            <button
+              key={tab.value}
+              type="button"
+              role="tab"
+              aria-selected={readinessFilter === tab.value}
+              onClick={() => setReadinessFilter(tab.value)}
+              className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+                readinessFilter === tab.value
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+              title={tab.description}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      </div>
 
       <div className="flex flex-col gap-3 sm:flex-row">
         <div className="relative flex-1">
@@ -527,32 +591,21 @@ export function DashboardActionsTab({
               size="icon"
               className="rounded-l-none border-0"
               onClick={() => setViewMode("grouped")}
-              title={`Group by ${groupingLabel}`}
+              title="Group similar recommendations"
             >
               <LayoutGrid className="h-4 w-4" />
             </Button>
           </div>
-          {viewMode === "grouped" ? (
-            <Select value={groupMode} onValueChange={(value) => setGroupMode(value as GroupMode)}>
-              <SelectTrigger className="w-44">
-                <SelectValue placeholder="Group by" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="business_outcome">Outcome</SelectItem>
-                <SelectItem value="template">Template</SelectItem>
-              </SelectContent>
-            </Select>
-          ) : null}
         </div>
       </div>
 
       {statusFilter === "APPROVED" ? (
         <div className="rounded-lg border border-blue-200 bg-blue-50/40 px-4 py-3 text-xs text-muted-foreground">
-          Approved actions can still include items that are already scheduled or running. Use
+          Approved means you accepted the recommendation. Use
           {" "}
           <span className="font-medium text-foreground">Publish</span>
           {" "}
-          for one-click-ready execution state.
+          only for changes that pass preview, CMS mapping, freshness, and safety checks.
         </div>
       ) : null}
 
@@ -561,9 +614,9 @@ export function DashboardActionsTab({
         <div className="flex items-center justify-between rounded-lg border border-primary/20 bg-primary/5 px-4 py-3">
           <p className="text-sm text-foreground">
             <span className="font-data tabular-nums font-semibold">{proposedCount}</span>{" "}
-            action{proposedCount !== 1 ? "s" : ""} ready for bulk review
-            {proposedCountIsLimited ? " loaded for bulk review" : ""}
-            <span className="text-muted-foreground"> - grouped batches keep one concrete fix type at a time</span>
+            action{proposedCount !== 1 ? "s" : ""} can be reviewed in grouped batches
+            {proposedCountIsLimited ? " on this page" : ""}
+            <span className="text-muted-foreground"> - approval does not publish; Publish runs a separate preview</span>
           </p>
         </div>
       )}
@@ -575,6 +628,7 @@ export function DashboardActionsTab({
             <span className="font-data tabular-nums">{totalFromServer || filteredActions.length}</span>{" "}
             recommendation{(totalFromServer || filteredActions.length) !== 1 ? "s" : ""}{" "}
             {statusFilter !== "ALL" ? `(${activeStatusLabel.toLowerCase()})` : ""}
+            {readinessFilter !== "ALL" ? ` - ${activeReadinessLabel.toLowerCase()}` : ""}
             {viewMode === "grouped" && groupedActions.length > 0 && (
               <> &middot; {groupedActions.length} {groupingLabel}{groupedActions.length !== 1 ? "s" : ""}</>
             )}
@@ -582,7 +636,7 @@ export function DashboardActionsTab({
               <> &middot; latest scan {latestCompletedJobId.slice(0, 8)}</>
             ) : null}
             {viewMode === "grouped" ? (
-              <> &middot; grouped by {groupingLabel}</>
+              <> &middot; grouped by recommended outcome</>
             ) : null}
           </CardDescription>
         </CardHeader>
@@ -604,11 +658,7 @@ export function DashboardActionsTab({
             <AppEmptyState
               icon={Zap}
               title="No recommendations found"
-              description={
-                searchQuery
-                  ? "Try adjusting your search query."
-                  : "No recommendations match this filter yet. Run a site scan to discover opportunities."
-              }
+              description={emptyDescription}
             />
           ) : viewMode === "list" ? (
             /* List view with pagination */
@@ -631,13 +681,15 @@ export function DashboardActionsTab({
                 const type = group.type
                 const groupActions = group.items
                 const proposedInGroup = reviewableCount(group)
-                const manualOnlyInGroup = manualOnlyCount(group)
+                const notReviewableInGroup = notReviewableCount(group)
                 const reviewableTypes = bulkReviewableTypeEntries(group)
                 const displayTypes = displayActionTypeEntries(group)
                 const canApproveGroup = canBulkReviewGroup(group)
                 const actionTypeSummary = actionTypeCountLabel(displayTypes)
                 const manualReviewSummary =
-                  proposedInGroup === 0 && manualOnlyInGroup > 0 ? manualReviewGroupSummary(group, manualOnlyInGroup) : null
+                  proposedInGroup === 0 && notReviewableInGroup > 0
+                    ? nonReviewableGroupSummary(readinessFilter, notReviewableInGroup)
+                    : null
                 const isGroupProcessing = processingGroup === type
                 const isExpanded = expandedGroups.has(type)
                 const PREVIEW_COUNT = 3
@@ -665,11 +717,6 @@ export function DashboardActionsTab({
                           <Badge variant="outline" className="text-xs font-medium">
                             {groupDisplayLabel(group)}
                           </Badge>
-                        {group.group_by === "template" ? (
-                          <Badge variant="secondary" className="text-xs">
-                            Template group
-                          </Badge>
-                        ) : null}
                         <span className="text-sm text-muted-foreground">
                           <span className="font-data tabular-nums font-medium text-foreground">{group.total}</span>{" "}
                           action{group.total !== 1 ? "s" : ""}
@@ -684,7 +731,7 @@ export function DashboardActionsTab({
                           <>
                             <span className="text-xs text-muted-foreground">
                               {proposedInGroup} to review
-                              {manualOnlyInGroup > 0 ? ` - ${manualOnlyInGroup} require manual review` : ""}
+                              {notReviewableInGroup > 0 ? ` - ${notReviewableInGroup} not Publish-ready` : ""}
                             </span>
                             <Button
                               variant="outline"
@@ -723,7 +770,7 @@ export function DashboardActionsTab({
                                 }
                               >
                                 <XCircle className="h-3 w-3" />
-                                Reject all
+                                Reject batch
                               </Button>
                             )}
                           </>
@@ -736,7 +783,7 @@ export function DashboardActionsTab({
                               {manualReviewSummary.label}
                             </span>
                             <span className="text-xs text-muted-foreground">
-                              {manualOnlyInGroup} item{manualOnlyInGroup !== 1 ? "s" : ""} - open rows to inspect
+                              {notReviewableInGroup} item{notReviewableInGroup !== 1 ? "s" : ""} - open rows to inspect
                             </span>
                           </div>
                         ) : (
@@ -796,7 +843,7 @@ export function DashboardActionsTab({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {bulkConfirm?.kind === "reject" ? "Reject group actions?" : "Approve group actions?"}
+            {bulkConfirm?.kind === "reject" ? "Reject reviewable changes?" : "Approve reviewable changes?"}
           </AlertDialogTitle>
           <AlertDialogDescription>
             {bulkConfirmGroup ? (
@@ -813,10 +860,10 @@ export function DashboardActionsTab({
                 </span>
                 <span className="block">
                   Excluded: {bulkConfirmManualOnly} action
-                  {bulkConfirmManualOnly !== 1 ? "s" : ""} that require manual review; items that are not ready or are not safe are not included.
+                  {bulkConfirmManualOnly !== 1 ? "s" : ""} outside the automated Publish workflow; items that are not ready or are not safe are not included.
                 </span>
                 <span className="block">
-                  This only changes review status. Public publishing is still controlled by write policy and execution guards.
+                  This only records your review decision. Publish still runs a separate preview and safety check.
                 </span>
               </span>
             ) : null}
@@ -847,14 +894,13 @@ function ActionRow({
 }) {
   const business = action.business_context
   const businessScore = action.business_value_score ?? business?.impact?.score_0_100 ?? action.priority_score
-  const automation = automationLabel(action.automation_level || business?.action_plan?.automation_level)
   const confidence = confidenceLabel(action.confidence_level)
   const risk = action.risk_level || business?.safety?.risk_level
   const kpi = business?.follow_up?.metric_to_monitor || business?.impact?.kpi
   const noSearchConsoleData = Boolean(business?.no_gsc_mode)
   const actionLabel = formatActionType(action.type)
-  const specificSummary =
-    action.value_summary && action.value_summary !== actionLabel ? action.value_summary : null
+  const readiness = action.execution_readiness
+  const specificSummary = customerValueSummary(action, actionLabel)
   const contextTitle = business?.title && business.title !== actionLabel ? business.title : null
   const supportingReason =
     specificSummary ||
@@ -903,7 +949,6 @@ function ActionRow({
           ) : null}
           <StatusBadge status={action.status} className="shrink-0" />
           <RecommendationConfidenceBadge confidence={action.recommendation_confidence} />
-          {action.write_policy?.mode ? <WritePolicyBadge mode={action.write_policy.mode} /> : null}
           {action.page_type ? (
             <Badge variant="outline" className="shrink-0 text-[10px] uppercase tracking-wide">
               {action.page_type}
@@ -914,9 +959,13 @@ function ActionRow({
               Re-audit
             </Badge>
           ) : null}
-          {automation ? (
-            <Badge variant="outline" className="shrink-0 text-[10px] uppercase tracking-wide">
-              {automation}
+          {readiness?.label ? (
+            <Badge
+              variant="outline"
+              className={`shrink-0 text-[10px] uppercase tracking-wide ${readinessTone(readiness.bucket)}`}
+              title={readiness.detail || undefined}
+            >
+              {readiness.label}
             </Badge>
           ) : null}
           {confidence ? (
@@ -954,6 +1003,11 @@ function ActionRow({
           {kpi ? (
             <span className="rounded-full bg-muted px-2 py-0.5">
               Tracked metric: {kpi}
+            </span>
+          ) : null}
+          {readiness?.next_step ? (
+            <span className="rounded-full bg-muted px-2 py-0.5">
+              Next: {readiness.next_step}
             </span>
           ) : null}
         </div>

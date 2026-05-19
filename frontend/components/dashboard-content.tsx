@@ -306,7 +306,7 @@ export function DashboardContent() {
 
   const tabLabels: Record<string, { label: string; description: string }> = {
     overview: { label: "Summary", description: "Health snapshot and top opportunities" },
-    actions: { label: "Recommendations", description: "Improvements ready for review and publish" },
+    actions: { label: "Recommendations", description: "Review recommendations, then publish only eligible changes" },
     audit: { label: "Site Issues", description: "What to fix first, by impact" },
     insights: { label: "Performance", description: "Traffic and visibility trends" },
     geo: { label: "AI Visibility", description: "Visibility signals for AI-powered search" },

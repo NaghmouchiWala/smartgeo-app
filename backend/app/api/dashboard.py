@@ -23,6 +23,7 @@ from app.services.dashboard import (
 )
 from app.services.impact_summary_service import get_measured_impact_summary
 from app.services.observability import get_project_demo_readiness, get_project_observability_funnel
+from app.services.recommendation_readiness import READINESS_ALL, READINESS_FILTERS
 from app.services.search_visibility_service import (
     get_search_visibility_summary,
     request_search_visibility_refresh,
@@ -51,6 +52,7 @@ def project_prioritized_actions(
     sort_by: str = Query(default="priority_score"),
     sort_dir: str = Query(default="desc"),
     scan_scope: str = Query(default=SCAN_SCOPE_LATEST_COMPLETED),
+    readiness: str = Query(default=READINESS_ALL),
     current_user: dict = Depends(get_current_user),
     _: int = Depends(rate_limit_current_user),
 ):
@@ -64,6 +66,8 @@ def project_prioritized_actions(
         raise HTTPException(status_code=422, detail="Invalid sort_dir")
     if scan_scope not in _ALLOWED_SCAN_SCOPES:
         raise HTTPException(status_code=422, detail="Invalid scan_scope")
+    if str(readiness or "").strip().upper() not in READINESS_FILTERS:
+        raise HTTPException(status_code=422, detail="Invalid readiness")
 
     payload = build_prioritized_actions_payload(
         project_id=project_id,
@@ -76,6 +80,7 @@ def project_prioritized_actions(
         sort_by=sort_by,
         sort_dir=sort_dir,
         scan_scope=scan_scope,
+        readiness=readiness,
         include_status_counts=True,
     )
     return isoify(payload)
@@ -90,6 +95,7 @@ def project_prioritized_action_groups(
     sort_by: str = Query(default="priority_score"),
     sort_dir: str = Query(default="desc"),
     scan_scope: str = Query(default=SCAN_SCOPE_LATEST_COMPLETED),
+    readiness: str = Query(default=READINESS_ALL),
     items_per_group: int = Query(default=50, ge=1, le=100),
     group_by: str = Query(default="business_outcome", pattern="^(type|business_outcome|template)$"),
     current_user: dict = Depends(get_current_user),
@@ -105,6 +111,8 @@ def project_prioritized_action_groups(
         raise HTTPException(status_code=422, detail="Invalid sort_dir")
     if scan_scope not in _ALLOWED_SCAN_SCOPES:
         raise HTTPException(status_code=422, detail="Invalid scan_scope")
+    if str(readiness or "").strip().upper() not in READINESS_FILTERS:
+        raise HTTPException(status_code=422, detail="Invalid readiness")
 
     payload = build_prioritized_action_groups_payload(
         project_id=project_id,
@@ -114,6 +122,7 @@ def project_prioritized_action_groups(
         sort_by=sort_by,
         sort_dir=sort_dir,
         scan_scope=scan_scope,
+        readiness=readiness,
         items_per_group=items_per_group,
         group_by=group_by,
         include_status_counts=True,
