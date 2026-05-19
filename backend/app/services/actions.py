@@ -648,6 +648,27 @@ def reject_action(action_id: str, reason: Optional[str] = None, db: Optional[Dat
     return get_action(action_id, db=db)
 
 
+def reopen_action(action_id: str, db: Optional[Database] = None) -> dict | None:
+    oid = validate_object_id(action_id, "action_id")
+
+    doc = _col(db).find_one({"_id": oid})
+    if doc is None:
+        return None
+
+    if doc.get("status") not in {STATUS_APPROVED, STATUS_REJECTED}:
+        return with_id(doc)
+
+    now = _utc_now()
+    _col(db).update_one(
+        {"_id": oid},
+        {
+            "$set": {"status": STATUS_PROPOSED, "updated_at": now},
+            "$unset": {"approved_at": "", "rejected_at": "", "rejection_reason": ""},
+        },
+    )
+    return get_action(action_id, db=db)
+
+
 def batch_approve_actions(
     action_ids: list[str],
     project_id: str,

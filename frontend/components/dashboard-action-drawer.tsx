@@ -19,6 +19,7 @@ interface ActionDrawerProps {
   onClose: () => void
   onApprove?: (actionId: string) => void
   onReject?: (actionId: string) => void
+  onReopen?: (actionId: string) => void
   isProcessing?: boolean
 }
 
@@ -26,6 +27,7 @@ function formatWriteTarget(value?: string | null) {
   if (!value) return null
   if (value === "manual_only") return "Manual task"
   if (value === "seo_meta") return "SEO metadata"
+  if (value === "companion_seo_meta_description") return "Meta description"
   if (value === "wp_meta_description_chain") return "SEO meta description"
   if (value === "wp_title_chain") return "SEO title"
   if (value === "wp_media_alt_text") return "Image alt text"
@@ -198,6 +200,7 @@ export function DashboardActionDrawer({
   onClose,
   onApprove,
   onReject,
+  onReopen,
   isProcessing = false,
 }: ActionDrawerProps) {
   const [historyLoading, setHistoryLoading] = useState(false)
@@ -800,9 +803,22 @@ export function DashboardActionDrawer({
                 </Button>
               </div>
             ) : null}
-            {action.status !== "PROPOSED" && (
-              <p className="text-xs text-muted-foreground py-2">Status: {statusLabel(action.status)}.</p>
-            )}
+            {action.status !== "PROPOSED" ? (
+              <div className="w-full space-y-3">
+                <p className="text-xs text-muted-foreground py-2">Status: {statusLabel(action.status)}.</p>
+                {action.status === "APPROVED" || action.status === "REJECTED" ? (
+                  <Button
+                    onClick={() => onReopen?.(action.id)}
+                    variant="outline"
+                    className="w-full"
+                    disabled={!onReopen || isProcessing}
+                  >
+                    {isProcessing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+                    {action.status === "APPROVED" ? "Remove approval" : "Reopen recommendation"}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
         </div>
       </div>

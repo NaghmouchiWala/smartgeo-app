@@ -20,6 +20,7 @@ from app.services.actions import (
     approve_action,
     batch_approve_actions,
     reject_action,
+    reopen_action,
     STATUS_PROPOSED,
     STATUS_APPROVED,
     STATUS_REJECTED,
@@ -131,6 +132,35 @@ class TestApproveActionGuard:
         result = approve_action(aid)
         assert result is not None
         assert result["status"] == STATUS_APPROVED  # no mutation
+
+    def test_reopen_approved_action_returns_to_review(self):
+        pid = str(ObjectId())
+        aid = _insert_action(project_id=pid, status=STATUS_APPROVED)
+        get_db()["actions"].update_one(
+            {"_id": ObjectId(aid)},
+            {"$set": {"approved_at": datetime.now(timezone.utc)}},
+        )
+
+        result = reopen_action(aid)
+
+        assert result is not None
+        assert result["status"] == STATUS_PROPOSED
+        assert not result.get("approved_at")
+
+    def test_reopen_rejected_action_returns_to_review(self):
+        pid = str(ObjectId())
+        aid = _insert_action(project_id=pid, status=STATUS_REJECTED)
+        get_db()["actions"].update_one(
+            {"_id": ObjectId(aid)},
+            {"$set": {"rejected_at": datetime.now(timezone.utc), "rejection_reason": "missclick"}},
+        )
+
+        result = reopen_action(aid)
+
+        assert result is not None
+        assert result["status"] == STATUS_PROPOSED
+        assert not result.get("rejected_at")
+        assert not result.get("rejection_reason")
 
     def test_approve_manual_only_action_is_noop(self):
         pid = str(ObjectId())

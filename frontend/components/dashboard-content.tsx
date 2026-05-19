@@ -232,6 +232,39 @@ export function DashboardContent() {
     }
   }
 
+  const handleReopenAction = async (actionId: string) => {
+    setIsProcessingAction(true)
+    try {
+      const res = await fetchJSON(`/actions/${actionId}/reopen`, {}, { method: "POST" })
+
+      if (res.error) {
+        toast({
+          title: "Could not reopen recommendation",
+          description: res.error,
+          variant: "destructive",
+        })
+        return
+      }
+
+      toast({
+        title: "Recommendation reopened",
+        description: "It is back in review and can be accepted or rejected again.",
+      })
+
+      setDrawerOpen(false)
+      setSelectedAction(null)
+      setRefreshTrigger(prev => prev + 1)
+    } catch (error) {
+      toast({
+        title: "Error",
+        description: error instanceof Error ? error.message : "An unexpected error occurred",
+        variant: "destructive",
+      })
+    } finally {
+      setIsProcessingAction(false)
+    }
+  }
+
   const handleBatchApprove = async (actionIds: string[]) => {
     if (!activeProjectId || actionIds.length === 0) return
     setIsProcessingAction(true)
@@ -433,6 +466,7 @@ export function DashboardContent() {
         onClose={() => setDrawerOpen(false)}
         onApprove={handleApproveAction}
         onReject={handleRejectAction}
+        onReopen={handleReopenAction}
         isProcessing={isProcessingAction}
       />
     </div>

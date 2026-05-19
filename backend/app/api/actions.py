@@ -17,6 +17,7 @@ from app.services.actions import (
     enrich_actions_with_write_policy,
     approve_action,
     reject_action,
+    reopen_action,
     batch_approve_actions,
     batch_reject_actions,
     count_actions,
@@ -229,6 +230,17 @@ def reject_action_endpoint(
     """Reject an action. Verifies user owns the project."""
     _ensure_action_access(action_id, current_user)
     doc = reject_action(action_id, reason=reason)
+    return isoify(doc)
+
+
+@router.post("/{action_id}/reopen")
+def reopen_action_endpoint(
+    action_id: str,
+    current_user: dict = Depends(get_current_user),
+):
+    """Move an approved or rejected recommendation back to review."""
+    _ensure_action_access(action_id, current_user)
+    doc = reopen_action(action_id)
     return isoify(doc)
 
 

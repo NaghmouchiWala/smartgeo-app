@@ -88,4 +88,42 @@ describe("DashboardActionDrawer", () => {
     expect(screen.getByRole("button", { name: /approve for final preview/i })).toBeInTheDocument()
     expect(screen.getByRole("button", { name: /^reject$/i })).toBeInTheDocument()
   })
+
+  it("lets users remove an approval before publishing", async () => {
+    const user = userEvent.setup()
+    const onReopen = vi.fn()
+
+    render(
+      <DashboardActionDrawer
+        action={makeAction({
+          status: "APPROVED",
+          execution_readiness: {
+            bucket: "CAN_PUBLISH",
+            label: "Ready for Publish",
+            detail: "Approved and eligible for a final preview before publishing.",
+            next_step: "Preview in Publish",
+            reason_codes: [],
+            reviewable: false,
+            ready_to_publish: true,
+          },
+          write_policy: {
+            mode: "companion_enhanced",
+            write_target: "companion_seo_meta_description",
+            safe: true,
+            provider: "wordpress",
+          },
+        })}
+        isOpen
+        onClose={vi.fn()}
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
+        onReopen={onReopen}
+      />,
+    )
+
+    expect(screen.getByText(/applies to: meta description/i)).toBeInTheDocument()
+    expect(screen.queryByText(/companion seo/i)).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /remove approval/i }))
+    expect(onReopen).toHaveBeenCalledWith("action-1")
+  })
 })
