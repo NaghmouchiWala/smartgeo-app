@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
-from app.services.google_connections import upsert_google_tokens
+from app.services.google_connections import sanitize_sync_summary, upsert_google_tokens
 
 
 def _auth_headers(token: str) -> dict[str, str]:
@@ -20,6 +20,27 @@ def _create_project(client, *, token: str, name: str, base_url: str) -> str:
     res = client.post("/projects", headers=_auth_headers(token), json={"name": name, "base_url": base_url})
     assert res.status_code == 201, res.text
     return res.json()["id"]
+
+
+def test_gsc_sync_summary_hides_unmatched_urls():
+    summary = sanitize_sync_summary(
+        {
+            "rows_fetched": 12,
+            "pages_matched": 2,
+            "pages_updated": 2,
+            "history_points_written": 8,
+            "chunks_processed": 1,
+            "unmatched_urls": ["https://example.test/private-a", "https://example.test/private-b"],
+            "start_date": datetime(2026, 5, 1, tzinfo=timezone.utc).date(),
+            "end_date": datetime(2026, 5, 19, tzinfo=timezone.utc).date(),
+        }
+    )
+
+    assert summary["rows_fetched"] == 12
+    assert summary["unmatched_top_count"] == 2
+    serialized = str(summary)
+    assert "private-a" not in serialized
+    assert "https://" not in serialized
 
 
 def test_google_authorize_returns_authorization_url(client, monkeypatch):

@@ -63,8 +63,8 @@ BLOCK_REASON_LABELS = {
     "alt_text_decorative_review": "Likely logo or decorative image",
     "alt_text_media_matched_review": "Image matched to WordPress media and needs review",
     "quality_gate_needs_refresh": "Needs a fresh audit before it can be published",
-    "product_schema_needs_verified_offer_data": "Needs verified price and currency before publishing product schema",
-    "product_schema_review_required": "Product schema needs manual review before publishing",
+    "product_schema_needs_verified_offer_data": "Needs verified price and currency for Product Schema review",
+    "product_schema_review_required": "Product Schema needs manual review before it can be published",
     "not_publishable_policy": "Not ready to publish yet",
 }
 
@@ -140,17 +140,17 @@ _MEDIA_REASON_LABELS = {
     "suggestion_from_wordpress_media_name": "Suggestion comes from WordPress media name",
 }
 _PRODUCT_SCHEMA_STATE_LABELS = {
-    "ready_for_schema_review": "Ready for schema review",
+    "ready_for_schema_review": "Ready for Product Schema review",
     "needs_verified_product_data": "Needs verified product data",
-    "existing_schema_incomplete": "Existing product schema is incomplete",
-    "preview_only_until_schema_publishing": "Preview only until schema publishing is enabled",
+    "existing_schema_incomplete": "Existing Product Schema is incomplete",
+    "preview_only_until_schema_publishing": "Preview only until Product Schema publishing is enabled",
 }
 _PRODUCT_SCHEMA_REASON_LABELS = {
     "missing_visible_product_name": "Product name is not verified",
     "missing_visible_price": "Price is not verified",
     "missing_visible_currency": "Currency is not verified",
     "missing_offer": "Offer data is missing",
-    "missing_product": "Product schema is missing",
+    "missing_product": "Product Schema is missing",
     "manual_review_before_publish": "Manual review required before publishing",
     "Offer.price": "Price needs verification",
     "Offer.priceCurrency": "Currency needs verification",
@@ -929,7 +929,7 @@ def _product_schema_state(action: dict[str, Any]) -> tuple[str, list[str]]:
     jsonld_types = {str(item or "").strip().lower().rsplit("/", 1)[-1] for item in payload.get("jsonld_types") or []}
     jsonld = preview.get("jsonld") if isinstance(preview.get("jsonld"), dict) else {}
     offer = jsonld.get("offers") if isinstance(jsonld.get("offers"), dict) else {}
-    has_verified_offer_preview = bool(offer.get("price") and offer.get("priceCurrency"))
+    has_verified_offer_preview = bool(preview.get("offer_preview_available")) or bool(offer.get("price") and offer.get("priceCurrency"))
     reasons = blockers or missing_fields or ["manual_review_before_publish"]
     if blockers:
         return "needs_verified_product_data", reasons
@@ -1411,8 +1411,12 @@ def _build_product_schema_diagnostic(
     included_field_counts: Counter[str] = Counter()
     excluded_field_counts: Counter[str] = Counter()
     schema_type_counts: Counter[str] = Counter()
-    offer_ready = 0
+    offer_preview_available = 0
+    offer_preview_partial = 0
+    offer_preview_full = 0
+    schema_write_ready = 0
     previews_with_jsonld = 0
+    field_coverage_counts: Counter[str] = Counter()
 
     for action in product_schema_actions:
         state, reasons = _product_schema_state(action)
@@ -1425,8 +1429,29 @@ def _build_product_schema_diagnostic(
         if jsonld:
             previews_with_jsonld += 1
         offer = jsonld.get("offers") if isinstance(jsonld.get("offers"), dict) else {}
-        if offer.get("price") and offer.get("priceCurrency"):
-            offer_ready += 1
+        has_price = bool(offer.get("price"))
+        has_currency = bool(offer.get("priceCurrency"))
+        has_availability = bool(offer.get("availability"))
+        if preview.get("offer_preview_available") is True or (has_price and has_currency):
+            offer_preview_available += 1
+        if preview.get("offer_fields_partial") is True or ((has_price or has_currency or has_availability) and not (has_price and has_currency)):
+            offer_preview_partial += 1
+        if has_price and has_currency and has_availability:
+            offer_preview_full += 1
+        if preview.get("schema_write_ready") is True:
+            schema_write_ready += 1
+        if has_price:
+            field_coverage_counts["price"] += 1
+        if has_currency:
+            field_coverage_counts["price_currency"] += 1
+        if has_availability:
+            field_coverage_counts["availability"] += 1
+        if isinstance(jsonld.get("brand"), dict) and jsonld["brand"].get("name"):
+            field_coverage_counts["brand"] += 1
+        if jsonld.get("sku"):
+            field_coverage_counts["sku"] += 1
+        if jsonld.get("gtin"):
+            field_coverage_counts["gtin"] += 1
         for item in preview.get("included_fields") or []:
             field = str(item or "").strip()
             if field:
@@ -1438,6 +1463,8 @@ def _build_product_schema_diagnostic(
                 field = str(item or "").strip()
             if field:
                 excluded_field_counts[field] += 1
+                if field in {"AggregateRating", "Review"}:
+                    field_coverage_counts["rating_review_excluded"] += 1
         for item in payload.get("jsonld_types") or []:
             schema_type = str(item or "").strip().lower().rsplit("/", 1)[-1]
             if schema_type:
@@ -1451,18 +1478,22 @@ def _build_product_schema_diagnostic(
         "totals": {
             "actions": len(product_schema_actions),
             "previews_with_jsonld": previews_with_jsonld,
-            "offer_ready": offer_ready,
+            "offer_preview_available": offer_preview_available,
+            "offer_preview_partial": offer_preview_partial,
+            "offer_preview_full": offer_preview_full,
             "preview_only": len(product_schema_actions),
+            "schema_write_ready": schema_write_ready,
             "publishable": 0,
         },
         "states": _labeled_counter_items(state_counts, labels=_PRODUCT_SCHEMA_STATE_LABELS),
         "top_reasons": _labeled_counter_items(reason_counts, labels=_PRODUCT_SCHEMA_REASON_LABELS, limit=10),
         "included_fields": _counter_items(included_field_counts, limit=12),
         "excluded_fields": _counter_items(excluded_field_counts, limit=12),
+        "field_coverage": dict(sorted(field_coverage_counts.items())),
         "current_schema_types": _counter_items(schema_type_counts, limit=12),
         "interpretation": [
             "This report groups Product schema recommendations by review state without publishing schema changes.",
-            "Offer-ready means price and currency are present in the preview, not that publishing is enabled.",
+            "Offer preview available means price and currency are present in the preview; publishing is still disabled.",
             "Excluded fields are intentionally left out unless trusted product facts exist.",
         ],
     }

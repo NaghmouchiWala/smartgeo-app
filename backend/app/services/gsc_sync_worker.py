@@ -10,6 +10,7 @@ from app.models.connections import GoogleConnectionStatus
 from app.services.google_connections import (
     claim_google_sync_start,
     get_google_credentials,
+    sanitize_sync_summary,
     set_google_sync_result,
 )
 from app.services.gsc_sync import sync_gsc_metrics_for_project
@@ -141,7 +142,7 @@ def _sync_one_project(project_id: str) -> int:
             db=db,
         )
         set_google_sync_result(project_id=project_id, success=True, sync_summary=result, db=db)
-        logger.info("GSC auto-sync complete project_id=%s result=%s", project_id, result)
+        logger.info("GSC auto-sync complete project_id=%s result=%s", project_id, sanitize_sync_summary(result))
     except Exception as exc:  # noqa: BLE001
         set_google_sync_result(project_id=project_id, success=False, error_message=str(exc)[:500], db=db)
         logger.warning("GSC auto-sync failed project_id=%s error=%s", project_id, exc)

@@ -188,7 +188,7 @@ def set_google_sync_result(
     if success:
         update["last_sync_at"] = now
         if sync_summary is not None:
-            update["last_sync_summary"] = _sanitize_sync_summary(sync_summary)
+            update["last_sync_summary"] = sanitize_sync_summary(sync_summary)
     doc = _col(db).find_one_and_update(
         {"project_id": project_id},
         {"$set": update},
@@ -197,7 +197,7 @@ def set_google_sync_result(
     return _with_id(doc)
 
 
-def _sanitize_sync_summary(summary: dict[str, Any]) -> dict[str, Any]:
+def sanitize_sync_summary(summary: dict[str, Any]) -> dict[str, Any]:
     allowed = {
         "rows_fetched",
         "pages_matched",
@@ -217,6 +217,9 @@ def _sanitize_sync_summary(summary: dict[str, Any]) -> dict[str, Any]:
     unmatched = summary.get("unmatched_urls")
     sanitized["unmatched_top_count"] = len(unmatched) if isinstance(unmatched, list) else 0
     return sanitized
+
+
+_sanitize_sync_summary = sanitize_sync_summary
 
 
 def set_google_sync_started(

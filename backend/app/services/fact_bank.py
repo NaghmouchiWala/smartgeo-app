@@ -136,6 +136,9 @@ def build_fact_bank(features: dict[str, Any] | None) -> FactBank:
         _add_fact(facts, "category", _category_from_url(source.get("url")), source="url_path", confidence="low")
 
     _add_fact(facts, "brand", source.get("brand"), source="structured_or_cms_field", confidence="high")
+    _add_fact(facts, "sku", source.get("sku"), source="structured_or_cms_field", confidence="high", max_len=80)
+    gtin_value = source.get("gtin") or source.get("gtin13") or source.get("gtin14") or source.get("ean")
+    _add_fact(facts, "gtin", gtin_value, source="structured_or_cms_field", confidence="high", max_len=80)
 
     price_value = source.get("price_value") or source.get("price")
     price_currency = source.get("price_currency") or source.get("currency")

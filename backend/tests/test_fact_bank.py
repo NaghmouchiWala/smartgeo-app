@@ -18,6 +18,9 @@ def test_fact_bank_extracts_traceable_product_facts():
             "price_value": "1299.900",
             "price_currency": "TND",
             "availability": "InStock",
+            "brand": "Lenovo",
+            "sku": "X1-CARBON-11",
+            "gtin": "1234567890123",
         }
     )
 
@@ -30,6 +33,9 @@ def test_fact_bank_extracts_traceable_product_facts():
     assert facts["price"] == {"value": "1299.900", "source": "cms_or_visible_offer", "confidence": "high"}
     assert facts["price_currency"] == {"value": "TND", "source": "cms_or_visible_offer", "confidence": "high"}
     assert facts["availability"]["value"] == "InStock"
+    assert facts["brand"] == {"value": "Lenovo", "source": "structured_or_cms_field", "confidence": "high"}
+    assert facts["sku"] == {"value": "X1-CARBON-11", "source": "structured_or_cms_field", "confidence": "high"}
+    assert facts["gtin"] == {"value": "1234567890123", "source": "structured_or_cms_field", "confidence": "high"}
     assert {"field": "price", "reason": "not_visible_or_conflicting"} not in bank["blocked_facts"]
 
 

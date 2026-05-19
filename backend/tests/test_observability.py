@@ -1184,6 +1184,8 @@ def test_product_schema_diagnostic_groups_review_states_without_urls(test_env):
                     "manual_only": True,
                     "schema_preview": {
                         "preview_only": True,
+                        "schema_write_ready": False,
+                        "offer_preview_available": True,
                         "blockers": [],
                         "jsonld": {"@type": "Product", "offers": {"price": "1299.900", "priceCurrency": "TND"}},
                         "included_fields": ["Offer.price", "Offer.priceCurrency"],
@@ -1220,18 +1222,22 @@ def test_product_schema_diagnostic_groups_review_states_without_urls(test_env):
     assert report["read_only"] is True
     assert report["totals"]["actions"] == 3
     assert report["totals"]["previews_with_jsonld"] == 3
-    assert report["totals"]["offer_ready"] == 1
+    assert report["totals"]["offer_preview_available"] == 1
+    assert report["totals"]["schema_write_ready"] == 0
     assert report["totals"]["publishable"] == 0
     assert {"key": "needs_verified_product_data", "label": "Needs verified product data", "count": 1} in report["states"]
-    assert {"key": "ready_for_schema_review", "label": "Ready for schema review", "count": 1} in report["states"]
+    assert {"key": "ready_for_schema_review", "label": "Ready for Product Schema review", "count": 1} in report["states"]
     assert {
         "key": "existing_schema_incomplete",
-        "label": "Existing product schema is incomplete",
+        "label": "Existing Product Schema is incomplete",
         "count": 1,
     } in report["states"]
     assert any(item["key"] == "missing_visible_price" and item["label"] == "Price is not verified" for item in report["top_reasons"])
     assert {"key": "Offer.price", "count": 1} in report["included_fields"]
     assert {"key": "Offer.price", "count": 1} in report["excluded_fields"]
+    assert report["field_coverage"]["price"] == 1
+    assert report["field_coverage"]["price_currency"] == 1
+    assert report["field_coverage"]["rating_review_excluded"] == 1
     serialized = str(report).lower()
     assert "https://" not in serialized
     assert "shop.test" not in serialized

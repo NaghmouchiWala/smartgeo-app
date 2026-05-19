@@ -371,9 +371,13 @@ def test_product_schema_quality_never_invents_hidden_product_data():
     assert preview["review_state"] == "needs_verified_product_data"
     assert "missing_visible_price" in preview["blockers"]
     assert "missing_visible_currency" in preview["blockers"]
+    assert preview["publishable"] is False
+    assert preview["schema_write_ready"] is False
+    assert preview["write_path_available"] is False
+    assert preview["offer_preview_available"] is False
     assert {"field": "AggregateRating", "reason": "Ratings are never inferred without trusted review data."} in preview["excluded_fields"]
     assert {"field": "Review", "reason": "Reviews are never inferred without trusted review data."} in preview["excluded_fields"]
-    assert {"field": "gtin", "reason": "GTIN is never inferred without a verified product identifier."} in preview["excluded_fields"]
+    assert {"field": "Product.gtin", "reason": "GTIN is never inferred without a verified product identifier."} in preview["excluded_fields"]
     assert schema_action["business_context"]["category"] == "product_schema_quality"
 
 
@@ -388,6 +392,9 @@ def test_product_schema_quality_uses_trusted_offer_facts_for_preview():
                     "price": {"value": "1299.900", "source": "cms_or_visible_offer", "confidence": "high"},
                     "price_currency": {"value": "TND", "source": "cms_or_visible_offer", "confidence": "high"},
                     "availability": {"value": "InStock", "source": "cms_or_visible_offer", "confidence": "medium"},
+                    "brand": {"value": "Lenovo", "source": "woocommerce_rest_readonly", "confidence": "high"},
+                    "sku": {"value": "X1-CARBON-11", "source": "woocommerce_rest_readonly", "confidence": "high"},
+                    "gtin": {"value": "1234567890123", "source": "woocommerce_rest_readonly", "confidence": "high"},
                 },
                 "blocked_facts": [],
             },
@@ -398,14 +405,57 @@ def test_product_schema_quality_uses_trusted_offer_facts_for_preview():
     preview = schema_action["payload"]["schema_preview"]
     assert preview["publishable"] is False
     assert preview["preview_only"] is True
+    assert preview["schema_write_ready"] is False
+    assert preview["write_path_available"] is False
+    assert preview["offer_preview_available"] is True
+    assert preview["offer_fields_verified"] is True
     assert "missing_visible_price" not in preview["blockers"]
     assert "missing_visible_currency" not in preview["blockers"]
     assert preview["review_state"] == "ready_for_schema_review"
     assert "Offer.price" in preview["included_fields"]
     assert "Offer.priceCurrency" in preview["included_fields"]
+    assert "Product.brand" in preview["included_fields"]
+    assert "Product.sku" in preview["included_fields"]
+    assert "Product.gtin" in preview["included_fields"]
     assert any(item["field"] == "AggregateRating" for item in preview["excluded_fields"])
     assert preview["jsonld"]["offers"]["price"] == "1299.900"
     assert preview["jsonld"]["offers"]["priceCurrency"] == "TND"
+    assert preview["jsonld"]["brand"]["name"] == "Lenovo"
+    assert preview["jsonld"]["sku"] == "X1-CARBON-11"
+    assert preview["jsonld"]["gtin"] == "1234567890123"
+    assert preview["field_sources"]["Offer.price"]["confidence"] == "high"
+
+
+def test_product_schema_quality_excludes_low_confidence_commercial_facts():
+    actions = generate_business_opportunity_actions(
+        project_id="project",
+        features=_features(
+            jsonld_objects=[],
+            jsonld_types=[],
+            fact_bank={
+                "facts": {
+                    "price": {"value": "1299.900", "source": "weak_extract", "confidence": "low"},
+                    "price_currency": {"value": "TND", "source": "weak_extract", "confidence": "low"},
+                    "brand": {"value": "Lenovo", "source": "weak_extract", "confidence": "low"},
+                    "sku": {"value": "X1-CARBON-11", "source": "weak_extract", "confidence": "low"},
+                    "gtin": {"value": "1234567890123", "source": "weak_extract", "confidence": "low"},
+                },
+                "blocked_facts": [],
+            },
+        ),
+    )
+    schema_action = next(item for item in actions if item["type"] == ACTION_PRODUCT_SCHEMA_QUALITY)
+
+    preview = schema_action["payload"]["schema_preview"]
+    serialized_jsonld = str(preview["jsonld"])
+    assert preview["offer_preview_available"] is False
+    assert "1299.900" not in serialized_jsonld
+    assert "Lenovo" not in serialized_jsonld
+    assert "X1-CARBON-11" not in serialized_jsonld
+    assert "1234567890123" not in serialized_jsonld
+    assert {"field": "Product.brand", "reason": "Brand was not verified from trusted product facts."} in preview["excluded_fields"]
+    assert {"field": "Product.sku", "reason": "SKU was not verified from trusted product facts."} in preview["excluded_fields"]
+    assert {"field": "Product.gtin", "reason": "GTIN is never inferred without a verified product identifier."} in preview["excluded_fields"]
 
 
 def test_product_schema_quality_runs_for_reliable_url_inferred_product_pages():
