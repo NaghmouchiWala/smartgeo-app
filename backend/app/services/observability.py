@@ -1950,6 +1950,12 @@ def get_project_apply_v0_candidates(
         cms_type=cms_type,
         cms_connection=cms_connection,
     )
+    recommended_next_step = "Approve a tiny selected batch and run the dry-run preview."
+    if not candidates and (top_supported_excluded_group or top_excluded_group):
+        recommended_next_step = _APPLY_V0_REASON_GROUP_NEXT_STEPS.get(
+            top_supported_excluded_group or top_excluded_group,
+            recommended_next_step,
+        )
     return {
         "project_id": project_id,
         "scan_scope": SCAN_SCOPE_LATEST_COMPLETED,
@@ -2050,11 +2056,7 @@ def get_project_apply_v0_candidates(
                 if top_supported_excluded_group
                 else None
             ),
-            "recommended_next_step": (
-                _APPLY_V0_REASON_GROUP_NEXT_STEPS.get(top_supported_excluded_group or top_excluded_group)
-                if (top_supported_excluded_group or top_excluded_group)
-                else "Approve a tiny batch and run the dry-run preview."
-            ),
+            "recommended_next_step": recommended_next_step,
             "publishability_separation": {
                 "search_console_blocks_publish": False,
                 "product_schema_in_apply_v0": False,

@@ -398,6 +398,7 @@ def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
     now = datetime.now(timezone.utc)
     job_id = str(ObjectId())
     page_id = str(ObjectId())
+    unmapped_page_id = str(ObjectId())
     schema_page_id = str(ObjectId())
     db["crawl_jobs"].insert_one(
         {
@@ -463,6 +464,19 @@ def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
                 "_id": ObjectId(),
                 "project_id": project_id,
                 "source_job_id": job_id,
+                "page_id": unmapped_page_id,
+                "page_type": "product",
+                "type": "UPDATE_META_DESCRIPTION",
+                "status": "PROPOSED",
+                "payload": {"current": "", "proposed": "A concise product summary for search results."},
+                "quality_gate": {"visible": True, "publish_eligible": True, "payload_safe": True},
+                "business_context": {"outcome": "seo_clicks"},
+                "priority_score": 55,
+            },
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "source_job_id": job_id,
                 "page_id": schema_page_id,
                 "page_type": "product",
                 "type": "PRODUCT_SCHEMA_QUALITY",
@@ -489,7 +503,7 @@ def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
     assert res.status_code == 200, res.text
     payload = res.json()
     assert payload["read_only"] is True
-    assert payload["totals"]["supported_action_types_checked"] == 1
+    assert payload["totals"]["supported_action_types_checked"] == 2
     assert payload["totals"]["outside_apply_v0_scope"] == 1
     assert payload["totals"]["ready_for_review"] == 1
     assert payload["totals"]["ready_for_dry_run"] == 0
@@ -506,8 +520,9 @@ def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
     assert any(item["key"] == "needs_approval" for item in payload["distribution"]["approval_states"])
     assert any(item["key"] == "not_apply_v0_candidate" for item in payload["distribution"]["excluded_reasons"])
     assert any(item["key"] == "outside_v0_scope" for item in payload["distribution"]["excluded_reason_groups"])
-    assert payload["distribution"]["supported_excluded_reason_groups"] == []
+    assert any(item["key"] == "wordpress_setup" for item in payload["distribution"]["supported_excluded_reason_groups"])
     assert payload["diagnostic"]["has_previewable_candidates"] is True
+    assert payload["diagnostic"]["recommended_next_step"] == "Approve a tiny selected batch and run the dry-run preview."
     assert payload["diagnostic"]["publishability_separation"]["product_schema_in_apply_v0"] is False
     assert payload["diagnostic"]["publishability_separation"]["dry_run_approval_changes_cms"] is False
     assert payload["meta_description_path"]["scope"] == "UPDATE_META_DESCRIPTION only"
