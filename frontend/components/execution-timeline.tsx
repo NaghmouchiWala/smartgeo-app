@@ -8,7 +8,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Loader2, Undo2, CheckCircle2, XCircle, Clock, AlertCircle, Wrench } from "lucide-react"
 import { getExecutionTimeline, cancelScheduledExecution, type ExecutionTimelineEvent } from "@/lib/executions-api"
 import { formatActionType } from "@/lib/constants"
-import { formatExecutionMessage, formatExecutionStatus } from "@/lib/execution-copy"
+import { formatExecutionMessage, formatExecutionStatus, formatWriteProvider, formatWriteTarget } from "@/lib/execution-copy"
 import { RollbackDialog } from "./rollback-dialog"
 import { CompanionBadge, VisibleContentBadge, WritePolicyBadge } from "./write-policy-badge"
 import { useToast } from "@/hooks/use-toast"
@@ -18,37 +18,6 @@ interface ExecutionTimelineProps {
   pageId?: string
   refreshTrigger?: number
   onExecutionChanged?: () => void | Promise<void>
-}
-
-function formatWriteTarget(target?: string | null): string {
-  if (!target) return ""
-  const labels: Record<string, string> = {
-    wp_media_alt_text: "Image alt text",
-    wp_title: "Page title",
-    wp_meta_description_chain: "Meta description",
-    companion_seo_title: "SEO title",
-    companion_seo_meta_description: "SEO meta description",
-    companion_faq: "FAQ schema",
-    shopify_title: "Page title",
-    shopify_metafields_global_description_tag: "Meta description",
-    product_name: "Product name",
-    manual_only: "Manual update",
-    structured_data: "Product Schema",
-  }
-  return labels[target] || target.replaceAll("_", " ")
-}
-
-function formatProvider(provider?: string | null): string {
-  const value = (provider || "").trim().toLowerCase()
-  const labels: Record<string, string> = {
-    yoast: "Yoast SEO",
-    rankmath: "Rank Math",
-    native: "WordPress",
-    wordpress: "WordPress",
-    shopify: "Shopify",
-    unknown: "CMS",
-  }
-  return labels[value] || provider || ""
 }
 
 export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExecutionChanged }: ExecutionTimelineProps) {
@@ -192,7 +161,7 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
                         {event.write_mode ? (
                           <WritePolicyBadge mode={event.write_mode as "auto_safe" | "companion_enhanced" | "manual_review"} />
                         ) : null}
-                        {event.write_provider ? <Badge variant="outline">{formatProvider(event.write_provider)}</Badge> : null}
+                        {event.write_provider ? <Badge variant="outline">{formatWriteProvider(event.write_provider)}</Badge> : null}
                         {event.write_mode === "companion_enhanced" ? <CompanionBadge /> : null}
                         {event.applies_to_visible_content ? <VisibleContentBadge /> : null}
                       </div>

@@ -1,5 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react"
-import { describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { ExecuteActionsDialog } from "@/components/execute-actions-dialog"
 
 const dryRunActionsMock = vi.fn()
@@ -11,6 +11,11 @@ vi.mock("@/lib/executions-api", () => ({
 }))
 
 describe("ExecuteActionsDialog", () => {
+  beforeEach(() => {
+    dryRunActionsMock.mockReset()
+    estimateImpactMock.mockReset()
+  })
+
   it("treats already claimed dry-run results as blocked", async () => {
     dryRunActionsMock.mockResolvedValueOnce({
       results: [
@@ -40,6 +45,36 @@ describe("ExecuteActionsDialog", () => {
 
     expect(await screen.findByText(/already scheduled or running/i)).toBeInTheDocument()
     expect(screen.queryByText(/still need manual work or approval/i)).not.toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /publish now/i })).toBeDisabled()
+    expect(screen.getByRole("button", { name: /schedule/i })).toBeDisabled()
+  })
+
+  it("does not estimate impact or enable publishing when preview is blocked", async () => {
+    dryRunActionsMock.mockResolvedValueOnce({
+      results: [
+        {
+          action_id: "action-1",
+          status: "ERROR",
+          error: "No CMS mapping found for action page",
+        },
+      ],
+    })
+
+    render(
+      <ExecuteActionsDialog
+        projectId="project-1"
+        actionIds={["action-1"]}
+        open
+        onOpenChange={() => undefined}
+        onExecute={async () => undefined}
+        onSchedule={async () => undefined}
+      />,
+    )
+
+    expect(await screen.findByRole("heading", { name: /changes need attention/i })).toBeInTheDocument()
+    expect(screen.getByText("1 change could not be previewed.")).toBeInTheDocument()
+    expect(screen.getByText("SmartGEO has not matched this page to a WordPress item yet.")).toBeInTheDocument()
+    expect(estimateImpactMock).not.toHaveBeenCalled()
     expect(screen.getByRole("button", { name: /publish now/i })).toBeDisabled()
     expect(screen.getByRole("button", { name: /schedule/i })).toBeDisabled()
   })

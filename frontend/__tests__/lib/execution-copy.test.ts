@@ -15,7 +15,7 @@ describe("formatExecutionStatus", () => {
     ["SKIPPED_IDEMPOTENT", "Already up to date"],
     ["DRY_RUN_OK", "Preview ready"],
     ["ERROR", "Error"],
-  ])("maps %s → %s", (status, expected) => {
+  ])("maps %s -> %s", (status, expected) => {
     expect(formatExecutionStatus(status)).toBe(expected)
   })
 
@@ -43,7 +43,7 @@ describe("formatExecutionMessage", () => {
 
   it("maps unsupported action type message", () => {
     expect(formatExecutionMessage("Unsupported action type: ADD_STRUCTURED_DATA")).toBe(
-      "This change type is not available for one-click publishing yet."
+      "This change type needs manual review or a safer CMS path before publishing from SmartGEO."
     )
   })
 
@@ -75,7 +75,7 @@ describe("formatExecutionMessage", () => {
 
   it("maps CMS mapping missing message", () => {
     expect(formatExecutionMessage("No CMS mapping found for action page")).toBe(
-      "This page is not mapped to a CMS item yet."
+      "SmartGEO has not matched this page to a WordPress item yet."
     )
   })
 

@@ -10,7 +10,11 @@ from urllib.parse import unquote, urlparse, urlunparse
 from pymongo.database import Database
 
 from app.services.actions import SCAN_SCOPE_LATEST_COMPLETED, STATUS_APPROVED, _build_scan_scope_filter
-from app.services.apply_v0 import approved_apply_v0_action_ids, strong_apply_v0_text_suggestion
+from app.services.apply_v0 import (
+    approved_apply_v0_action_ids,
+    strong_apply_v0_alt_suggestion,
+    strong_apply_v0_text_suggestion,
+)
 from app.services.cms_connections import get_cms_connection
 from app.services.cms_write_policy import resolve_action_write_policy
 from app.services.mongo import get_db
@@ -688,13 +692,7 @@ def _is_external_or_cdn_image(*, img_src: Any, page_url: Any) -> bool:
 
 
 def _strong_alt_suggestion(value: Any) -> bool:
-    text = str(value or "").strip()
-    normalized = re.sub(r"\s+", " ", text).lower()
-    if len(normalized) < 4:
-        return False
-    if _slug_like_alt_text(text):
-        return False
-    return normalized not in _WEAK_ALT_TEXT_VALUES
+    return strong_apply_v0_alt_suggestion(value)
 
 
 def _effective_alt_suggestion(

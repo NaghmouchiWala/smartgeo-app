@@ -472,8 +472,8 @@ export function DashboardDeployTab({
                   {loading
                     ? "Loading..."
                     : selectedIds.size === paginatedReadyActions.length
-                      ? `${readyActions.length} change${readyActions.length !== 1 ? "s" : ""} ready to publish`
-                      : `${selectedIds.size} of ${readyActions.length} selected`}
+                      ? `${readyActions.length} approved change${readyActions.length !== 1 ? "s" : ""} to check`
+                      : `${selectedIds.size} of ${readyActions.length} selected for preview`}
                 </CardDescription>
               </div>
               <Button 
@@ -483,7 +483,7 @@ export function DashboardDeployTab({
                 onClick={openExecuteReview}
               >
                 <Rocket className="h-4 w-4" />
-                Review & publish
+                Check & preview
               </Button>
             </CardHeader>
             <CardContent>
@@ -496,8 +496,8 @@ export function DashboardDeployTab({
               ) : approvedActions.length === 0 ? (
                 <AppEmptyState
                   icon={Rocket}
-                  title="No approved changes to publish"
-                  description="Approve changes in the Actions tab, then publish them here."
+                  title="No approved changes yet"
+                  description="Approve safe changes first, then review them here before publishing."
                 />
               ) : (
                 <div className="space-y-4">
@@ -513,8 +513,8 @@ export function DashboardDeployTab({
                       <div>
                         <p className="font-medium">Meta description publishing depends on page type</p>
                         <p className="mt-0.5 text-blue-700 dark:text-blue-300">
-                          Some WooCommerce product meta description changes are still blocked because SmartGEO will not fall back to visible product content when no safe SEO-only target is confirmed.
-                          Use SmartGEO Companion on supported WordPress SEO setups for a safer SEO-specific publishing path.
+                          Some WooCommerce product descriptions need a confirmed SEO field before SmartGEO can publish them safely.
+                          SmartGEO Companion can unlock that safer path on supported WordPress SEO setups.
                         </p>
                       </div>
                     </div>
@@ -620,7 +620,7 @@ export function DashboardDeployTab({
                     </div>
                   ) : (
                     <div className="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground">
-                      No ready one-click publishing actions are available on the latest scan.
+                      No approved changes are ready for safe publishing yet.
                     </div>
                   )}
 
@@ -637,7 +637,7 @@ export function DashboardDeployTab({
                     <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-4 dark:border-amber-900 dark:bg-amber-950/20">
                       <p className="text-sm font-medium text-foreground">Blocked by re-audit</p>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {blockedReauditActions.length} approved action{blockedReauditActions.length !== 1 ? "s" : ""} are hidden from one-click publish because a newer scan superseded their audit context.
+                        {blockedReauditActions.length} approved action{blockedReauditActions.length !== 1 ? "s need" : " needs"} a fresh scan before publishing because a newer audit changed the page context.
                       </p>
                     </div>
                   ) : null}
@@ -646,7 +646,7 @@ export function DashboardDeployTab({
                     <div className="rounded-lg border border-rose-200 bg-rose-50/40 p-4 dark:border-rose-900 dark:bg-rose-950/20">
                       <p className="text-sm font-medium text-foreground">Blocked by safety checks</p>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {blockedSafetyActions.length} approved action{blockedSafetyActions.length !== 1 ? "s are" : " is"} hidden from one-click publish because the page evidence, payload, or recommendation gate is not safe enough.
+                        {blockedSafetyActions.length} approved action{blockedSafetyActions.length !== 1 ? "s need" : " needs"} stronger page evidence or a safer change before publishing.
                       </p>
                     </div>
                   ) : null}
@@ -655,7 +655,7 @@ export function DashboardDeployTab({
                     <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-4 dark:border-amber-900 dark:bg-amber-950/20">
                       <p className="text-sm font-medium text-foreground">Approved changes that still need manual work</p>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {manualOnlyActions.length} action{manualOnlyActions.length !== 1 ? "s" : ""} are outside one-click publishing because they still need manual work or are not supported yet.
+                        {manualOnlyActions.length} action{manualOnlyActions.length !== 1 ? "s" : ""} still need manual review or a supported CMS path before publishing.
                       </p>
                       {companionRecommended && (
                         <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">
@@ -668,7 +668,7 @@ export function DashboardDeployTab({
                           && (action.page_type === "product" || (!action.page_type && action.cms_resource_type === "product")),
                       ) && (
                         <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">
-                          Product meta description updates stay manual for now because SmartGEO blocks one-click publishing on WooCommerce products.
+                          Product meta description updates stay manual until SmartGEO confirms the exact SEO field to update.
                         </p>
                       )}
                     </div>
@@ -688,7 +688,7 @@ export function DashboardDeployTab({
           {/* Deployment readiness status */}
           <Card>
               <CardHeader className="pb-3">
-              <CardTitle className="text-base">Publishing status</CardTitle>
+              <CardTitle className="text-base">Publishing readiness</CardTitle>
               </CardHeader>
             <CardContent>
               <div className="flex items-center gap-3">
@@ -699,12 +699,12 @@ export function DashboardDeployTab({
                       <CheckCircle2 className="h-4 w-4 text-green-600" />
                     </div>
                     <div>
-                      <p className="text-sm font-medium text-foreground">Ready</p>
+                      <p className="text-sm font-medium text-foreground">Preview needed</p>
                       <p className="text-xs text-muted-foreground">
                         <span className="font-data tabular-nums">{selectedIds.size}</span>
                         {" "}change{selectedIds.size !== 1 ? "s" : ""} across{" "}
                         <span className="font-data tabular-nums">{uniquePages}</span>
-                        {" "}page{uniquePages !== 1 ? "s" : ""} ready to publish.
+                        {" "}page{uniquePages !== 1 ? "s" : ""} selected. Run the preview before publishing.
                       </p>
                     </div>
                   </>
@@ -715,7 +715,7 @@ export function DashboardDeployTab({
                     </div>
                     <div>
                       <p className="text-sm font-medium text-foreground">No changes ready</p>
-                      <p className="text-xs text-muted-foreground">Approve publishable changes first, then come back here.</p>
+                      <p className="text-xs text-muted-foreground">Approve safe changes first, then come back here.</p>
                     </div>
                   </>
                   )

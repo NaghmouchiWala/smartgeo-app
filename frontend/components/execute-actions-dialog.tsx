@@ -11,7 +11,7 @@ import { ImpactEstimateCard } from "./impact-estimate-card"
 import { ScheduleDialog } from "./schedule-dialog"
 import { CompanionBadge, VisibleContentBadge, WritePolicyBadge } from "./write-policy-badge"
 import { dryRunActions, estimateImpact, type DryRunResult, type ImpactEstimate } from "@/lib/executions-api"
-import { formatExecutionMessage, formatExecutionStatus } from "@/lib/execution-copy"
+import { formatExecutionMessage, formatExecutionStatus, formatWriteProvider, formatWriteTarget } from "@/lib/execution-copy"
 import type { CmsStatusResponse } from "@/lib/connections-types"
 
 interface ExecuteActionsDialogProps {
@@ -22,6 +22,10 @@ interface ExecuteActionsDialogProps {
   onOpenChange: (open: boolean) => void
   onExecute: (actionIds: string[]) => Promise<void>
   onSchedule: (actionIds: string[], date: string) => Promise<void>
+}
+
+function pluralize(count: number, singular: string, plural = `${singular}s`): string {
+  return `${count} ${count === 1 ? singular : plural}`
 }
 
 export function ExecuteActionsDialog({
@@ -44,16 +48,21 @@ export function ExecuteActionsDialog({
     setLoading(true)
     setError(null)
     try {
-      const [dryRunRes, impactRes] = await Promise.all([
-        dryRunActions(projectId, actionIds),
-        estimateImpact(projectId, actionIds).catch(() => null), // Do not block if estimate fails
-      ])
+      const dryRunRes = await dryRunActions(projectId, actionIds)
       setDryRunResults(dryRunRes.results)
-      if (impactRes) setImpactEstimate(impactRes)
+      const allPreviewable =
+        dryRunRes.results.length === actionIds.length
+        && dryRunRes.results.every((result) => result.status === "DRY_RUN_OK")
+      if (allPreviewable) {
+        const impactRes = await estimateImpact(projectId, actionIds).catch(() => null)
+        setImpactEstimate(impactRes)
+      } else {
+        setImpactEstimate(null)
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to load preview"
       if (msg.includes("405") || msg.includes("Method Not Allowed")) {
-        setError("Publishing is currently unavailable. Please check that your CMS is connected and supports one-click publishing.")
+        setError("Publishing is currently unavailable. Please check that your CMS is connected and supports safe publishing from SmartGEO.")
       } else {
         setError(msg)
       }
@@ -120,13 +129,17 @@ export function ExecuteActionsDialog({
     (r) => r.status === "SKIPPED_NOT_APPROVED" || r.status === "SKIPPED_UNSUPPORTED",
   ).length
   const failCount = dryRunResults.filter((r) => isFailStatus(r.status)).length
-  const allSelectedActionsBlocked = skipCount + failCount === actionIds.length && actionIds.length > 0
+  const hasBlockingResults = skipCount + failCount > 0
+  const allSelectedActionsPreviewable =
+    dryRunResults.length === actionIds.length
+    && actionIds.length > 0
+    && !hasBlockingResults
   const manualReviewCount = dryRunResults.filter((result) => result.mode === "manual_review").length
   const stalenessNotes = [
     cmsStatus?.last_sync_at ? `Last CMS sync: ${new Date(cmsStatus.last_sync_at).toLocaleString()}` : null,
     cmsStatus?.updated_at ? `Connection updated: ${new Date(cmsStatus.updated_at).toLocaleString()}` : null,
     cmsStatus?.companion_version ? `Companion version: ${cmsStatus.companion_version}` : null,
-    cmsStatus?.seo_provider ? `SEO provider: ${cmsStatus.seo_provider}` : null,
+    cmsStatus?.seo_provider ? `SEO plugin: ${formatWriteProvider(cmsStatus.seo_provider)}` : null,
   ].filter((item): item is string => Boolean(item))
 
   return (
@@ -136,10 +149,12 @@ export function ExecuteActionsDialog({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Play className="h-5 w-5 text-primary" />
-              Review {actionIds.length} Change{actionIds.length !== 1 ? 's' : ''}
+              {hasBlockingResults ? "Changes Need Attention" : `Review ${actionIds.length} Change${actionIds.length !== 1 ? "s" : ""}`}
             </DialogTitle>
             <DialogDescription>
-              Preview the changes before publishing them to your CMS.
+              {hasBlockingResults
+                ? "These changes need a safe CMS path before they can be published."
+                : "Preview the CMS update before publishing."}
             </DialogDescription>
           </DialogHeader>
 
@@ -156,18 +171,18 @@ export function ExecuteActionsDialog({
             </Alert>
           ) : (
             <div className="flex flex-col gap-4 overflow-hidden">
-              <ImpactEstimateCard estimate={impactEstimate} />
+              {allSelectedActionsPreviewable ? <ImpactEstimateCard estimate={impactEstimate} /> : null}
 
               {(warningsCount > 0 || skipCount > 0 || failCount > 0) && (
                 <Alert variant="destructive" className="bg-destructive/10 text-destructive border-destructive/20">
                   <AlertTriangle className="h-4 w-4" />
                   <AlertTitle>Attention Required</AlertTitle>
                   <AlertDescription>
-                    {failCount > 0 && <div>{failCount} change(s) could not be published.</div>}
-                    {manualOrApprovalSkipCount > 0 && <div>{manualOrApprovalSkipCount} change(s) still need manual work or approval.</div>}
-                    {alreadyClaimedCount > 0 && <div>{alreadyClaimedCount} change(s) are already scheduled or running.</div>}
-                    {manualReviewCount > 0 && <div>{manualReviewCount} change(s) are blocked by write-safety rules.</div>}
-                    {warningsCount > 0 && <div>{warningsCount} note(s) came up during the preview.</div>}
+                    {failCount > 0 && <div>{pluralize(failCount, "change")} could not be previewed.</div>}
+                    {manualOrApprovalSkipCount > 0 && <div>{pluralize(manualOrApprovalSkipCount, "change")} still need manual work or approval.</div>}
+                    {alreadyClaimedCount > 0 && <div>{pluralize(alreadyClaimedCount, "change")} already scheduled or running.</div>}
+                    {manualReviewCount > 0 && <div>{pluralize(manualReviewCount, "change")} blocked by safety rules.</div>}
+                    {warningsCount > 0 && <div>{pluralize(warningsCount, "note")} came up during the preview.</div>}
                   </AlertDescription>
                 </Alert>
               )}
@@ -187,21 +202,19 @@ export function ExecuteActionsDialog({
               <div className="flex-1 overflow-hidden flex flex-col border rounded-md">
                 <div className="bg-muted px-4 py-2 text-sm font-medium border-b flex items-center gap-2">
                   <Eye className="h-4 w-4" />
-                  Preview before publishing
+                  Readiness check
                 </div>
                 <ScrollArea className="flex-1 p-4 max-h-75">
                   <div className="space-y-4">
                     {dryRunResults.map((result, i) => (
                       <div key={i} className="border rounded-md p-3 text-sm">
                         <div className="flex items-center justify-between mb-2">
-                          <span className="font-mono text-xs text-muted-foreground">
-                            ID: {result.action_id ? result.action_id.slice(-6) : "n/a"}
-                          </span>
+                          <span className="text-xs text-muted-foreground">Change {i + 1}</span>
                           <div className="flex flex-wrap items-center justify-end gap-2">
                             {result.mode ? (
                               <WritePolicyBadge mode={result.mode} />
                             ) : null}
-                            {result.provider ? <Badge variant="outline">{result.provider}</Badge> : null}
+                            {result.provider ? <Badge variant="outline">{formatWriteProvider(result.provider)}</Badge> : null}
                             {result.mode === "companion_enhanced" ? <CompanionBadge /> : null}
                             {result.applies_to_visible_content ? <VisibleContentBadge /> : null}
                             <Badge
@@ -217,7 +230,7 @@ export function ExecuteActionsDialog({
 
                         {result.write_target ? (
                           <div className="mb-2 text-xs text-muted-foreground">
-                            Target: <span className="font-mono">{result.write_target}</span>
+                            Update area: <span>{formatWriteTarget(result.write_target)}</span>
                           </div>
                         ) : null}
                         
@@ -249,7 +262,7 @@ export function ExecuteActionsDialog({
                               <div className="rounded-md border border-emerald-500/20 bg-emerald-500/5 overflow-hidden flex flex-col">
                                 <div className="bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-600 border-b border-emerald-500/10 flex items-center justify-between">
                                   <span>New version</span>
-                                  <span className="text-[10px] opacity-70">Ready to publish</span>
+                                  <span className="text-[10px] opacity-70">Preview only</span>
                                 </div>
                                 <div className="p-3 text-sm text-emerald-600/90 whitespace-pre-wrap wrap-break-word flex-1">
                                   {result.proposed_value || <span className="italic opacity-50">Empty</span>}
@@ -303,7 +316,7 @@ export function ExecuteActionsDialog({
             <Button 
               variant="secondary" 
               onClick={() => setScheduleOpen(true)} 
-              disabled={loading || !!error || isExecuting || allSelectedActionsBlocked}
+              disabled={loading || !!error || isExecuting || !allSelectedActionsPreviewable}
               className="gap-2"
             >
               <CalendarClock className="h-4 w-4" />
@@ -311,7 +324,7 @@ export function ExecuteActionsDialog({
             </Button>
             <Button 
               onClick={handleExecute} 
-              disabled={loading || !!error || isExecuting || allSelectedActionsBlocked}
+              disabled={loading || !!error || isExecuting || !allSelectedActionsPreviewable}
               className="gap-2"
             >
               {isExecuting ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}

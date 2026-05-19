@@ -95,7 +95,7 @@ describe("DashboardDeployTab", () => {
     const { container, rerender } = render(<DashboardDeployTab projectId="project-1" refreshTrigger={0} />)
 
     await screen.findByText("Approved changes")
-    await screen.findByText("2 changes ready to publish")
+    await screen.findByText("2 approved changes to check")
     expect(fetchJSONMock).toHaveBeenCalledWith(
       "/projects/project-1/actions/prioritized",
       expect.objectContaining({
@@ -111,10 +111,10 @@ describe("DashboardDeployTab", () => {
     fireEvent.click(secondActionCheckbox as Element)
 
     await waitFor(() => {
-      expect(screen.getByText("1 of 2 selected")).toBeInTheDocument()
+      expect(screen.getByText("1 of 2 selected for preview")).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByRole("button", { name: /review & publish/i }))
+    fireEvent.click(screen.getByRole("button", { name: /check & preview/i }))
 
     await waitFor(() => {
       expect(screen.getByTestId("execute-dialog")).toHaveTextContent("a1")
@@ -129,7 +129,7 @@ describe("DashboardDeployTab", () => {
     rerender(<DashboardDeployTab projectId="project-1" refreshTrigger={1} />)
 
     await waitFor(() => {
-      expect(screen.getByText("2 of 3 selected")).toBeInTheDocument()
+      expect(screen.getByText("2 of 3 selected for preview")).toBeInTheDocument()
     })
 
     expect(screen.getByTestId("execute-dialog")).toHaveTextContent("a1")
@@ -155,11 +155,11 @@ describe("DashboardDeployTab", () => {
     render(<DashboardDeployTab projectId="project-1" refreshTrigger={0} />)
 
     await screen.findByText("Approved changes")
-    await screen.findByText("Product meta description updates stay manual for now because SmartGEO blocks one-click publishing on WooCommerce products.")
+    await screen.findByText("Product meta description updates stay manual until SmartGEO confirms the exact SEO field to update.")
     await waitFor(() => {
-      expect(screen.getByText("No ready one-click publishing actions are available on the latest scan.")).toBeInTheDocument()
+      expect(screen.getByText("No approved changes are ready for safe publishing yet.")).toBeInTheDocument()
       expect(screen.getByText("Approved changes that still need manual work")).toBeInTheDocument()
-      expect(screen.getByRole("button", { name: /review & publish/i })).toBeDisabled()
+      expect(screen.getByRole("button", { name: /check & preview/i })).toBeDisabled()
     })
   })
 
@@ -182,9 +182,9 @@ describe("DashboardDeployTab", () => {
 
     await screen.findByText("Approved changes")
     await waitFor(() => {
-      expect(screen.getByText("No ready one-click publishing actions are available on the latest scan.")).toBeInTheDocument()
+      expect(screen.getByText("No approved changes are ready for safe publishing yet.")).toBeInTheDocument()
       expect(screen.getByText("Blocked by re-audit")).toBeInTheDocument()
-      expect(screen.getByRole("button", { name: /review & publish/i })).toBeDisabled()
+      expect(screen.getByRole("button", { name: /check & preview/i })).toBeDisabled()
     })
   })
 
@@ -214,9 +214,9 @@ describe("DashboardDeployTab", () => {
 
     await screen.findByText("Approved changes")
     await waitFor(() => {
-      expect(screen.getByText("No ready one-click publishing actions are available on the latest scan.")).toBeInTheDocument()
+      expect(screen.getByText("No approved changes are ready for safe publishing yet.")).toBeInTheDocument()
       expect(screen.getByText("Blocked by safety checks")).toBeInTheDocument()
-      expect(screen.getByRole("button", { name: /review & publish/i })).toBeDisabled()
+      expect(screen.getByRole("button", { name: /check & preview/i })).toBeDisabled()
     })
   })
 
@@ -255,7 +255,7 @@ describe("DashboardDeployTab", () => {
 
     await screen.findByText("Approved changes")
     await waitFor(() => {
-      expect(screen.getByText("No ready one-click publishing actions are available on the latest scan.")).toBeInTheDocument()
+      expect(screen.getByText("No approved changes are ready for safe publishing yet.")).toBeInTheDocument()
       expect(
         screen.getByText((content) => content.includes("1 scheduled and 0 running action") && content.includes("excluded")),
       ).toBeInTheDocument()

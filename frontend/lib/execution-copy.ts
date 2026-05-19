@@ -18,6 +18,37 @@ export function formatExecutionStatus(status: string): string {
   return EXECUTION_STATUS_LABELS[normalized] || normalized.replaceAll("_", " ")
 }
 
+export function formatWriteTarget(target?: string | null): string {
+  if (!target) return ""
+  const labels: Record<string, string> = {
+    wp_media_alt_text: "Image alt text",
+    wp_title: "Page title",
+    wp_meta_description_chain: "Meta description",
+    companion_seo_title: "SEO title",
+    companion_seo_meta_description: "SEO meta description",
+    companion_faq: "FAQ schema",
+    shopify_title: "Page title",
+    shopify_metafields_global_description_tag: "Meta description",
+    product_name: "Product name",
+    manual_only: "Manual update",
+    structured_data: "Product Schema",
+  }
+  return labels[target] || target.replaceAll("_", " ")
+}
+
+export function formatWriteProvider(provider?: string | null): string {
+  const value = (provider || "").trim().toLowerCase()
+  const labels: Record<string, string> = {
+    yoast: "Yoast SEO",
+    rankmath: "Rank Math",
+    native: "WordPress",
+    wordpress: "WordPress",
+    shopify: "Shopify",
+    unknown: "CMS",
+  }
+  return labels[value] || provider || ""
+}
+
 export function formatExecutionMessage(message?: string | null): string | null {
   if (!message) return null
   if (
@@ -30,7 +61,7 @@ export function formatExecutionMessage(message?: string | null): string | null {
     return "SmartGEO could not confirm the final local state after reverting. Check the live CMS item before retrying or marking the rollback resolved."
   }
   if (message.startsWith("Unsupported action type:")) {
-    return "This change type is not available for one-click publishing yet."
+    return "This change type needs manual review or a safer CMS path before publishing from SmartGEO."
   }
   if (message === "Alt text action requires manual review or unsupported CMS media resolution") {
     return "This image update still needs manual work on the connected CMS."
@@ -49,7 +80,7 @@ export function formatExecutionMessage(message?: string | null): string | null {
     return "Update SmartGEO Companion before publishing FAQ changes from the dashboard."
   }
   if (message === "No CMS mapping found for action page") {
-    return "This page is not mapped to a CMS item yet."
+    return "SmartGEO has not matched this page to a WordPress item yet."
   }
   if (message === "SmartGEO Companion FAQ state changed since apply") {
     return "The FAQ changed in WordPress after publishing. Review the latest version before reverting."

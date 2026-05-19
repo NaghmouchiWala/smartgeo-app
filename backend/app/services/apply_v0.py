@@ -50,6 +50,12 @@ def strong_apply_v0_alt_suggestion(value: Any) -> bool:
     normalized = re.sub(r"\s+", " ", text).lower()
     if len(normalized) < 4:
         return False
+    if not re.search(r"[^\W\d_]{3,}", normalized, re.UNICODE):
+        return False
+    alnum_count = sum(1 for char in normalized if char.isalnum())
+    digit_count = sum(1 for char in normalized if char.isdigit())
+    if alnum_count and digit_count / alnum_count > 0.45:
+        return False
     if normalized in _WEAK_ALT_TEXT_VALUES:
         return False
     if _slug_like_alt_text(text):

@@ -882,6 +882,50 @@ def test_apply_v0_dry_run_approval_rejects_slug_like_alt_text():
     assert payload["results"][0]["reason"] == "alt_text_suggestion_missing"
 
 
+def test_apply_v0_dry_run_approval_rejects_code_like_alt_text():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="ADD_ALT_TEXT",
+        status="PROPOSED",
+        proposed="",
+    )
+    db = get_db()
+    db["actions"].update_one(
+        {"_id": ObjectId(action_id)},
+        {
+            "$set": {
+                "payload": {
+                    "manual_only": False,
+                    "support_mode": "auto_supported",
+                    "targets": [
+                        {
+                            "media_id": "201",
+                            "img_src": "https://example.com/wp-content/uploads/2026/03/a.jpg",
+                            "current_alt": "",
+                            "proposed_alt": "DQ8426-071 2",
+                            "resolved_by": "wp-image-class",
+                            "image_index": 0,
+                        }
+                    ],
+                }
+            }
+        },
+    )
+
+    payload = approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=str(ObjectId()),
+        db=db,
+    )
+
+    assert payload["approved"] == 0
+    assert payload["results"][0]["reason"] == "alt_text_suggestion_missing"
+
+
 def test_apply_v0_dry_run_approval_rejects_product_schema():
     project_id = str(ObjectId())
     page_id = str(ObjectId())
