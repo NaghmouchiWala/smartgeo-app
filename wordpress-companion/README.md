@@ -6,7 +6,7 @@ The plugin is intentionally narrow. It is not a universal CMS bridge and it does
 
 ## Current Scope
 
-Today the Companion supports SmartGEO-managed FAQ rendering on supported WordPress resources.
+Today the Companion supports SmartGEO-managed FAQ rendering and SEO-only metadata updates on supported WordPress resources.
 
 It can:
 
@@ -17,6 +17,7 @@ It can:
 - render a visible FAQ block below content
 - inject matching FAQPage JSON-LD only when the visible FAQ block is rendered
 - remove stored FAQ payloads for rollback
+- read and update SEO title/meta description fields for supported SEO plugins
 
 It does not currently claim:
 
@@ -24,6 +25,7 @@ It does not currently claim:
 - universal CMS parity outside WordPress
 - ownership of all SEO/GEO action types
 - ownership of the current `ADD_ALT_TEXT` execution path
+- Product Schema publishing
 
 ## Supported Resource Types
 
@@ -51,6 +53,8 @@ Product support should still be treated as capability-dependent until the full S
 - `GET /wp-json/smartgeo/v1/resources/<type>/<id>/faq`
 - `POST /wp-json/smartgeo/v1/resources/<type>/<id>/faq`
 - `DELETE /wp-json/smartgeo/v1/resources/<type>/<id>/faq`
+- `GET /wp-json/smartgeo/v1/resources/<type>/<id>/seo`
+- `POST /wp-json/smartgeo/v1/resources/<type>/<id>/seo`
 
 ## Health Response
 
@@ -62,6 +66,13 @@ SmartGEO uses the health endpoint to verify:
 - supported resource types
 
 The SaaS should not infer unsupported capabilities from plugin presence alone.
+
+## SEO Metadata Rules
+
+- SEO metadata writes are limited to supported providers exposed by the health endpoint.
+- Current supported providers are Yoast SEO and Rank Math.
+- The Companion writes only SEO-specific meta fields, not visible WooCommerce product descriptions.
+- SmartGEO must still run dry-run preview, approval, and rollback checks before any publish.
 
 ## Rendering Rules
 

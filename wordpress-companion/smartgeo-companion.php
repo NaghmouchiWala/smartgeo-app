@@ -2,7 +2,7 @@
 /**
  * Plugin Name: SmartGEO Companion
  * Plugin URI: https://smartgeo.ai
- * Description: Companion plugin for SmartGEO. Renders approved FAQ blocks visibly on WordPress pages and injects matching FAQPage JSON-LD.
+ * Description: Companion plugin for SmartGEO. Supports approved FAQ blocks and SEO-only meta fields for supported WordPress SEO plugins.
  * Version: 0.2.0
  * Author: SmartGEO
  * License: GPL-2.0-or-later

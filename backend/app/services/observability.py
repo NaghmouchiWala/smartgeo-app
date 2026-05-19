@@ -1626,6 +1626,99 @@ def _write_policy_summary(policy: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+def _apply_v0_meta_description_path_summary(
+    *,
+    action_docs: list[dict[str, Any]],
+    mapping_by_page_id: dict[str, dict[str, Any]],
+    cms_type: str,
+    cms_connection: dict[str, Any],
+) -> dict[str, Any]:
+    totals: Counter[str] = Counter()
+    resource_types: Counter[str] = Counter()
+    providers: Counter[str] = Counter()
+    modes: Counter[str] = Counter()
+    write_targets: Counter[str] = Counter()
+    draft_quality: Counter[str] = Counter()
+
+    for action in action_docs:
+        if str(action.get("type") or "") != "UPDATE_META_DESCRIPTION":
+            continue
+        totals["checked"] += 1
+        if not _is_visible_action(action):
+            totals["hidden_by_safety"] += 1
+            continue
+        if str(action.get("status") or "PROPOSED") != "PROPOSED":
+            totals["not_waiting_for_review"] += 1
+            continue
+
+        page_id = str(action.get("page_id") or "")
+        mapping = mapping_by_page_id.get(page_id)
+        if mapping is None:
+            totals["needs_wordpress_match"] += 1
+            continue
+
+        resource_type = str(mapping.get("cms_resource_type") or action.get("cms_resource_type") or "page")
+        resource_types[resource_type or "unknown"] += 1
+        policy = _resolve_apply_v0_policy(
+            action=action,
+            mapping=mapping,
+            cms_type=cms_type,
+            cms_connection=cms_connection,
+        ) or {}
+        provider = str(policy.get("provider") or cms_connection.get("seo_provider") or "unknown")
+        providers[provider] += 1
+        modes[str(policy.get("mode") or "unknown")] += 1
+        write_targets[str(policy.get("write_target") or "unknown")] += 1
+
+        payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+        proposed = payload.get("proposed")
+        if proposed is None:
+            proposed = payload.get("value")
+        if strong_apply_v0_text_suggestion(proposed, action_type="UPDATE_META_DESCRIPTION"):
+            draft_quality["ready_length"] += 1
+        else:
+            draft_quality["needs_better_draft"] += 1
+
+        if bool(policy.get("safe")):
+            totals["safe_write_target"] += 1
+        elif bool(policy.get("companion_recommended")):
+            totals["needs_companion_seo_target"] += 1
+        else:
+            totals["unsafe_write_target"] += 1
+
+    return {
+        "label": "Meta descriptions",
+        "scope": "UPDATE_META_DESCRIPTION only",
+        "checked": int(totals.get("checked", 0)),
+        "safe_write_target": int(totals.get("safe_write_target", 0)),
+        "needs_companion_seo_target": int(totals.get("needs_companion_seo_target", 0)),
+        "needs_wordpress_match": int(totals.get("needs_wordpress_match", 0)),
+        "hidden_by_safety": int(totals.get("hidden_by_safety", 0)),
+        "not_waiting_for_review": int(totals.get("not_waiting_for_review", 0)),
+        "unsafe_write_target": int(totals.get("unsafe_write_target", 0)),
+        "draft_quality": _counter_items(draft_quality),
+        "resource_types": _counter_items(resource_types),
+        "seo_providers": _counter_items(providers),
+        "write_modes": _counter_items(modes),
+        "write_targets": _counter_items(write_targets),
+        "companion": {
+            "installed": bool(cms_connection.get("companion_installed")),
+            "compatible": bool(cms_connection.get("companion_compatible")),
+            "version": cms_connection.get("companion_version"),
+            "seo_write_available": bool(
+                cms_connection.get("companion_installed")
+                and cms_connection.get("companion_compatible")
+                and "companion_seo_write" in list(cms_connection.get("companion_capabilities") or [])
+            ),
+        },
+        "next_step": (
+            "Install or re-check SmartGEO Companion to unlock SEO-only meta description publishing."
+            if int(totals.get("needs_companion_seo_target", 0)) > 0
+            else "Use the publish preview for meta descriptions with a safe write target."
+        ),
+    }
+
+
 def _resolve_apply_v0_policy(
     *,
     action: dict[str, Any],
@@ -1850,6 +1943,12 @@ def get_project_apply_v0_candidates(
     top_supported_excluded_group = (
         supported_excluded_by_group.most_common(1)[0][0] if supported_excluded_by_group else ""
     )
+    meta_description_path = _apply_v0_meta_description_path_summary(
+        action_docs=action_docs,
+        mapping_by_page_id=mapping_by_page_id,
+        cms_type=cms_type,
+        cms_connection=cms_connection,
+    )
     return {
         "project_id": project_id,
         "scan_scope": SCAN_SCOPE_LATEST_COMPLETED,
@@ -1961,6 +2060,7 @@ def get_project_apply_v0_candidates(
                 "dry_run_approval_changes_cms": False,
             },
         },
+        "meta_description_path": meta_description_path,
         "first_batch": first_batch,
         "guardrails": [
             "This report does not publish changes.",

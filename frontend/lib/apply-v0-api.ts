@@ -55,17 +55,59 @@ export interface ApplyV0Report {
   }
   totals: {
     recommendations_checked: number
+    supported_action_types_checked?: number
+    outside_apply_v0_scope?: number
     ready_for_review: number
     approved_for_dry_run: number
     ready_for_dry_run: number
     first_batch_count: number
     excluded: number
   }
+  diagnostic?: {
+    candidate_count: number
+    has_previewable_candidates: boolean
+    primary_blocker_group?: string | null
+    primary_blocker_label?: string | null
+    primary_supported_blocker_group?: string | null
+    primary_supported_blocker_label?: string | null
+    recommended_next_step?: string | null
+    publishability_separation?: {
+      search_console_blocks_publish: boolean
+      product_schema_in_apply_v0: boolean
+      dry_run_approval_changes_cms: boolean
+    }
+  }
+  meta_description_path?: {
+    label: string
+    scope: string
+    checked: number
+    safe_write_target: number
+    needs_companion_seo_target: number
+    needs_wordpress_match: number
+    hidden_by_safety: number
+    not_waiting_for_review: number
+    unsafe_write_target: number
+    next_step: string
+    companion: {
+      installed: boolean
+      compatible: boolean
+      version?: string | null
+      seo_write_available: boolean
+    }
+    resource_types: ApplyV0DistributionItem[]
+    seo_providers: ApplyV0DistributionItem[]
+    write_modes: ApplyV0DistributionItem[]
+    write_targets: ApplyV0DistributionItem[]
+    draft_quality: ApplyV0DistributionItem[]
+  }
   distribution: {
+    checked_by_action_type?: Array<ApplyV0DistributionItem & { in_apply_v0_scope?: boolean }>
     ready_by_action_type: ApplyV0DistributionItem[]
     measurement_states: ApplyV0DistributionItem[]
     approval_states: ApplyV0DistributionItem[]
     excluded_reasons: ApplyV0DistributionItem[]
+    excluded_reason_groups?: Array<ApplyV0DistributionItem & { next_step?: string }>
+    supported_excluded_reason_groups?: Array<ApplyV0DistributionItem & { next_step?: string }>
     excluded_by_action_type: Array<{
       key: string
       label?: string

@@ -546,7 +546,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                             )}
                           </div>
                           <p className="text-sm text-muted-foreground">
-                            Enables FAQ publishing on WordPress without editing the page body directly.
+                            Enables WordPress-safe SEO updates for supported meta descriptions and FAQ publishing.
                           </p>
                           {companionVersion && (
                             <p className="text-xs text-muted-foreground">Version {companionVersion}</p>

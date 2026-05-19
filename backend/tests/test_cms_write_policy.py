@@ -69,6 +69,26 @@ def test_update_meta_description_product_blocks_without_safe_seo_only_target():
     assert policy["write_target"] == "manual_only"
 
 
+def test_update_meta_description_product_prefers_companion_seo_when_available():
+    policy = resolve_action_write_policy(
+        action={"type": "UPDATE_META_DESCRIPTION"},
+        cms_type="wordpress",
+        resource_type="product",
+        cms_connection=_base_connection(
+            seo_provider="yoast",
+            companion_installed=True,
+            companion_compatible=True,
+            companion_version="0.2.0",
+            companion_capabilities=["companion_seo_read", "companion_seo_write"],
+        ),
+    )
+
+    assert policy["mode"] == COMPANION_ENHANCED
+    assert policy["safe"] is True
+    assert policy["write_target"] == "companion_seo_meta_description"
+    assert policy["applies_to_visible_content"] is False
+
+
 def test_update_meta_description_page_keeps_existing_safe_wordpress_chain():
     policy = resolve_action_write_policy(
         action={"type": "UPDATE_META_DESCRIPTION"},

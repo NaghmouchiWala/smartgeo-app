@@ -510,6 +510,10 @@ def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
     assert payload["diagnostic"]["has_previewable_candidates"] is True
     assert payload["diagnostic"]["publishability_separation"]["product_schema_in_apply_v0"] is False
     assert payload["diagnostic"]["publishability_separation"]["dry_run_approval_changes_cms"] is False
+    assert payload["meta_description_path"]["scope"] == "UPDATE_META_DESCRIPTION only"
+    assert payload["meta_description_path"]["safe_write_target"] == 1
+    assert payload["meta_description_path"]["needs_companion_seo_target"] == 0
+    assert payload["meta_description_path"]["companion"]["seo_write_available"] is False
     serialized = str(payload)
     assert "https://" not in serialized
     assert "example.com" not in serialized

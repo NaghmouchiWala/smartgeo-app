@@ -21,6 +21,10 @@ function formatCount(value: number | undefined) {
 }
 
 function friendlyBlockerLabel(label: string, key: string) {
+  if (key === "wordpress_setup") return "WordPress setup"
+  if (key === "draft_or_target_quality") return "Draft or image target needs work"
+  if (key === "safety_or_freshness") return "Safety check or fresh scan needed"
+  if (key === "outside_v0_scope") return "Handled outside this first publish test"
   if (key === "not_apply_v0_candidate") return "Saved for later"
   if (key === "write_policy_not_safe") return "Needs a safer publishing path"
   if (key === "cms_mapping_missing") return "Page not matched in CMS"
@@ -79,7 +83,11 @@ export function ApplyV0ReadinessCard({
   }, [projectId, refreshTrigger])
 
   const topBlockers = useMemo(
-    () => (report?.distribution?.excluded_reasons || []).slice(0, 3),
+    () => (
+      report?.distribution?.supported_excluded_reason_groups?.length
+        ? report.distribution.supported_excluded_reason_groups
+        : report?.distribution?.excluded_reasons || []
+    ).slice(0, 3),
     [report],
   )
   const candidateTypes = useMemo(
@@ -95,6 +103,7 @@ export function ApplyV0ReadinessCard({
     excluded: 0,
   }
   const firstBatch = report?.first_batch || []
+  const metaPath = report?.meta_description_path
   const selectedCount = selectedIds.length
   const approvedPreviewIds = firstBatch
     .filter((item) => item.dry_run_available_now)
@@ -234,6 +243,28 @@ export function ApplyV0ReadinessCard({
                     <Badge variant="secondary" className="font-data tabular-nums">{item.count}</Badge>
                   </div>
                 ))}
+              </div>
+            ) : null}
+
+            {metaPath && metaPath.checked > 0 && metaPath.needs_companion_seo_target > 0 ? (
+              <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-3 text-sm dark:border-blue-900 dark:bg-blue-950/20">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" />
+                  <div className="min-w-0">
+                    <p className="font-medium text-foreground">Meta descriptions need a safe WordPress SEO field</p>
+                    <p className="mt-1 text-muted-foreground">
+                      {formatCount(metaPath.needs_companion_seo_target)} product meta description
+                      {metaPath.needs_companion_seo_target !== 1 ? "s" : ""} can become publish candidates after
+                      SmartGEO Companion is installed and re-checked.
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <Badge variant="outline">Yoast/RankMath SEO field</Badge>
+                      <Badge variant={metaPath.companion.seo_write_available ? "secondary" : "outline"}>
+                        {metaPath.companion.seo_write_available ? "Companion ready" : "Companion needed"}
+                      </Badge>
+                    </div>
+                  </div>
+                </div>
               </div>
             ) : null}
 
