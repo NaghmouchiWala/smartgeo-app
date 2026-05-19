@@ -409,7 +409,11 @@ export function DashboardContent() {
           )}
 
           {activeTab === "deploy" && activeProjectId && (
-            <DashboardDeployTab projectId={activeProjectId} refreshTrigger={refreshTrigger} />
+            <DashboardDeployTab
+              projectId={activeProjectId}
+              refreshTrigger={refreshTrigger}
+              onOpenRecommendations={() => handleTabChange("actions")}
+            />
           )}
 
           {!["overview", "actions", "audit", "insights", "geo", "crawl", "pages", "connections", "deploy"].includes(activeTab) && (

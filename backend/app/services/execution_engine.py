@@ -12,6 +12,13 @@ from pymongo.errors import DuplicateKeyError
 
 from app.services.action_quality import mark_action_needs_reaudit
 from app.services.actions import STATUS_APPROVED
+from app.services.apply_v0 import (
+    APPLY_V0_MAX_DRY_RUN_BATCH,
+    APPLY_V0_SUPPORTED_ACTION_TYPES,
+    strong_apply_v0_alt_suggestion,
+    strong_apply_v0_text_suggestion,
+    validate_apply_v0_dry_run_approval,
+)
 from app.services.audit_engine import ENGINE_VERSION
 from app.services.auth import get_user_by_id
 from app.services.cms_companion import (
@@ -359,6 +366,9 @@ class ExecutionEngine:
 
     def fetch_action_for_project(self, action_id: str) -> dict[str, Any] | None:
         return self._fetch_action_for_project(action_id)
+
+    async def resolve_alt_text_targets_for_preview(self, action: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str]]:
+        return await self._resolve_alt_text_targets(action=action)
 
     def _action_needs_reaudit(self, action: dict[str, Any]) -> bool:
         if bool(action.get("needs_reaudit")):
@@ -1079,6 +1089,324 @@ class ExecutionEngine:
                 )
 
         return {"results": results}
+
+    async def dry_run_apply_v0(self, action_ids: list[str]) -> dict[str, Any]:
+        """Preview the first controlled publish test without normal approval.
+
+        This path is intentionally narrower than ``dry_run``. It accepts only
+        explicit Apply/Publish V0 dry-run approvals for low-risk title, meta
+        description, and media alt text candidates. Real apply still requires
+        a separate confirmation and is not reachable from this method.
+        """
+        if not action_ids or len(action_ids) > APPLY_V0_MAX_DRY_RUN_BATCH:
+            raise ValueError(f"action_ids must contain 1..{APPLY_V0_MAX_DRY_RUN_BATCH} IDs")
+
+        results: list[dict[str, Any]] = []
+        for action_id in action_ids:
+            try:
+                action = self._fetch_action_for_project(action_id)
+            except ValueError as exc:
+                results.append({"action_id": action_id, "status": RESULT_ERROR, "error": str(exc)})
+                continue
+
+            if not action:
+                results.append({"action_id": action_id, "status": RESULT_ERROR, "error": "Action not found"})
+                continue
+
+            action_type = str(action.get("type") or "")
+            if action_type not in APPLY_V0_SUPPORTED_ACTION_TYPES:
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": "This action type is not part of the first dry-run preview.",
+                    }
+                )
+                continue
+
+            approval_check = validate_apply_v0_dry_run_approval(
+                project_id=self.project_id,
+                action=action,
+                db=self.db,
+            )
+            if not approval_check.get("ok"):
+                reason = str(approval_check.get("reason") or "dry_run_approval_missing")
+                status = RESULT_SKIPPED_NOT_APPROVED if reason == "dry_run_approval_missing" else STATUS_SKIPPED_UNSUPPORTED
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": status,
+                        "error": (
+                            "Approve this item for dry-run preview first."
+                            if reason == "dry_run_approval_missing"
+                            else "This candidate changed after approval. Review it again before preview."
+                        ),
+                        "block_reason": reason,
+                    }
+                )
+                continue
+
+            if self._action_needs_reaudit(action):
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": "Action requires re-audit before execution preview.",
+                        "block_reason": "stale_data",
+                    }
+                )
+                continue
+
+            quality_gate_error = self._quality_gate_error(action)
+            if quality_gate_error:
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": quality_gate_error,
+                        "block_reason": "quality_gate_failed",
+                    }
+                )
+                continue
+
+            active_execution = self._find_active_execution_for_action(str(action["id"]))
+            if active_execution is not None:
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": RESULT_SKIPPED_ALREADY_CLAIMED,
+                        "execution_id": str(active_execution.get("id") or ""),
+                        "error": None,
+                    }
+                )
+                continue
+
+            field = _action_to_field_for_apply(action_type)
+            proposed_value = _extract_proposed_value(action)
+            execution_key = self._compute_execution_key(
+                action_id=str(action["id"]),
+                field=field or "unsupported",
+                proposed_value=proposed_value,
+                purpose="apply_v0_dry_run",
+            )
+            if action_type in {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"}:
+                mapping = self._load_mapping(str(action.get("page_id") or ""))
+                if mapping is None:
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_SKIPPED_UNSUPPORTED,
+                            "field": field or "",
+                            "error": "Page is not matched in the CMS yet.",
+                            "block_reason": "cms_mapping_missing",
+                        }
+                    )
+                    continue
+
+                policy = self._resolve_write_policy(action, mapping)
+                if policy.get("mode") == MANUAL_REVIEW or not bool(policy.get("safe")):
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_SKIPPED_UNSUPPORTED,
+                            "field": field or "",
+                            "error": str(policy.get("warning") or "This change needs a safer publishing path before preview."),
+                            "block_reason": "write_policy_not_safe",
+                            "mode": policy.get("mode"),
+                            "write_target": policy.get("write_target"),
+                            "provider": policy.get("provider"),
+                            "applies_to_visible_content": bool(policy.get("applies_to_visible_content")),
+                        }
+                    )
+                    continue
+                if not strong_apply_v0_text_suggestion(proposed_value, action_type=action_type):
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_SKIPPED_UNSUPPORTED,
+                            "field": field or "",
+                            "error": "The suggested text needs review before preview.",
+                            "block_reason": "weak_proposed_text",
+                        }
+                    )
+                    continue
+
+                try:
+                    if str(policy.get("write_target") or "").startswith("companion_seo"):
+                        current_value, remote_updated_at = await self._read_companion_seo_value(
+                            write_target=str(policy.get("write_target") or ""),
+                            resource_type=str(mapping.get("cms_resource_type") or "page"),
+                            resource_id=str(mapping.get("cms_resource_id") or ""),
+                        )
+                    else:
+                        resource = await self.cms_client.get_resource(
+                            str(mapping.get("cms_resource_type") or "page"),
+                            str(mapping.get("cms_resource_id") or ""),
+                        )
+                        current_value = _extract_current_field_value(resource, field or "")
+                        remote_updated_at = _extract_resource_updated_at(resource)
+                    before = {"value": current_value, "remote_updated_at": remote_updated_at, "etag": None}
+                    after = {"value": proposed_value, "remote_updated_at": remote_updated_at}
+                    doc = self._build_execution_doc(
+                        action=action,
+                        mapping=mapping,
+                        field=field or "",
+                        status=STATUS_DRY_RUN_OK,
+                        dry_run=True,
+                        execution_key=execution_key,
+                        before_snapshot=before,
+                        after_snapshot=after,
+                        write_policy=policy,
+                    )
+                    doc["approval_scope"] = "apply_v0_dry_run"
+                    doc["dry_run_approval_id"] = str((approval_check.get("approval") or {}).get("_id") or "")
+                    inserted = self._insert_execution(doc)
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_DRY_RUN_OK,
+                            "execution_id": inserted["id"],
+                            "approval_id": doc["dry_run_approval_id"],
+                            "field": field or "",
+                            "current_value": str((action.get("payload") or {}).get("current") or current_value),
+                            "proposed_value": proposed_value,
+                            "error": None,
+                            "mode": policy.get("mode"),
+                            "write_target": policy.get("write_target"),
+                            "provider": policy.get("provider"),
+                            "applies_to_visible_content": bool(policy.get("applies_to_visible_content")),
+                            "rollback_value_available": True,
+                            "publish_requires_separate_confirmation": True,
+                        }
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": RESULT_ERROR,
+                            "field": field or "",
+                            "error": str(exc),
+                        }
+                    )
+                continue
+
+            policy = self._resolve_write_policy(action)
+            if policy.get("mode") == MANUAL_REVIEW or not bool(policy.get("safe")):
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "field": field or "alt_text",
+                        "error": str(policy.get("warning") or "This change needs a safer publishing path before preview."),
+                        "block_reason": "write_policy_not_safe",
+                        "mode": policy.get("mode"),
+                        "write_target": policy.get("write_target"),
+                        "provider": policy.get("provider"),
+                        "applies_to_visible_content": bool(policy.get("applies_to_visible_content")),
+                    }
+                )
+                continue
+            resolved_targets, warnings = await self._resolve_alt_text_targets(action=action)
+            if any(not strong_apply_v0_alt_suggestion(target.get("proposed_alt")) for target in resolved_targets):
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "field": field or "alt_text",
+                        "error": "The suggested alt text is not specific enough for preview.",
+                        "block_reason": "alt_text_suggestion_missing",
+                    }
+                )
+                continue
+            if not resolved_targets:
+                doc = self._build_execution_doc(
+                    action=action,
+                    mapping=None,
+                    field=field or "alt_text",
+                    status=STATUS_SKIPPED_UNSUPPORTED,
+                    dry_run=True,
+                    execution_key=execution_key,
+                    error_detail="Image target is not ready for a safe preview.",
+                    write_policy=policy,
+                )
+                doc["approval_scope"] = "apply_v0_dry_run"
+                inserted = self._insert_execution(doc)
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "execution_id": inserted["id"],
+                        "field": field or "alt_text",
+                        "warnings": warnings,
+                        "error": inserted.get("error_detail"),
+                        "mode": policy.get("mode"),
+                        "write_target": policy.get("write_target"),
+                        "provider": policy.get("provider"),
+                        "applies_to_visible_content": bool(policy.get("applies_to_visible_content")),
+                    }
+                )
+                continue
+
+            resolved_approval_check = validate_apply_v0_dry_run_approval(
+                project_id=self.project_id,
+                action=action,
+                resolved_targets=resolved_targets,
+                db=self.db,
+            )
+            if not resolved_approval_check.get("ok"):
+                results.append(
+                    {
+                        "action_id": str(action["id"]),
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "field": field or "alt_text",
+                        "error": "This candidate changed after approval. Review it again before preview.",
+                        "block_reason": str(resolved_approval_check.get("reason") or "candidate_changed_after_approval"),
+                    }
+                )
+                continue
+
+            approval = resolved_approval_check.get("approval") or {}
+            doc = self._build_execution_doc(
+                action=action,
+                mapping=None,
+                field=field or "alt_text",
+                status=STATUS_DRY_RUN_OK,
+                dry_run=True,
+                execution_key=execution_key,
+                before_snapshot={"targets": resolved_targets},
+                after_snapshot={"targets": resolved_targets},
+                write_policy=policy,
+            )
+            doc["approval_scope"] = "apply_v0_dry_run"
+            doc["dry_run_approval_id"] = str(approval.get("_id") or "")
+            inserted = self._insert_execution(doc)
+            results.append(
+                {
+                    "action_id": str(action["id"]),
+                    "status": STATUS_DRY_RUN_OK,
+                    "execution_id": inserted["id"],
+                    "approval_id": str(approval.get("_id") or ""),
+                    "field": field or "alt_text",
+                    "warnings": warnings or None,
+                    "diff_preview": _build_alt_text_diff_preview(resolved_targets),
+                    "error": None,
+                    "mode": policy.get("mode"),
+                    "write_target": policy.get("write_target"),
+                    "provider": policy.get("provider"),
+                    "applies_to_visible_content": bool(policy.get("applies_to_visible_content")),
+                    "rollback_value_available": True,
+                    "publish_requires_separate_confirmation": True,
+                }
+            )
+
+        return {
+            "results": results,
+            "guardrails": [
+                "This endpoint previews the approved changes only.",
+                "No CMS content is changed.",
+                "Real publish still requires a separate confirmation.",
+            ],
+        }
 
     async def execute(self, action_ids: list[str]) -> dict[str, Any]:
         results: list[dict[str, Any]] = []

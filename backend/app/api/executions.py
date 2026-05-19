@@ -8,6 +8,11 @@ from pydantic import BaseModel, Field
 
 from app.api.deps import rate_limit_current_user
 from app.services.auth import get_current_user
+from app.services.apply_v0 import (
+    APPLY_V0_MAX_DRY_RUN_BATCH,
+    compute_apply_v0_alt_target_fingerprints_from_resolved,
+    approve_apply_v0_dry_run,
+)
 from app.services.cms_connections import get_cms_connection, get_cms_credentials
 from app.services.cms_factory import build_cms_client_from_credentials
 from app.services.execution_engine import ExecutionEngine
@@ -76,6 +81,16 @@ def _validate_action_ids(action_ids: list[str]) -> None:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _validate_apply_v0_action_ids(action_ids: list[str]) -> None:
+    if not action_ids or len(action_ids) > APPLY_V0_MAX_DRY_RUN_BATCH:
+        raise HTTPException(status_code=400, detail=f"action_ids must contain 1..{APPLY_V0_MAX_DRY_RUN_BATCH} IDs")
+    for action_id in action_ids:
+        try:
+            validate_object_id(action_id, "action_id")
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @router.post("/dry-run")
 async def dry_run_actions(
     project_id: str,
@@ -89,6 +104,60 @@ async def dry_run_actions(
     try:
         engine = await _build_engine(project_id=project_id, current_user=current_user)
         payload = await engine.dry_run(body.action_ids)
+        return isoify(payload)
+    finally:
+        await _close_engine(engine)
+
+
+@router.post("/apply-v0/approve-dry-run")
+async def approve_apply_v0_dry_run_actions(
+    project_id: str,
+    body: ActionIdsRequest,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
+    _validate_apply_v0_action_ids(body.action_ids)
+    engine: ExecutionEngine | None = None
+    try:
+        engine = await _build_engine(project_id=project_id, current_user=current_user)
+        target_fingerprints_by_action: dict[str, list[dict]] = {}
+        for action_id in body.action_ids:
+            action = engine.fetch_action_for_project(action_id)
+            if not action or str(action.get("type") or "") != "ADD_ALT_TEXT":
+                continue
+            resolved_targets, _warnings = await engine.resolve_alt_text_targets_for_preview(action)
+            target_fingerprints_by_action[action_id] = compute_apply_v0_alt_target_fingerprints_from_resolved(resolved_targets)
+        payload = await asyncio.to_thread(
+            approve_apply_v0_dry_run,
+            project_id=project_id,
+            action_ids=body.action_ids,
+            user_id=current_user["id"],
+            target_fingerprints_by_action=target_fingerprints_by_action,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    finally:
+        await _close_engine(engine)
+    return isoify(payload)
+
+
+@router.post("/apply-v0/dry-run")
+async def dry_run_apply_v0_actions(
+    project_id: str,
+    body: ActionIdsRequest,
+    current_user: dict = Depends(get_current_user),
+    _: int = Depends(rate_limit_current_user),
+):
+    await asyncio.to_thread(ensure_user_has_access, current_user["id"], project_id)
+    _validate_apply_v0_action_ids(body.action_ids)
+    engine: ExecutionEngine | None = None
+    try:
+        engine = await _build_engine(project_id=project_id, current_user=current_user)
+        try:
+            payload = await engine.dry_run_apply_v0(body.action_ids)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return isoify(payload)
     finally:
         await _close_engine(engine)

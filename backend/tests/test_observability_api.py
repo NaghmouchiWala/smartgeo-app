@@ -386,6 +386,130 @@ def test_publishability_endpoint_is_project_scoped_and_sanitized(client):
     assert "example.com" not in serialized
 
 
+def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
+    auth = _signup(client, name="Apply V0 User", email="apply_v0@example.com", password="password123")
+    project_id = _create_project(
+        client,
+        token=auth["access_token"],
+        name="Apply V0 Project",
+        base_url="https://example.com",
+    )
+    db = get_db()
+    now = datetime.now(timezone.utc)
+    job_id = str(ObjectId())
+    page_id = str(ObjectId())
+    schema_page_id = str(ObjectId())
+    db["crawl_jobs"].insert_one(
+        {
+            "_id": ObjectId(job_id),
+            "project_id": project_id,
+            "status": "DONE",
+            "finished_at": now,
+            "updated_at": now,
+            "stats": {"actions_created": 2},
+        }
+    )
+    db["cms_connections"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "user_id": auth["user"]["id"],
+            "cms_type": "wordpress",
+            "status": "CONNECTED",
+            "seo_provider": "native",
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+    db["cms_page_mappings"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "page_id": page_id,
+            "url": "https://example.com/blog/private-page",
+            "cms_resource_type": "post",
+            "cms_resource_id": "101",
+            "updated_at": now,
+        }
+    )
+    db["google_connections"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "status": "CONNECTED",
+            "gsc_property_url": "sc-domain:example.com",
+            "last_sync_at": now,
+        }
+    )
+    db["gsc_metrics_latest"].insert_one(
+        {"_id": ObjectId(), "project_id": project_id, "page_id": page_id, "clicks": 2, "impressions": 40}
+    )
+    db["actions"].insert_many(
+        [
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": page_id,
+                "page_type": "article",
+                "type": "UPDATE_META_DESCRIPTION",
+                "status": "PROPOSED",
+                "payload": {"current": "", "proposed": "A concise private page summary for search results."},
+                "quality_gate": {"visible": True, "publish_eligible": True, "payload_safe": True},
+                "business_context": {"outcome": "seo_clicks"},
+                "priority_score": 88,
+            },
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": schema_page_id,
+                "page_type": "product",
+                "type": "PRODUCT_SCHEMA_QUALITY",
+                "status": "PROPOSED",
+                "payload": {
+                    "manual_only": True,
+                    "schema_preview": {
+                        "preview_only": True,
+                        "schema_write_ready": False,
+                        "offer_preview_available": True,
+                    },
+                },
+                "quality_gate": {"visible": True, "publish_eligible": True},
+                "business_context": {"outcome": "structured_data_quality"},
+            },
+        ]
+    )
+
+    res = client.get(
+        f"/projects/{project_id}/observability/apply-v0-candidates?limit=5",
+        headers=_auth_headers(auth["access_token"]),
+    )
+
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["read_only"] is True
+    assert payload["totals"]["ready_for_review"] == 1
+    assert payload["totals"]["ready_for_dry_run"] == 0
+    assert payload["totals"]["approved_for_dry_run"] == 0
+    assert payload["totals"]["first_batch_count"] == 1
+    assert payload["first_batch"][0]["action_type"] == "UPDATE_META_DESCRIPTION"
+    assert payload["first_batch"][0]["measurement_state"] == "measurable"
+    assert payload["first_batch"][0]["dry_run_required"] is True
+    assert payload["first_batch"][0]["dry_run_available_now"] is False
+    assert payload["first_batch"][0]["approval_required_before_dry_run"] is True
+    assert payload["first_batch"][0]["approval_state"] == "needs_approval"
+    assert payload["first_batch"][0]["next_step"] == "approve_then_dry_run"
+    assert payload["first_batch"][0]["manual_approval_required"] is True
+    assert any(item["key"] == "needs_approval" for item in payload["distribution"]["approval_states"])
+    assert any(item["key"] == "not_apply_v0_candidate" for item in payload["distribution"]["excluded_reasons"])
+    serialized = str(payload)
+    assert "https://" not in serialized
+    assert "example.com" not in serialized
+    assert "private-page" not in serialized
+    assert "private page summary" not in serialized
+
+
 def test_media_mapping_endpoint_is_read_only_and_sanitized(client):
     auth = _signup(client, name="Media User", email="media@example.com", password="password123")
     project_id = _create_project(

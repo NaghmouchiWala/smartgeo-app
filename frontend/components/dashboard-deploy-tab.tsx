@@ -14,6 +14,7 @@ import { getCmsStatus } from "@/lib/connections-api"
 import type { CmsStatusResponse } from "@/lib/connections-types"
 import { applyActions, getProjectExecutions, scheduleActions } from "@/lib/executions-api"
 import type { DashboardAction, PrioritizedActionsResponse } from "@/lib/action-types"
+import { ApplyV0ReadinessCard } from "./apply-v0-readiness-card"
 import { ExecuteActionsDialog } from "./execute-actions-dialog"
 import { ExecutionTimeline } from "./execution-timeline"
 import { CompanionBadge, RecommendationConfidenceBadge, VisibleContentBadge, WritePolicyBadge } from "./write-policy-badge"
@@ -73,9 +74,11 @@ function getQualitySafetyBlocker(action: DashboardAction) {
 export function DashboardDeployTab({
   projectId,
   refreshTrigger = 0,
+  onOpenRecommendations,
 }: {
   projectId: string
   refreshTrigger?: number
+  onOpenRecommendations?: () => void
 }) {
   const [approvedActions, setApprovedActions] = useState<DashboardAction[]>([])
   const [currentPage, setCurrentPage] = useState(1)
@@ -105,7 +108,7 @@ export function DashboardDeployTab({
           }
         }
       } catch {
-        // CMS status fetch failed â€” not critical, fall back to manual selection
+        // CMS status fetch failed; fall back to manual selection.
       } finally {
         setCmsLoading(false)
       }
@@ -311,7 +314,7 @@ export function DashboardDeployTab({
   }, [isCmsConnected, cmsStatus, selectedPlatform])
 
 
-  // â”€â”€ Summaries derived from SELECTED actions, not all deployable â”€â”€
+  // Summaries are derived from selected actions, not all deployable actions.
   const selectedActions = useMemo(
     () => paginatedReadyActions.filter(a => selectedIds.has(a.id)),
     [paginatedReadyActions, selectedIds],
@@ -368,7 +371,7 @@ export function DashboardDeployTab({
     <div className="space-y-6 p-6">
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
-          {/* â”€â”€ Platform / CMS connection card â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+          {/* Platform / CMS connection card */}
           {cmsLoading ? (
             <Card>
               <CardHeader>
@@ -460,7 +463,7 @@ export function DashboardDeployTab({
             </Card>
           )}
 
-          {/* â”€â”€ Approved actions list â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+          {/* Approved actions list */}
           <Card>
             <CardHeader className="pb-3 flex flex-row items-center justify-between">
               <div>
@@ -503,7 +506,7 @@ export function DashboardDeployTab({
                       FAQ actions are approved, but they still need manual publishing until a compatible SmartGEO Companion is installed.
                     </div>
                   )}
-                  {/* â”€â”€ Meta description plugin notice â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+                  {/* Meta description plugin notice */}
                   {isCmsConnected && manualOnlyActions.some((a) => a.type === "UPDATE_META_DESCRIPTION" && a.cms_resource_type === "product") && (
                     <div className="flex gap-2.5 rounded-md border border-blue-200 bg-blue-50 p-3 text-xs text-blue-800 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
                       <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
@@ -677,7 +680,12 @@ export function DashboardDeployTab({
         </div>
 
         <div className="space-y-6">
-          {/* â”€â”€ Deployment readiness status â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+          <ApplyV0ReadinessCard
+            projectId={projectId}
+            refreshTrigger={refreshTrigger + timelineRefresh}
+            onOpenRecommendations={onOpenRecommendations}
+          />
+          {/* Deployment readiness status */}
           <Card>
               <CardHeader className="pb-3">
               <CardTitle className="text-base">Publishing status</CardTitle>
@@ -726,7 +734,7 @@ export function DashboardDeployTab({
             </CardContent>
           </Card>
 
-          {/* â”€â”€ Type breakdown summary â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+          {/* Type breakdown summary */}
           {actionsByType.length > 0 && (
             <Card>
               <CardHeader className="pb-3">
@@ -752,7 +760,7 @@ export function DashboardDeployTab({
         </div>
       </div>
 
-      {/* â”€â”€ Execution Timeline â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+      {/* Execution Timeline */}
       <div className="mt-8">
       <ExecutionTimeline projectId={projectId} refreshTrigger={timelineRefresh} onExecutionChanged={loadApproved} />
       </div>

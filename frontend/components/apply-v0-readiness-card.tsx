@@ -1,0 +1,347 @@
+"use client"
+
+import { useEffect, useMemo, useState } from "react"
+import { AlertCircle, CheckCircle2, Eye, ShieldCheck } from "lucide-react"
+
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Skeleton } from "@/components/ui/skeleton"
+import {
+  approveApplyV0DryRun,
+  dryRunApplyV0,
+  getApplyV0Candidates,
+  type ApplyV0Report,
+} from "@/lib/apply-v0-api"
+import type { DryRunResult } from "@/lib/executions-api"
+
+function formatCount(value: number | undefined) {
+  return Number(value || 0).toLocaleString()
+}
+
+function friendlyBlockerLabel(label: string, key: string) {
+  if (key === "not_apply_v0_candidate") return "Saved for later"
+  if (key === "write_policy_not_safe") return "Needs a safer publishing path"
+  if (key === "cms_mapping_missing") return "Page not matched in CMS"
+  if (key === "manual_review_required") return "Needs manual review"
+  if (key === "quality_gate_failed") return "Hidden by safety checks"
+  if (key === "not_in_review_queue") return "Not waiting for review"
+  return label || key.replaceAll("_", " ")
+}
+
+function friendlyMeasurementLabel(label: string, key: string) {
+  if (key === "no_search_console_data_for_page") return "No Search Console data yet"
+  if (key === "measurable") return "Search data available"
+  if (key === "search_console_not_connected") return "Search Console not connected"
+  if (key === "low_impressions") return "Not enough search data"
+  return label || key.replaceAll("_", " ")
+}
+
+export function ApplyV0ReadinessCard({
+  projectId,
+  refreshTrigger = 0,
+  onOpenRecommendations,
+}: {
+  projectId: string
+  refreshTrigger?: number
+  onOpenRecommendations?: () => void
+}) {
+  const [report, setReport] = useState<ApplyV0Report | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [approving, setApproving] = useState(false)
+  const [previewing, setPreviewing] = useState(false)
+  const [actionMessage, setActionMessage] = useState<string | null>(null)
+  const [previewResults, setPreviewResults] = useState<DryRunResult[]>([])
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function load() {
+      try {
+        setLoading(true)
+        setError(null)
+        const data = await getApplyV0Candidates(projectId, 5)
+        if (!cancelled) setReport(data)
+      } catch (err) {
+        if (!cancelled) setError(err instanceof Error ? err.message : "Could not load publish readiness")
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [projectId, refreshTrigger])
+
+  const topBlockers = useMemo(
+    () => (report?.distribution?.excluded_reasons || []).slice(0, 3),
+    [report],
+  )
+  const candidateTypes = useMemo(
+    () => (report?.distribution?.ready_by_action_type || []).slice(0, 3),
+    [report],
+  )
+  const totals = report?.totals || {
+    recommendations_checked: 0,
+    ready_for_review: 0,
+    approved_for_dry_run: 0,
+    ready_for_dry_run: 0,
+    first_batch_count: 0,
+    excluded: 0,
+  }
+  const firstBatch = report?.first_batch || []
+  const selectedCount = selectedIds.length
+  const approvedPreviewIds = firstBatch
+    .filter((item) => item.dry_run_available_now)
+    .slice(0, 3)
+    .map((item) => item.action_id)
+
+  useEffect(() => {
+    if (!report) return
+    const suggested = (report.first_batch || [])
+      .filter((item) => !item.dry_run_available_now)
+      .slice(0, 3)
+      .map((item) => item.action_id)
+    setSelectedIds((current) => {
+      const available = new Set((report.first_batch || []).map((item) => item.action_id))
+      const kept = current.filter((id) => available.has(id)).slice(0, 3)
+      return kept.length > 0 ? kept : suggested
+    })
+  }, [report])
+
+  async function refreshReport() {
+    const data = await getApplyV0Candidates(projectId, 5)
+    setReport(data)
+  }
+
+  async function handleApproveForPreview() {
+    if (selectedIds.length === 0) return
+    setApproving(true)
+    setActionMessage(null)
+    setPreviewResults([])
+    try {
+      const payload = await approveApplyV0DryRun(projectId, selectedIds)
+      const skipped = payload.results.filter((item) => item.status !== "APPROVED_FOR_DRY_RUN")
+      setActionMessage(
+        skipped.length > 0
+          ? `${payload.approved} approved for preview. ${skipped.length} item${skipped.length !== 1 ? "s" : ""} need review first.`
+          : `${payload.approved} approved for preview. Nothing has been published.`,
+      )
+      await refreshReport()
+    } catch (err) {
+      setActionMessage(err instanceof Error ? err.message : "Could not approve these items for preview.")
+    } finally {
+      setApproving(false)
+    }
+  }
+
+  async function handlePreviewApproved() {
+    if (approvedPreviewIds.length === 0) return
+    setPreviewing(true)
+    setActionMessage(null)
+    setPreviewResults([])
+    try {
+      const payload = await dryRunApplyV0(projectId, approvedPreviewIds)
+      setPreviewResults(payload.results || [])
+      setActionMessage("Preview generated. Nothing has been published.")
+      await refreshReport()
+    } catch (err) {
+      setActionMessage(err instanceof Error ? err.message : "Could not preview the approved changes.")
+    } finally {
+      setPreviewing(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <CardTitle className="text-base">First controlled publish test</CardTitle>
+            <CardDescription>
+              Small, safer changes to approve and preview before any publish.
+            </CardDescription>
+          </div>
+          <ShieldCheck className="mt-1 h-4 w-4 text-green-600" />
+        </div>
+      </CardHeader>
+      <CardContent>
+        {loading ? (
+          <div className="space-y-3">
+            <Skeleton className="h-16 w-full rounded-lg" />
+            <Skeleton className="h-20 w-full rounded-lg" />
+          </div>
+        ) : error ? (
+          <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+            <p>{error}</p>
+          </div>
+        ) : !report ? null : (
+          <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-2">
+              <div className="rounded-md border border-border p-3">
+                <p className="text-[11px] font-medium uppercase text-muted-foreground">To review</p>
+                <p className="mt-1 font-data text-2xl font-bold tabular-nums">
+                  {formatCount(totals.ready_for_review)}
+                </p>
+              </div>
+              <div className="rounded-md border border-border p-3">
+                <p className="text-[11px] font-medium uppercase text-muted-foreground">Approved</p>
+                <p className="mt-1 font-data text-2xl font-bold tabular-nums">
+                  {formatCount(totals.approved_for_dry_run)}
+                </p>
+              </div>
+              <div className="rounded-md border border-border p-3">
+                <p className="text-[11px] font-medium uppercase text-muted-foreground">Checked</p>
+                <p className="mt-1 font-data text-2xl font-bold tabular-nums">
+                  {formatCount(totals.recommendations_checked)}
+                </p>
+              </div>
+            </div>
+
+            {totals.ready_for_review > 0 ? (
+              <div className="rounded-lg border border-green-200 bg-green-50/50 p-3 dark:border-green-900 dark:bg-green-950/20">
+                <div className="flex items-start gap-2">
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-600" />
+                  <div>
+                    <p className="text-sm font-medium text-foreground">
+                      Start with {formatCount(totals.ready_for_review)} low-risk change
+                      {totals.ready_for_review !== 1 ? "s" : ""}
+                    </p>
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Approval enables preview only. Nothing will be published without a separate confirmation.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-dashed border-border p-3 text-sm text-muted-foreground">
+                No low-risk changes are ready for the first controlled test yet.
+              </div>
+            )}
+
+            {candidateTypes.length > 0 ? (
+              <div className="space-y-2">
+                <p className="text-xs font-medium uppercase text-muted-foreground">Ready change types</p>
+                {candidateTypes.map((item) => (
+                  <div key={item.key} className="flex items-center justify-between rounded-md border border-border px-3 py-2">
+                    <span className="text-sm">{item.label}</span>
+                    <Badge variant="secondary" className="font-data tabular-nums">{item.count}</Badge>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            {firstBatch.length > 0 ? (
+              <div className="space-y-2">
+                <p className="text-xs font-medium uppercase text-muted-foreground">Suggested first items</p>
+                {firstBatch.slice(0, 3).map((item) => (
+                  <div key={item.action_id} className="rounded-md border border-border px-3 py-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <label className="flex min-w-0 items-start gap-2">
+                        <Checkbox
+                          className="mt-0.5"
+                          checked={selectedIds.includes(item.action_id)}
+                          disabled={item.dry_run_available_now}
+                          onCheckedChange={(checked) => {
+                            setSelectedIds((current) => {
+                              if (checked) return [...current, item.action_id].slice(0, 3)
+                              return current.filter((id) => id !== item.action_id)
+                            })
+                          }}
+                          aria-label={`Select ${item.action_label} for preview approval`}
+                        />
+                        <span className="min-w-0">
+                          <span className="block text-sm font-medium">{item.action_label}</span>
+                          <span className="mt-1 block text-xs text-muted-foreground">
+                            {friendlyMeasurementLabel(item.measurement_label, item.measurement_state)}
+                          </span>
+                        </span>
+                      </label>
+                      <Badge variant={item.dry_run_available_now ? "default" : "outline"} className="shrink-0 text-xs">
+                        {item.dry_run_available_now ? "Ready to preview" : "Approve first"}
+                      </Badge>
+                    </div>
+                  </div>
+                ))}
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Button
+                    size="sm"
+                    disabled={selectedCount === 0 || approving}
+                    onClick={handleApproveForPreview}
+                  >
+                    {approving ? "Approving..." : `Approve for preview${selectedCount ? ` (${selectedCount})` : ""}`}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={approvedPreviewIds.length === 0 || previewing}
+                    onClick={handlePreviewApproved}
+                  >
+                    {previewing ? "Generating preview..." : "Preview approved changes"}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            {actionMessage ? (
+              <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
+                {actionMessage}
+              </div>
+            ) : null}
+
+            {previewResults.length > 0 ? (
+              <div className="space-y-2 rounded-md border border-border p-3">
+                <p className="text-xs font-medium uppercase text-muted-foreground">Preview results</p>
+                {previewResults.map((result) => (
+                  <div key={result.action_id} className="space-y-1 text-sm">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-medium">{result.status === "DRY_RUN_OK" ? "Ready to review" : "Needs attention"}</span>
+                      <Badge variant={result.status === "DRY_RUN_OK" ? "secondary" : "outline"}>{result.status}</Badge>
+                    </div>
+                    {result.diff_preview ? (
+                      <pre className="max-h-28 overflow-auto whitespace-pre-wrap rounded bg-muted p-2 text-xs text-muted-foreground">
+                        {result.diff_preview}
+                      </pre>
+                    ) : result.error ? (
+                      <p className="text-xs text-muted-foreground">{result.error}</p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            {topBlockers.length > 0 ? (
+              <div className="space-y-2">
+                <p className="text-xs font-medium uppercase text-muted-foreground">Why other items wait</p>
+                {topBlockers.map((item) => (
+                  <div key={item.key} className="flex items-center justify-between gap-3 text-sm">
+                    <span className="text-muted-foreground">{friendlyBlockerLabel(item.label, item.key)}</span>
+                    <span className="font-data font-semibold tabular-nums">{formatCount(item.count)}</span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+              {onOpenRecommendations ? (
+                <Button variant="outline" size="sm" className="gap-2" onClick={onOpenRecommendations}>
+                  <Eye className="h-4 w-4" />
+                  Review candidates
+                </Button>
+              ) : null}
+              <Badge variant="outline" className="text-xs">
+                Product Schema stays review-only
+              </Badge>
+            </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}

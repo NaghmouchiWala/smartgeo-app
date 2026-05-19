@@ -17,6 +17,7 @@ from app.services.execution_engine import (
     STATUS_ROLLBACK_CONFLICT,
     STATUS_SKIPPED_UNSUPPORTED,
 )
+from app.services.apply_v0 import approve_apply_v0_dry_run, COLLECTION_APPLY_V0_APPROVALS
 from app.services.audit_engine import ENGINE_VERSION
 from app.services.mongo import close_client, get_db
 
@@ -140,6 +141,7 @@ def _clean_execution_collections(test_env):
     db["actions"].delete_many({})
     db["cms_page_mappings"].delete_many({})
     db["action_executions"].delete_many({})
+    db[COLLECTION_APPLY_V0_APPROVALS].delete_many({})
     yield
 
 
@@ -692,6 +694,214 @@ async def test_dry_run_add_alt_text_uses_media_targets():
     result = payload["results"][0]
     assert result["status"] == STATUS_DRY_RUN_OK
     assert "Gaming laptop" in (result.get("diff_preview") or "")
+
+
+@pytest.mark.anyio
+async def test_apply_v0_dry_run_uses_separate_approval_without_action_approval():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="ADD_ALT_TEXT",
+        status="PROPOSED",
+        proposed="",
+    )
+    db = get_db()
+    db["actions"].update_one(
+        {"_id": ObjectId(action_id)},
+        {
+            "$set": {
+                "payload": {
+                    "manual_only": False,
+                    "support_mode": "auto_supported",
+                    "targets": [
+                        {
+                            "media_id": "201",
+                            "img_src": "https://example.com/wp-content/uploads/2026/03/a.jpg",
+                            "current_alt": "",
+                            "proposed_alt": "Gaming laptop",
+                            "resolved_by": "wp-image-class",
+                            "image_index": 0,
+                        }
+                    ],
+                }
+            }
+        },
+    )
+
+    approval_payload = approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=str(ObjectId()),
+        db=db,
+    )
+    assert approval_payload["approved"] == 1
+    assert db["actions"].find_one({"_id": ObjectId(action_id)})["status"] == "PROPOSED"
+
+    cms = _FakeCmsClient()
+    cms.add_media(media_id="201", source_url="https://example.com/wp-content/uploads/2026/03/a.jpg", alt_text="")
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
+
+    payload = await engine.dry_run_apply_v0([action_id])
+    result = payload["results"][0]
+    assert result["status"] == STATUS_DRY_RUN_OK
+    assert result["publish_requires_separate_confirmation"] is True
+    assert "Gaming laptop" in (result.get("diff_preview") or "")
+    assert cms.media["201"]["alt_text"] == ""
+
+
+@pytest.mark.anyio
+async def test_apply_v0_dry_run_supports_meta_description_without_publishing():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="UPDATE_META_DESCRIPTION",
+        status="PROPOSED",
+        proposed="A clear search summary for this page that can be reviewed before publishing.",
+    )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_type="page", resource_id="101")
+    db = get_db()
+
+    approval_payload = approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=str(ObjectId()),
+        db=db,
+    )
+    assert approval_payload["approved"] == 1
+    assert db["actions"].find_one({"_id": ObjectId(action_id)})["status"] == "PROPOSED"
+
+    cms = _FakeCmsClient()
+    cms.add_resource(resource_type="page", resource_id="101", excerpt="Existing summary")
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
+
+    payload = await engine.dry_run_apply_v0([action_id])
+    result = payload["results"][0]
+    assert result["status"] == STATUS_DRY_RUN_OK
+    assert result["field"] == "meta_description"
+    assert result["publish_requires_separate_confirmation"] is True
+    assert result["proposed_value"] == "A clear search summary for this page that can be reviewed before publishing."
+    assert cms.resources[("page", "101")]["excerpt"]["rendered"] == "Existing summary"
+    assert cms.update_calls == 0
+
+
+@pytest.mark.anyio
+async def test_apply_v0_dry_run_blocks_candidate_changed_after_approval():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="ADD_ALT_TEXT",
+        status="PROPOSED",
+        proposed="",
+    )
+    db = get_db()
+    db["actions"].update_one(
+        {"_id": ObjectId(action_id)},
+        {
+            "$set": {
+                "payload": {
+                    "manual_only": False,
+                    "support_mode": "auto_supported",
+                    "targets": [
+                        {
+                            "media_id": "201",
+                            "img_src": "https://example.com/wp-content/uploads/2026/03/a.jpg",
+                            "current_alt": "",
+                            "proposed_alt": "Gaming laptop",
+                            "resolved_by": "wp-image-class",
+                            "image_index": 0,
+                        }
+                    ],
+                }
+            }
+        },
+    )
+    approve_apply_v0_dry_run(project_id=project_id, action_ids=[action_id], user_id=str(ObjectId()), db=db)
+    db["actions"].update_one(
+        {"_id": ObjectId(action_id)},
+        {"$set": {"payload.targets.0.proposed_alt": "Changed alt text"}},
+    )
+
+    cms = _FakeCmsClient()
+    cms.add_media(media_id="201", source_url="https://example.com/wp-content/uploads/2026/03/a.jpg", alt_text="")
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=cms)
+
+    payload = await engine.dry_run_apply_v0([action_id])
+    result = payload["results"][0]
+    assert result["status"] == STATUS_SKIPPED_UNSUPPORTED
+    assert result["block_reason"] == "candidate_changed_after_approval"
+    assert cms.media["201"]["alt_text"] == ""
+
+
+def test_apply_v0_dry_run_approval_rejects_slug_like_alt_text():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="ADD_ALT_TEXT",
+        status="PROPOSED",
+        proposed="",
+    )
+    db = get_db()
+    db["actions"].update_one(
+        {"_id": ObjectId(action_id)},
+        {
+            "$set": {
+                "payload": {
+                    "manual_only": False,
+                    "support_mode": "auto_supported",
+                    "targets": [
+                        {
+                            "media_id": "201",
+                            "img_src": "https://example.com/wp-content/uploads/2026/03/a.jpg",
+                            "current_alt": "",
+                            "proposed_alt": "ecouteur-sans-fil-promate-match-rouge (3)",
+                            "resolved_by": "wp-image-class",
+                            "image_index": 0,
+                        }
+                    ],
+                }
+            }
+        },
+    )
+
+    payload = approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=str(ObjectId()),
+        db=db,
+    )
+
+    assert payload["approved"] == 0
+    assert payload["results"][0]["reason"] == "alt_text_suggestion_missing"
+
+
+def test_apply_v0_dry_run_approval_rejects_product_schema():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="PRODUCT_SCHEMA_QUALITY",
+        status="PROPOSED",
+        proposed="",
+    )
+
+    payload = approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=str(ObjectId()),
+        db=get_db(),
+    )
+
+    assert payload["approved"] == 0
+    assert payload["results"][0]["reason"] == "unsupported_action_type"
 
 
 @pytest.mark.anyio

@@ -1,0 +1,342 @@
+from __future__ import annotations
+
+import hashlib
+import re
+from datetime import datetime, timezone
+from typing import Any
+
+from pymongo.database import Database
+
+from app.services.mongo import get_db
+from app.services.utils import stable_json, validate_object_id
+
+
+COLLECTION_APPLY_V0_APPROVALS = "apply_v0_dry_run_approvals"
+APPLY_V0_APPROVAL_STATUS_ACTIVE = "APPROVED_FOR_DRY_RUN"
+APPLY_V0_APPROVAL_PURPOSE = "dry_run"
+APPLY_V0_MAX_DRY_RUN_BATCH = 3
+APPLY_V0_SUPPORTED_ACTION_TYPES = {"UPDATE_META_DESCRIPTION", "UPDATE_TITLE", "ADD_ALT_TEXT"}
+_WEAK_ALT_TEXT_VALUES = {"image", "img", "photo", "picture", "product", "thumbnail", "logo"}
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _normalized_text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def _slug_like_alt_text(value: Any) -> bool:
+    text = _normalized_text(value)
+    normalized = text.lower()
+    if not normalized:
+        return True
+    if normalized.startswith("-") or normalized.endswith("-"):
+        return True
+    if "/" in normalized or "\\" in normalized or "_" in normalized:
+        return True
+    if re.search(r"\.(jpe?g|png|webp|gif|svg)$", normalized):
+        return True
+    if re.search(r"\(\d+\)$", normalized):
+        return True
+    hyphen_count = normalized.count("-")
+    space_count = normalized.count(" ")
+    return (space_count == 0 and hyphen_count >= 2) or (space_count <= 1 and hyphen_count >= 4)
+
+
+def strong_apply_v0_alt_suggestion(value: Any) -> bool:
+    text = _normalized_text(value)
+    normalized = re.sub(r"\s+", " ", text).lower()
+    if len(normalized) < 4:
+        return False
+    if normalized in _WEAK_ALT_TEXT_VALUES:
+        return False
+    if _slug_like_alt_text(text):
+        return False
+    return True
+
+
+def _action_id(action: dict[str, Any]) -> str:
+    return str(action.get("id") or action.get("_id") or "")
+
+
+def _hash_payload(value: Any) -> str:
+    return hashlib.sha256(stable_json(value).encode("utf-8")).hexdigest()
+
+
+def compute_apply_v0_action_fingerprint(action: dict[str, Any]) -> str:
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+    quality_gate = action.get("quality_gate") if isinstance(action.get("quality_gate"), dict) else {}
+    identity = {
+        "action_id": _action_id(action),
+        "type": str(action.get("type") or ""),
+        "page_id": str(action.get("page_id") or ""),
+        "status": str(action.get("status") or ""),
+        "engine_version": str(action.get("engine_version") or ""),
+        "needs_reaudit": bool(action.get("needs_reaudit")),
+        "stale_engine": bool(action.get("stale_engine")),
+        "automation_level": str(action.get("automation_level") or ""),
+        "payload": payload,
+        "quality_gate": quality_gate,
+    }
+    return _hash_payload(identity)
+
+
+def _raw_alt_targets(action: dict[str, Any]) -> list[dict[str, Any]]:
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+    targets = payload.get("targets")
+    if isinstance(targets, list) and targets:
+        return [target for target in targets if isinstance(target, dict)]
+    items = payload.get("items")
+    if isinstance(items, list):
+        return [item for item in items if isinstance(item, dict)]
+    return []
+
+
+def _proposed_text(action: dict[str, Any]) -> str:
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+    proposed = payload.get("proposed")
+    if proposed is None:
+        proposed = payload.get("value")
+    return _normalized_text(proposed)
+
+
+def strong_apply_v0_text_suggestion(value: Any, *, action_type: str) -> bool:
+    text = _normalized_text(value)
+    if action_type == "UPDATE_TITLE":
+        return 10 <= len(text) <= 75
+    if action_type == "UPDATE_META_DESCRIPTION":
+        return 40 <= len(text) <= 180
+    return bool(text)
+
+
+def _alt_target_snapshot(target: dict[str, Any], *, source: str) -> dict[str, Any]:
+    media_id = str(target.get("media_id") or "").strip()
+    img_src = str(target.get("img_src") or target.get("source_url") or "").strip()
+    current_alt = _normalized_text(target.get("current_alt") if "current_alt" in target else target.get("img_alt"))
+    proposed_alt = _normalized_text(
+        target.get("proposed_alt") if "proposed_alt" in target else target.get("suggested_alt")
+    )
+    image_index = int(target.get("image_index") or 0)
+    key = {
+        "media_id": media_id,
+        "img_src": img_src,
+        "image_index": image_index,
+        "current_alt": current_alt,
+        "proposed_alt": proposed_alt,
+        "source": source,
+    }
+    return {
+        "media_id": media_id,
+        "img_src_hash": _hash_payload(img_src) if img_src else "",
+        "image_index": image_index,
+        "current_value_hash": _hash_payload(current_alt),
+        "proposed_value_hash": _hash_payload(proposed_alt),
+        "target_hash": _hash_payload(key),
+    }
+
+
+def compute_apply_v0_alt_target_fingerprints_from_action(action: dict[str, Any]) -> list[dict[str, Any]]:
+    snapshots = [
+        _alt_target_snapshot(target, source="action_payload")
+        for target in _raw_alt_targets(action)
+        if _normalized_text(target.get("proposed_alt") if "proposed_alt" in target else target.get("suggested_alt"))
+        and str(target.get("media_id") or target.get("img_src") or target.get("source_url") or "").strip()
+    ]
+    return sorted(snapshots, key=lambda item: (str(item["media_id"]), str(item["img_src_hash"]), int(item["image_index"])))
+
+
+def compute_apply_v0_alt_target_fingerprints_from_resolved(targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    snapshots = [_alt_target_snapshot(target, source="action_payload") for target in targets]
+    return sorted(snapshots, key=lambda item: (str(item["media_id"]), str(item["img_src_hash"]), int(item["image_index"])))
+
+
+def _get_db(db: Database | None) -> Database:
+    return db if db is not None else get_db()
+
+
+def get_apply_v0_dry_run_approval(
+    *,
+    project_id: str,
+    action_id: str,
+    db: Database | None = None,
+) -> dict[str, Any] | None:
+    database = _get_db(db)
+    return database[COLLECTION_APPLY_V0_APPROVALS].find_one(
+        {
+            "project_id": project_id,
+            "action_id": action_id,
+            "purpose": APPLY_V0_APPROVAL_PURPOSE,
+            "status": APPLY_V0_APPROVAL_STATUS_ACTIVE,
+        },
+        sort=[("updated_at", -1), ("created_at", -1)],
+    )
+
+
+def approved_apply_v0_action_ids(project_id: str, *, db: Database | None = None) -> set[str]:
+    validate_object_id(project_id, "project_id")
+    database = _get_db(db)
+    return {
+        str(item.get("action_id") or "")
+        for item in database[COLLECTION_APPLY_V0_APPROVALS].find(
+            {
+                "project_id": project_id,
+                "purpose": APPLY_V0_APPROVAL_PURPOSE,
+                "status": APPLY_V0_APPROVAL_STATUS_ACTIVE,
+            },
+            {"_id": 0, "action_id": 1},
+        )
+        if str(item.get("action_id") or "")
+    }
+
+
+def validate_apply_v0_dry_run_approval(
+    *,
+    project_id: str,
+    action: dict[str, Any],
+    resolved_targets: list[dict[str, Any]] | None = None,
+    db: Database | None = None,
+) -> dict[str, Any]:
+    action_id = _action_id(action)
+    approval = get_apply_v0_dry_run_approval(project_id=project_id, action_id=action_id, db=db)
+    if not approval:
+        return {"ok": False, "reason": "dry_run_approval_missing", "approval": None}
+    expected_action_fingerprint = str(approval.get("action_fingerprint") or "")
+    current_action_fingerprint = compute_apply_v0_action_fingerprint(action)
+    if expected_action_fingerprint != current_action_fingerprint:
+        return {"ok": False, "reason": "candidate_changed_after_approval", "approval": approval}
+    if resolved_targets is not None:
+        expected_targets = list(approval.get("target_fingerprints") or [])
+        current_targets = compute_apply_v0_alt_target_fingerprints_from_resolved(resolved_targets)
+        if expected_targets != current_targets:
+            return {"ok": False, "reason": "candidate_changed_after_approval", "approval": approval}
+    return {"ok": True, "reason": None, "approval": approval}
+
+
+def approve_apply_v0_dry_run(
+    *,
+    project_id: str,
+    action_ids: list[str],
+    user_id: str,
+    target_fingerprints_by_action: dict[str, list[dict[str, Any]]] | None = None,
+    db: Database | None = None,
+) -> dict[str, Any]:
+    validate_object_id(project_id, "project_id")
+    cleaned_ids: list[str] = []
+    for action_id in action_ids:
+        cleaned = str(action_id or "").strip()
+        validate_object_id(cleaned, "action_id")
+        if cleaned not in cleaned_ids:
+            cleaned_ids.append(cleaned)
+    if not cleaned_ids or len(cleaned_ids) > APPLY_V0_MAX_DRY_RUN_BATCH:
+        raise ValueError(f"Select 1..{APPLY_V0_MAX_DRY_RUN_BATCH} actions for the first dry-run preview.")
+
+    database = _get_db(db)
+    action_docs = list(
+        database["actions"].find(
+            {
+                "_id": {"$in": [validate_object_id(action_id, "action_id") for action_id in cleaned_ids]},
+                "project_id": project_id,
+            }
+        )
+    )
+    by_id = {str(action["_id"]): action for action in action_docs}
+    now = _now()
+    results: list[dict[str, Any]] = []
+
+    for action_id in cleaned_ids:
+        action = by_id.get(action_id)
+        if not action:
+            results.append({"action_id": action_id, "status": "SKIPPED", "reason": "action_not_found"})
+            continue
+        action_type = str(action.get("type") or "")
+        if action_type not in APPLY_V0_SUPPORTED_ACTION_TYPES:
+            results.append({"action_id": action_id, "status": "SKIPPED", "reason": "unsupported_action_type"})
+            continue
+        if str(action.get("status") or "") != "PROPOSED":
+            results.append({"action_id": action_id, "status": "SKIPPED", "reason": "not_waiting_for_review"})
+            continue
+        quality_gate = action.get("quality_gate") if isinstance(action.get("quality_gate"), dict) else {}
+        if action.get("needs_reaudit") or action.get("stale_engine"):
+            results.append({"action_id": action_id, "status": "SKIPPED", "reason": "stale_data"})
+            continue
+        if quality_gate.get("visible") is False or quality_gate.get("payload_safe") is False:
+            results.append({"action_id": action_id, "status": "SKIPPED", "reason": "quality_gate_failed"})
+            continue
+        if quality_gate.get("publish_eligible") is False:
+            results.append({"action_id": action_id, "status": "SKIPPED", "reason": "not_publishable_policy"})
+            continue
+        target_fingerprints: list[dict[str, Any]] = []
+        if action_type == "ADD_ALT_TEXT":
+            raw_targets = _raw_alt_targets(action)
+            if not raw_targets or not all(
+                strong_apply_v0_alt_suggestion(target.get("proposed_alt") or target.get("suggested_alt"))
+                for target in raw_targets
+            ):
+                results.append({"action_id": action_id, "status": "SKIPPED", "reason": "alt_text_suggestion_missing"})
+                continue
+
+            target_fingerprints = (
+                list((target_fingerprints_by_action or {}).get(action_id) or [])
+                or compute_apply_v0_alt_target_fingerprints_from_action(action)
+            )
+            if not target_fingerprints:
+                results.append({"action_id": action_id, "status": "SKIPPED", "reason": "alt_text_targets_missing"})
+                continue
+        elif not strong_apply_v0_text_suggestion(_proposed_text(action), action_type=action_type):
+            results.append({"action_id": action_id, "status": "SKIPPED", "reason": "weak_proposed_text"})
+            continue
+
+        doc = {
+            "project_id": project_id,
+            "action_id": action_id,
+            "action_type": action_type,
+            "purpose": APPLY_V0_APPROVAL_PURPOSE,
+            "status": APPLY_V0_APPROVAL_STATUS_ACTIVE,
+            "user_id": user_id,
+            "approved_by": user_id,
+            "approved_at": now,
+            "action_fingerprint": compute_apply_v0_action_fingerprint(action),
+            "target_fingerprints": target_fingerprints,
+            "approval_scope": "dry_run_only",
+            "batch_limit": APPLY_V0_MAX_DRY_RUN_BATCH,
+            "updated_at": now,
+        }
+        database[COLLECTION_APPLY_V0_APPROVALS].update_one(
+            {
+                "project_id": project_id,
+                "action_id": action_id,
+                "purpose": APPLY_V0_APPROVAL_PURPOSE,
+            },
+            {
+                "$set": doc,
+                "$setOnInsert": {
+                    "created_at": now,
+                },
+            },
+            upsert=True,
+        )
+        approval = get_apply_v0_dry_run_approval(project_id=project_id, action_id=action_id, db=database)
+        results.append(
+            {
+                "action_id": action_id,
+                "status": APPLY_V0_APPROVAL_STATUS_ACTIVE,
+                "approval_id": str((approval or {}).get("_id") or ""),
+                "dry_run_only": True,
+            }
+        )
+
+    approved_count = sum(1 for item in results if item["status"] == APPLY_V0_APPROVAL_STATUS_ACTIVE)
+    return {
+        "project_id": project_id,
+        "approved": approved_count,
+        "skipped": len(results) - approved_count,
+        "max_batch": APPLY_V0_MAX_DRY_RUN_BATCH,
+        "results": results,
+        "guardrails": [
+            "Approval enables preview only.",
+            "No WordPress content is changed by this approval.",
+            "A separate confirmation is required before any real publish.",
+        ],
+    }

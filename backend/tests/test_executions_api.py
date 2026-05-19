@@ -79,6 +79,52 @@ def test_post_dry_run_returns_previews(client, monkeypatch):
     assert res.json()["results"][0]["status"] == "DRY_RUN_OK"
 
 
+def test_apply_v0_approve_dry_run_rejects_large_batch(client):
+    auth = _signup(client, name="Exec Apply V0 Max", email="exec_apply_v0_max@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="Exec Apply V0 Project", base_url="https://example.com")
+
+    res = client.post(
+        f"/projects/{project_id}/executions/apply-v0/approve-dry-run",
+        headers=_auth_headers(auth["access_token"]),
+        json={"action_ids": [str(ObjectId()) for _ in range(4)]},
+    )
+
+    assert res.status_code == 400, res.text
+    assert "1..3" in res.text
+
+
+def test_apply_v0_dry_run_endpoint_uses_dedicated_engine_method(client, monkeypatch):
+    _prepare_execution_route(monkeypatch)
+
+    async def _fake_apply_v0_dry_run(self, action_ids):
+        return {
+            "results": [
+                {
+                    "action_id": action_ids[0],
+                    "status": "DRY_RUN_OK",
+                    "execution_id": "exec-v0",
+                    "publish_requires_separate_confirmation": True,
+                }
+            ]
+        }
+
+    monkeypatch.setattr("app.api.executions.ExecutionEngine.dry_run_apply_v0", _fake_apply_v0_dry_run)
+
+    auth = _signup(client, name="Exec Apply V0", email="exec_apply_v0@example.com", password="password123")
+    project_id = _create_project(client, token=auth["access_token"], name="Exec Apply V0 Project", base_url="https://example.com")
+    action_id = str(ObjectId())
+
+    res = client.post(
+        f"/projects/{project_id}/executions/apply-v0/dry-run",
+        headers=_auth_headers(auth["access_token"]),
+        json={"action_ids": [action_id]},
+    )
+
+    assert res.status_code == 200, res.text
+    assert res.json()["results"][0]["status"] == "DRY_RUN_OK"
+    assert res.json()["results"][0]["publish_requires_separate_confirmation"] is True
+
+
 def test_post_apply_returns_per_action_results(client, monkeypatch):
     _prepare_execution_route(monkeypatch)
     monkeypatch.setattr("app.api.executions.ExecutionEngine.cleanup_zombie_executions", lambda **kwargs: 0)

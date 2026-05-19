@@ -5,8 +5,8 @@ import type { WritePolicyMode } from "@/lib/action-types"
 import { AlertCircle, Plug } from "lucide-react"
 
 export function getWritePolicyModeLabel(mode?: WritePolicyMode | null): string {
-  if (mode === "auto_safe") return "Auto-safe"
-  if (mode === "companion_enhanced") return "Companion-enhanced"
+  if (mode === "auto_safe") return "Safe publishing path"
+  if (mode === "companion_enhanced") return "Companion supported"
   return "Manual review"
 }
 

@@ -9,7 +9,8 @@ from urllib.parse import unquote, urlparse, urlunparse
 
 from pymongo.database import Database
 
-from app.services.actions import SCAN_SCOPE_LATEST_COMPLETED, _build_scan_scope_filter
+from app.services.actions import SCAN_SCOPE_LATEST_COMPLETED, STATUS_APPROVED, _build_scan_scope_filter
+from app.services.apply_v0 import approved_apply_v0_action_ids, strong_apply_v0_text_suggestion
 from app.services.cms_connections import get_cms_connection
 from app.services.cms_write_policy import resolve_action_write_policy
 from app.services.mongo import get_db
@@ -50,6 +51,12 @@ BLOCK_REASONS = {
     "product_schema_publishable",
     "product_schema_write_ready",
     "low_confidence_schema_preview_fact",
+    "not_in_review_queue",
+    "not_apply_v0_candidate",
+    "cms_connection_missing",
+    "write_policy_not_safe",
+    "alt_text_targets_missing",
+    "weak_proposed_text",
 }
 
 BLOCK_REASON_LABELS = {
@@ -86,10 +93,27 @@ BLOCK_REASON_LABELS = {
     "product_schema_write_ready": "Product Schema write path is unexpectedly enabled",
     "low_confidence_schema_preview_fact": "Product Schema preview used a low-confidence fact",
     "not_publishable_policy": "Not ready to publish yet",
+    "not_in_review_queue": "Not waiting for review",
+    "not_apply_v0_candidate": "Not part of the first controlled publish test",
+    "cms_connection_missing": "CMS is not connected",
+    "write_policy_not_safe": "Write target is not safe for this test",
+    "alt_text_targets_missing": "Image target is not ready",
+    "weak_proposed_text": "Suggested text needs review",
 }
 
 PROJECT_BLOCK_REASONS = {"cms_mapping_missing", "search_console_not_connected", "search_console_sync_pending"}
 _COMMERCE_SNIPPET_ACTIONS = {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"}
+_APPLY_V0_ACTION_TYPES = {"UPDATE_META_DESCRIPTION", "UPDATE_TITLE", "ADD_ALT_TEXT"}
+_APPLY_V0_ACTION_LABELS = {
+    "UPDATE_META_DESCRIPTION": "Meta description",
+    "UPDATE_TITLE": "Meta title",
+    "ADD_ALT_TEXT": "Image alt text",
+}
+_APPLY_V0_ACTION_ORDER = {
+    "UPDATE_META_DESCRIPTION": 0,
+    "UPDATE_TITLE": 1,
+    "ADD_ALT_TEXT": 2,
+}
 _COMMERCE_ACTION_TYPES = {
     "UPDATE_TITLE",
     "UPDATE_META_DESCRIPTION",
@@ -141,6 +165,24 @@ _WEAK_ALT_TEXT_VALUES = {
     "thumbnail",
     "logo",
 }
+
+
+def _slug_like_alt_text(value: Any) -> bool:
+    text = str(value or "").strip()
+    normalized = text.lower()
+    if not normalized:
+        return True
+    if normalized.startswith("-") or normalized.endswith("-"):
+        return True
+    if "/" in normalized or "\\" in normalized or "_" in normalized:
+        return True
+    if re.search(r"\.(jpe?g|png|webp|gif|svg)$", normalized):
+        return True
+    if re.search(r"\(\d+\)$", normalized):
+        return True
+    hyphen_count = normalized.count("-")
+    space_count = normalized.count(" ")
+    return (space_count == 0 and hyphen_count >= 2) or (space_count <= 1 and hyphen_count >= 4)
 _MEDIA_CLASSIFICATION_LABELS = {
     "publishable_candidate": "Image matched to WordPress media",
     "review_ready": "Needs manual review",
@@ -649,6 +691,8 @@ def _strong_alt_suggestion(value: Any) -> bool:
     text = str(value or "").strip()
     normalized = re.sub(r"\s+", " ", text).lower()
     if len(normalized) < 4:
+        return False
+    if _slug_like_alt_text(text):
         return False
     return normalized not in _WEAK_ALT_TEXT_VALUES
 
@@ -1497,6 +1541,304 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
             "Measurable means Search Console has page-level data; missing data should not be treated as a publish blocker.",
             "Measurement ready, pending, measured and inconclusive are tracked separately from publishability.",
             "Do not relax safety gates from this report alone; fix the dominant reason codes one by one.",
+        ],
+    }
+
+
+def _action_identity_hash(action_id: Any) -> str:
+    return hashlib.sha256(str(action_id or "").encode("utf-8")).hexdigest()[:12]
+
+
+def _measurement_state_label(state: str) -> str:
+    return BLOCK_REASON_LABELS.get(state, state.replace("_", " ").capitalize())
+
+
+def _write_policy_summary(policy: dict[str, Any] | None) -> dict[str, Any]:
+    item = policy if isinstance(policy, dict) else {}
+    return {
+        "mode": str(item.get("mode") or ""),
+        "write_target": str(item.get("write_target") or ""),
+        "provider": str(item.get("provider") or ""),
+        "applies_to_visible_content": bool(item.get("applies_to_visible_content")),
+        "safe": bool(item.get("safe")),
+    }
+
+
+def _resolve_apply_v0_policy(
+    *,
+    action: dict[str, Any],
+    mapping: dict[str, Any] | None,
+    cms_type: str,
+    cms_connection: dict[str, Any],
+) -> dict[str, Any] | None:
+    action_type = str(action.get("type") or "")
+    if action_type not in _APPLY_V0_ACTION_TYPES:
+        return None
+    resource_type = str((mapping or {}).get("cms_resource_type") or action.get("cms_resource_type") or "page")
+    return resolve_action_write_policy(
+        action=action,
+        cms_type=cms_type,
+        resource_type=resource_type,
+        cms_connection=cms_connection,
+    )
+
+
+def _apply_v0_block_reason(
+    action: dict[str, Any],
+    *,
+    mapping: dict[str, Any] | None,
+    policy: dict[str, Any] | None,
+    cms_connected: bool,
+) -> str | None:
+    action_type = str(action.get("type") or "")
+    quality_gate = action.get("quality_gate") if isinstance(action.get("quality_gate"), dict) else {}
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+
+    if action_type not in _APPLY_V0_ACTION_TYPES:
+        return "not_apply_v0_candidate"
+    if not _is_visible_action(action):
+        reason = str(quality_gate.get("suppression_reason") or "")
+        if reason in BLOCK_REASONS:
+            return reason
+        return "quality_gate_failed"
+    if str(action.get("status") or "PROPOSED") != "PROPOSED":
+        return "not_in_review_queue"
+    if action.get("needs_reaudit") or action.get("stale_engine"):
+        return "stale_data"
+    if quality_gate.get("payload_safe") is False:
+        return "payload_unsafe"
+    if action.get("automation_level") == "manual_only" or payload.get("manual_only") is True:
+        return "manual_review_required"
+    if quality_gate.get("publish_eligible") is False:
+        return _alt_text_block_reason_for_action(action) if action_type == "ADD_ALT_TEXT" else "not_publishable_policy"
+    if not cms_connected:
+        return "cms_connection_missing"
+    if action_type in {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"} and mapping is None:
+        return "cms_mapping_missing"
+    if action_type in {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"}:
+        proposed = payload.get("proposed")
+        if proposed is None:
+            proposed = payload.get("value")
+        if not strong_apply_v0_text_suggestion(proposed, action_type=action_type):
+            return "weak_proposed_text"
+    if action_type == "ADD_ALT_TEXT":
+        targets = payload.get("targets")
+        if str(payload.get("support_mode") or "").strip().lower() != "auto_supported":
+            return "alt_text_targets_missing"
+        if not isinstance(targets, list) or not targets:
+            return "alt_text_targets_missing"
+        if not any(
+            isinstance(target, dict)
+            and str(target.get("media_id") or target.get("img_src") or "").strip()
+            and _strong_alt_suggestion(target.get("proposed_alt"))
+            for target in targets
+        ):
+            return "alt_text_targets_missing"
+    if not policy or not bool(policy.get("safe")):
+        return "write_policy_not_safe"
+    return None
+
+
+def get_project_apply_v0_candidates(
+    project_id: str,
+    *,
+    limit: int = 10,
+    db: Database | None = None,
+) -> dict[str, Any]:
+    """Return read-only candidates for the first controlled Apply/Publish V0 dry-run.
+
+    This deliberately does not call the execution engine. It only identifies
+    low-risk recommendations that should be safe to preview with /executions/dry-run.
+    """
+    validate_object_id(project_id, "project_id")
+    database = _db(db)
+    bounded_limit = max(1, min(int(limit or 10), 50))
+    action_scope_filter, latest_completed_job = _build_scan_scope_filter(
+        project_id=project_id,
+        scan_scope=SCAN_SCOPE_LATEST_COMPLETED,
+        db=database,
+    )
+    latest_job_id = latest_completed_job.get("id") if latest_completed_job else None
+    gsc_context = _gsc_connection_context(project_id, db=database)
+    cms_connection = get_cms_connection(project_id, db=database) or {}
+    cms_connected = str(cms_connection.get("status") or "").upper() == "CONNECTED"
+    cms_type = str(cms_connection.get("cms_type") or "")
+
+    action_docs = list(
+        database["actions"].find(
+            {"project_id": project_id, **action_scope_filter},
+            {
+                "_id": 1,
+                "type": 1,
+                "page_id": 1,
+                "page_type": 1,
+                "status": 1,
+                "quality_gate": 1,
+                "business_context": 1,
+                "payload": 1,
+                "write_policy": 1,
+                "automation_level": 1,
+                "needs_reaudit": 1,
+                "stale_engine": 1,
+                "priority_score": 1,
+                "business_value_score": 1,
+                "engine_version": 1,
+            },
+        )
+    )
+    page_ids = sorted({str(action.get("page_id") or "") for action in action_docs if str(action.get("page_id") or "")})
+    mapping_by_page_id: dict[str, dict[str, Any]] = {}
+    if page_ids:
+        for mapping in database["cms_page_mappings"].find(
+            {"project_id": project_id, "page_id": {"$in": page_ids}},
+            {"_id": 0, "page_id": 1, "cms_resource_type": 1, "cms_resource_id": 1},
+        ):
+            page_id = str(mapping.get("page_id") or "")
+            if page_id:
+                mapping_by_page_id[page_id] = mapping
+
+    candidates: list[dict[str, Any]] = []
+    excluded_reasons: Counter[str] = Counter()
+    excluded_by_type: Counter[tuple[str, str]] = Counter()
+    candidate_types: Counter[str] = Counter()
+    measurement_states: Counter[str] = Counter()
+    approval_states: Counter[str] = Counter()
+    dry_run_approved_ids = approved_apply_v0_action_ids(project_id, db=database)
+
+    for action in action_docs:
+        action_type = str(action.get("type") or "")
+        page_id = str(action.get("page_id") or "")
+        mapping = mapping_by_page_id.get(page_id)
+        policy = _resolve_apply_v0_policy(
+            action=action,
+            mapping=mapping,
+            cms_type=cms_type,
+            cms_connection=cms_connection,
+        )
+        block_reason = _apply_v0_block_reason(
+            action,
+            mapping=mapping,
+            policy=policy,
+            cms_connected=cms_connected,
+        )
+        if block_reason:
+            excluded_reasons[block_reason] += 1
+            excluded_by_type[(action_type or "unknown", block_reason)] += 1
+            continue
+
+        measurement_state = _measurement_state_for_action(
+            action,
+            gsc_connected=bool(gsc_context["connected"]),
+            gsc_synced=bool(gsc_context["synced"]),
+            gsc_page_ids=gsc_context["page_ids"],
+        )
+        measurement_states[measurement_state] += 1
+        candidate_types[action_type] += 1
+        is_approved = str(action.get("_id") or "") in dry_run_approved_ids
+        approval_state = "approved_for_dry_run" if is_approved else "needs_approval"
+        approval_states[approval_state] += 1
+        candidates.append(
+            {
+                "action_id": str(action.get("_id") or ""),
+                "action_hash": _action_identity_hash(action.get("_id")),
+                "action_type": action_type,
+                "action_label": _APPLY_V0_ACTION_LABELS.get(action_type, action_type.replace("_", " ").title()),
+                "page_type": _action_page_type(action),
+                "page_hash": _action_identity_hash(page_id),
+                "business_outcome": _action_business_outcome(action),
+                "family": _recommendation_family(action),
+                "measurement_state": measurement_state,
+                "measurement_label": _measurement_state_label(measurement_state),
+                "write_policy": _write_policy_summary(policy),
+                "cms_mapping": {
+                    "present": mapping is not None,
+                    "resource_type": str((mapping or {}).get("cms_resource_type") or ""),
+                },
+                "priority_score": float(action.get("priority_score") or 0),
+                "business_value_score": float(action.get("business_value_score") or 0),
+                "dry_run_required": True,
+                "dry_run_available_now": is_approved,
+                "manual_approval_required": True,
+                "approval_required_before_dry_run": not is_approved,
+                "approval_state": approval_state,
+                "next_step": "run_dry_run" if is_approved else "approve_then_dry_run",
+                "batch_limit_recommended": min(bounded_limit, 10),
+            }
+        )
+
+    candidates.sort(
+        key=lambda item: (
+            0 if item["measurement_state"] == "measurable" else 1,
+            _APPLY_V0_ACTION_ORDER.get(str(item["action_type"]), 99),
+            -float(item.get("priority_score") or 0),
+            -float(item.get("business_value_score") or 0),
+        )
+    )
+    first_batch = candidates[:bounded_limit]
+    approved_for_dry_run = int(approval_states.get("approved_for_dry_run", 0))
+    return {
+        "project_id": project_id,
+        "scan_scope": SCAN_SCOPE_LATEST_COMPLETED,
+        "latest_completed_job_id": latest_job_id,
+        "read_only": True,
+        "cms": {
+            "connected": cms_connected,
+            "type": cms_type or None,
+        },
+        "gsc": {
+            "connected": bool(gsc_context["connected"]),
+            "synced": bool(gsc_context["synced"]),
+        },
+        "totals": {
+            "recommendations_checked": len(action_docs),
+            "ready_for_review": len(candidates),
+            "approved_for_dry_run": approved_for_dry_run,
+            "ready_for_dry_run": approved_for_dry_run,
+            "first_batch_count": len(first_batch),
+            "excluded": max(0, len(action_docs) - len(candidates)),
+        },
+        "distribution": {
+            "ready_by_action_type": [
+                {
+                    "key": item["key"],
+                    "label": _APPLY_V0_ACTION_LABELS.get(item["key"], item["key"].replace("_", " ").title()),
+                    "count": item["count"],
+                }
+                for item in _counter_items(candidate_types)
+            ],
+            "measurement_states": [
+                {"key": item["key"], "label": _measurement_state_label(item["key"]), "count": item["count"]}
+                for item in _counter_items(measurement_states)
+            ],
+            "approval_states": [
+                {
+                    "key": item["key"],
+                    "label": (
+                        "Approved for preview"
+                        if item["key"] == "approved_for_dry_run"
+                        else "Needs approval before preview"
+                    ),
+                    "count": item["count"],
+                }
+                for item in _counter_items(approval_states)
+            ],
+            "excluded_reasons": [
+                {
+                    "key": item["key"],
+                    "label": BLOCK_REASON_LABELS.get(item["key"], item["key"].replace("_", " ").capitalize()),
+                    "count": item["count"],
+                }
+                for item in _counter_items(excluded_reasons, limit=12)
+            ],
+            "excluded_by_action_type": _nested_counter_items(excluded_by_type, limit=20),
+        },
+        "first_batch": first_batch,
+        "guardrails": [
+            "This report does not publish changes.",
+            "Approve a tiny selected batch before preview.",
+            "Preview changes before any real apply.",
+            "Product Schema is intentionally excluded from Apply/Publish V0.",
+            "Apply should remain manual, explicit, and limited to a very small batch.",
         ],
     }
 
