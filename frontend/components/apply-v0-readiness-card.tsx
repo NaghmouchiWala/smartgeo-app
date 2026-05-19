@@ -103,8 +103,19 @@ export function ApplyV0ReadinessCard({
     excluded: 0,
   }
   const firstBatch = report?.first_batch || []
+  const displayedFirstBatch = useMemo(() => firstBatch.slice(0, 3), [firstBatch])
   const metaPath = report?.meta_description_path
-  const selectedCount = selectedIds.length
+  const approvableFirstBatchIds = useMemo(
+    () => displayedFirstBatch
+      .filter((item) => !item.dry_run_available_now)
+      .map((item) => item.action_id),
+    [displayedFirstBatch],
+  )
+  const selectedApprovableIds = useMemo(
+    () => selectedIds.filter((id) => approvableFirstBatchIds.includes(id)),
+    [approvableFirstBatchIds, selectedIds],
+  )
+  const selectedCount = selectedApprovableIds.length
   const approvedPreviewIds = firstBatch
     .filter((item) => item.dry_run_available_now)
     .slice(0, 3)
@@ -113,11 +124,11 @@ export function ApplyV0ReadinessCard({
   useEffect(() => {
     if (!report) return
     const suggested = (report.first_batch || [])
-      .filter((item) => !item.dry_run_available_now)
       .slice(0, 3)
+      .filter((item) => !item.dry_run_available_now)
       .map((item) => item.action_id)
     setSelectedIds((current) => {
-      const available = new Set((report.first_batch || []).map((item) => item.action_id))
+      const available = new Set(suggested)
       const kept = current.filter((id) => available.has(id)).slice(0, 3)
       return kept.length > 0 ? kept : suggested
     })
@@ -129,12 +140,12 @@ export function ApplyV0ReadinessCard({
   }
 
   async function handleApproveForPreview() {
-    if (selectedIds.length === 0) return
+    if (selectedApprovableIds.length === 0) return
     setApproving(true)
     setActionMessage(null)
     setPreviewResults([])
     try {
-      const payload = await approveApplyV0DryRun(projectId, selectedIds)
+      const payload = await approveApplyV0DryRun(projectId, selectedApprovableIds)
       const skipped = payload.results.filter((item) => item.status !== "APPROVED_FOR_DRY_RUN")
       setActionMessage(
         skipped.length > 0
@@ -271,29 +282,34 @@ export function ApplyV0ReadinessCard({
             {firstBatch.length > 0 ? (
               <div className="space-y-2">
                 <p className="text-xs font-medium uppercase text-muted-foreground">Suggested first items</p>
-                {firstBatch.slice(0, 3).map((item) => (
+                {displayedFirstBatch.map((item) => (
                   <div key={item.action_id} className="rounded-md border border-border px-3 py-2">
                     <div className="flex items-start justify-between gap-3">
-                      <label className="flex min-w-0 items-start gap-2">
-                        <Checkbox
-                          className="mt-0.5"
-                          checked={selectedIds.includes(item.action_id)}
-                          disabled={item.dry_run_available_now}
-                          onCheckedChange={(checked) => {
-                            setSelectedIds((current) => {
-                              if (checked) return [...current, item.action_id].slice(0, 3)
-                              return current.filter((id) => id !== item.action_id)
-                            })
-                          }}
-                          aria-label={`Select ${item.action_label} for preview approval`}
-                        />
+                      <div className="flex min-w-0 items-start gap-2">
+                        {item.dry_run_available_now ? (
+                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-600" aria-hidden="true" />
+                        ) : (
+                          <Checkbox
+                            className="mt-0.5"
+                            checked={selectedApprovableIds.includes(item.action_id)}
+                            onCheckedChange={(checked) => {
+                              setSelectedIds((current) => {
+                                if (checked) {
+                                  return Array.from(new Set([...current, item.action_id])).slice(0, 3)
+                                }
+                                return current.filter((id) => id !== item.action_id)
+                              })
+                            }}
+                            aria-label={`Select ${item.action_label} for preview approval`}
+                          />
+                        )}
                         <span className="min-w-0">
                           <span className="block text-sm font-medium">{item.action_label}</span>
                           <span className="mt-1 block text-xs text-muted-foreground">
                             {friendlyMeasurementLabel(item.measurement_label, item.measurement_state)}
                           </span>
                         </span>
-                      </label>
+                      </div>
                       <Badge variant={item.dry_run_available_now ? "default" : "outline"} className="shrink-0 text-xs">
                         {item.dry_run_available_now ? "Ready to preview" : "Approve first"}
                       </Badge>
@@ -306,7 +322,7 @@ export function ApplyV0ReadinessCard({
                     disabled={selectedCount === 0 || approving}
                     onClick={handleApproveForPreview}
                   >
-                    {approving ? "Approving..." : `Approve for preview${selectedCount ? ` (${selectedCount})` : ""}`}
+                    {approving ? "Approving..." : `Approve selected${selectedCount ? ` (${selectedCount})` : ""}`}
                   </Button>
                   <Button
                     size="sm"
@@ -314,7 +330,7 @@ export function ApplyV0ReadinessCard({
                     disabled={approvedPreviewIds.length === 0 || previewing}
                     onClick={handlePreviewApproved}
                   >
-                    {previewing ? "Generating preview..." : "Preview approved changes"}
+                    {previewing ? "Generating preview..." : `Preview approved${approvedPreviewIds.length ? ` (${approvedPreviewIds.length})` : ""}`}
                   </Button>
                 </div>
               </div>
@@ -339,6 +355,22 @@ export function ApplyV0ReadinessCard({
                       <pre className="max-h-28 overflow-auto whitespace-pre-wrap rounded bg-muted p-2 text-xs text-muted-foreground">
                         {result.diff_preview}
                       </pre>
+                    ) : result.status === "DRY_RUN_OK" ? (
+                      <div className="space-y-2 rounded bg-muted p-2 text-xs">
+                        <div>
+                          <span className="font-medium text-foreground">Current: </span>
+                          <span className="text-muted-foreground">{result.current_value || "No meta description yet"}</span>
+                        </div>
+                        <div>
+                          <span className="font-medium text-foreground">Proposed: </span>
+                          <span className="text-muted-foreground">{result.proposed_value || "No proposed value returned"}</span>
+                        </div>
+                        {result.provider ? (
+                          <div className="text-muted-foreground">
+                            SEO plugin: {result.provider === "yoast" ? "Yoast SEO" : result.provider}
+                          </div>
+                        ) : null}
+                      </div>
                     ) : result.error ? (
                       <p className="text-xs text-muted-foreground">{result.error}</p>
                     ) : null}
