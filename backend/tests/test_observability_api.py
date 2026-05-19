@@ -506,9 +506,10 @@ def test_product_schema_endpoint_is_read_only_and_sanitized(client):
                     "preview_only": True,
                     "schema_write_ready": False,
                     "offer_preview_available": True,
+                    "offer_preview_full": True,
                     "blockers": [],
-                    "jsonld": {"@type": "Product", "offers": {"price": "1299.900", "priceCurrency": "TND"}},
-                    "included_fields": ["Offer.price", "Offer.priceCurrency"],
+                    "jsonld": {"@type": "Product", "offers": {"price": "1299.900", "priceCurrency": "TND", "availability": "https://schema.org/InStock"}},
+                    "included_fields": ["Offer.price", "Offer.priceCurrency", "Offer.availability"],
                     "excluded_fields": [{"field": "AggregateRating", "reason": "Ratings are never inferred."}],
                 },
             },
@@ -526,6 +527,7 @@ def test_product_schema_endpoint_is_read_only_and_sanitized(client):
     assert payload["read_only"] is True
     assert payload["totals"]["actions"] == 1
     assert payload["totals"]["offer_preview_available"] == 1
+    assert payload["totals"]["offer_preview_full"] == 1
     assert payload["totals"]["schema_write_ready"] == 0
     assert any(
         item["key"] == "ready_for_schema_review"

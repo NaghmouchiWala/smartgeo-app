@@ -38,6 +38,9 @@ BLOCK_REASONS = {
     "alt_text_decorative_review",
     "alt_text_media_matched_review",
     "quality_gate_needs_refresh",
+    "schema_preview_only",
+    "schema_write_path_disabled",
+    "product_schema_partial_preview",
     "product_schema_needs_verified_offer_data",
     "product_schema_review_required",
 }
@@ -63,6 +66,9 @@ BLOCK_REASON_LABELS = {
     "alt_text_decorative_review": "Likely logo or decorative image",
     "alt_text_media_matched_review": "Image matched to WordPress media and needs review",
     "quality_gate_needs_refresh": "Needs a fresh audit before it can be published",
+    "schema_preview_only": "Product Schema is preview only",
+    "schema_write_path_disabled": "Product Schema publishing is disabled for now",
+    "product_schema_partial_preview": "Product Schema preview is missing verified fields",
     "product_schema_needs_verified_offer_data": "Needs verified price and currency for Product Schema review",
     "product_schema_review_required": "Product Schema needs manual review before it can be published",
     "not_publishable_policy": "Not ready to publish yet",
@@ -901,18 +907,34 @@ def _product_schema_block_reason(
 ) -> str | None:
     if str(action.get("type") or "") != "PRODUCT_SCHEMA_QUALITY":
         return None
-    page_id = str(action.get("page_id") or "")
-    if page_id and page_id in (verified_offer_page_ids or set()):
-        return "product_schema_review_required"
     payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
     preview = payload.get("schema_preview") if isinstance(payload.get("schema_preview"), dict) else {}
+    page_id = str(action.get("page_id") or "")
+    if page_id and page_id in (verified_offer_page_ids or set()):
+        return "schema_write_path_disabled"
     blockers = {str(item or "").strip() for item in preview.get("blockers") or [] if str(item or "").strip()}
     missing_fields = {str(item or "").strip() for item in payload.get("missing_schema_fields") or [] if str(item or "").strip()}
     if blockers.intersection({"missing_visible_price", "missing_visible_currency"}) or (
         not preview and missing_fields.intersection({"Offer.price", "Offer.priceCurrency", "price", "priceCurrency"})
     ):
         return "product_schema_needs_verified_offer_data"
-    return "product_schema_review_required"
+    jsonld = preview.get("jsonld") if isinstance(preview.get("jsonld"), dict) else {}
+    offer = jsonld.get("offers") if isinstance(jsonld.get("offers"), dict) else {}
+    has_price = bool(offer.get("price"))
+    has_currency = bool(offer.get("priceCurrency"))
+    has_availability = bool(offer.get("availability"))
+    has_offer_preview = bool(preview.get("offer_preview_available")) or (has_price and has_currency)
+    has_partial_offer_preview = bool(preview.get("offer_fields_partial")) or (
+        (has_price or has_currency or has_availability) and not has_offer_preview
+    )
+    if preview:
+        if has_partial_offer_preview:
+            return "product_schema_partial_preview"
+        if has_offer_preview:
+            return "schema_write_path_disabled"
+        if preview.get("preview_only") is True:
+            return "schema_preview_only"
+    return "schema_preview_only"
 
 
 def _product_schema_preview(action: dict[str, Any]) -> dict[str, Any]:
@@ -1301,10 +1323,16 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
     totals = {
         "recommendations": len(action_docs),
         "visible": len(visible_actions),
+        "reviewable": 0,
         "publishable": 0,
         "not_publishable": 0,
         "measurable": 0,
         "not_measurable": 0,
+        "measurement_ready": 0,
+        "measurement_pending": 0,
+        "measured": 0,
+        "measurement_inconclusive": 0,
+        "not_measurement_ready": 0,
         "publishable_and_measurable": 0,
         "publishable_not_measurable": 0,
         "not_publishable_but_measurable": 0,
@@ -1321,6 +1349,7 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
     gsc_page_ids = gsc_context["page_ids"]
     for action in visible_actions:
         publishable = _is_publishable_action(action)
+        reviewable = str(action.get("status") or "PROPOSED") == "PROPOSED"
         measurement_state = _measurement_state_for_action(
             action,
             gsc_connected=bool(gsc_context["connected"]),
@@ -1328,15 +1357,20 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
             gsc_page_ids=gsc_page_ids,
         )
         measurable = measurement_state == "measurable"
+        measurement_capability = "measurement_ready" if measurable else "not_measurement_ready"
         family = _recommendation_family(action)
         action_type = str(action.get("type") or "unknown")
         outcome = _action_business_outcome(action)
         measurement_states[measurement_state] += 1
+        if reviewable:
+            totals["reviewable"] += 1
 
         if measurable:
             totals["measurable"] += 1
+            totals["measurement_ready"] += 1
         else:
             totals["not_measurable"] += 1
+            totals[measurement_capability] += 1
 
         if publishable:
             totals["publishable"] += 1
@@ -1365,6 +1399,16 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
         "scan_scope": SCAN_SCOPE_LATEST_COMPLETED,
         "latest_completed_job_id": latest_job_id,
         "totals": totals,
+        "capabilities": {
+            "visible": totals["visible"],
+            "reviewable": totals["reviewable"],
+            "publishable": totals["publishable"],
+            "measurement_ready": totals["measurement_ready"],
+            "measurement_pending": totals["measurement_pending"],
+            "measured": totals["measured"],
+            "measurement_inconclusive": totals["measurement_inconclusive"],
+            "not_measurement_ready": totals["not_measurement_ready"],
+        },
         "gsc": {
             "connected": bool(gsc_context["connected"]),
             "synced": bool(gsc_context["synced"]),
@@ -1394,6 +1438,7 @@ def get_project_publishability_diagnostic(project_id: str, *, db: Database | Non
         "interpretation": [
             "Publishable means SmartGEO can safely prepare or execute the change through the current write policy.",
             "Measurable means Search Console has page-level data; missing data should not be treated as a publish blocker.",
+            "Measurement ready, pending, measured and inconclusive are tracked separately from publishability.",
             "Do not relax safety gates from this report alone; fix the dominant reason codes one by one.",
         ],
     }
@@ -1436,7 +1481,7 @@ def _build_product_schema_diagnostic(
             offer_preview_available += 1
         if preview.get("offer_fields_partial") is True or ((has_price or has_currency or has_availability) and not (has_price and has_currency)):
             offer_preview_partial += 1
-        if has_price and has_currency and has_availability:
+        if preview.get("offer_preview_full") is True or (has_price and has_currency and has_availability):
             offer_preview_full += 1
         if preview.get("schema_write_ready") is True:
             schema_write_ready += 1
@@ -1494,6 +1539,7 @@ def _build_product_schema_diagnostic(
         "interpretation": [
             "This report groups Product schema recommendations by review state without publishing schema changes.",
             "Offer preview available means price and currency are present in the preview; publishing is still disabled.",
+            "Full Offer preview means verified price, currency and availability are present; it still does not mean ready to publish.",
             "Excluded fields are intentionally left out unless trusted product facts exist.",
         ],
     }

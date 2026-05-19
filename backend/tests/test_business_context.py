@@ -375,6 +375,7 @@ def test_product_schema_quality_never_invents_hidden_product_data():
     assert preview["schema_write_ready"] is False
     assert preview["write_path_available"] is False
     assert preview["offer_preview_available"] is False
+    assert preview["offer_preview_full"] is False
     assert {"field": "AggregateRating", "reason": "Ratings are never inferred without trusted review data."} in preview["excluded_fields"]
     assert {"field": "Review", "reason": "Reviews are never inferred without trusted review data."} in preview["excluded_fields"]
     assert {"field": "Product.gtin", "reason": "GTIN is never inferred without a verified product identifier."} in preview["excluded_fields"]
@@ -408,6 +409,7 @@ def test_product_schema_quality_uses_trusted_offer_facts_for_preview():
     assert preview["schema_write_ready"] is False
     assert preview["write_path_available"] is False
     assert preview["offer_preview_available"] is True
+    assert preview["offer_preview_full"] is True
     assert preview["offer_fields_verified"] is True
     assert "missing_visible_price" not in preview["blockers"]
     assert "missing_visible_currency" not in preview["blockers"]
@@ -449,6 +451,7 @@ def test_product_schema_quality_excludes_low_confidence_commercial_facts():
     preview = schema_action["payload"]["schema_preview"]
     serialized_jsonld = str(preview["jsonld"])
     assert preview["offer_preview_available"] is False
+    assert preview["offer_preview_full"] is False
     assert "1299.900" not in serialized_jsonld
     assert "Lenovo" not in serialized_jsonld
     assert "X1-CARBON-11" not in serialized_jsonld

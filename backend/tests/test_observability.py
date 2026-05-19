@@ -925,7 +925,7 @@ def test_publishability_diagnostic_separates_publishable_from_measurable(test_en
     assert report["totals"]["not_publishable_not_measurable"] == 1
     assert {"key": "measurable", "count": 1} in report["gsc"]["measurement_state_counts"]
     assert {"key": "no_search_console_data_for_page", "count": 2} in report["gsc"]["measurement_state_counts"]
-    assert report["publishability_gap"]["top_reasons"][0]["code"] == "product_schema_review_required"
+    assert report["publishability_gap"]["top_reasons"][0]["code"] == "schema_preview_only"
     serialized = str(report).lower()
     assert "sc-domain" not in serialized
     assert "example.test" not in serialized
@@ -1186,9 +1186,10 @@ def test_product_schema_diagnostic_groups_review_states_without_urls(test_env):
                         "preview_only": True,
                         "schema_write_ready": False,
                         "offer_preview_available": True,
+                        "offer_preview_full": True,
                         "blockers": [],
-                        "jsonld": {"@type": "Product", "offers": {"price": "1299.900", "priceCurrency": "TND"}},
-                        "included_fields": ["Offer.price", "Offer.priceCurrency"],
+                        "jsonld": {"@type": "Product", "offers": {"price": "1299.900", "priceCurrency": "TND", "availability": "https://schema.org/InStock"}},
+                        "included_fields": ["Offer.price", "Offer.priceCurrency", "Offer.availability"],
                         "excluded_fields": [{"field": "AggregateRating", "reason": "Ratings are never inferred."}],
                     },
                 },
@@ -1223,6 +1224,7 @@ def test_product_schema_diagnostic_groups_review_states_without_urls(test_env):
     assert report["totals"]["actions"] == 3
     assert report["totals"]["previews_with_jsonld"] == 3
     assert report["totals"]["offer_preview_available"] == 1
+    assert report["totals"]["offer_preview_full"] == 1
     assert report["totals"]["schema_write_ready"] == 0
     assert report["totals"]["publishable"] == 0
     assert {"key": "needs_verified_product_data", "label": "Needs verified product data", "count": 1} in report["states"]
@@ -1234,10 +1236,13 @@ def test_product_schema_diagnostic_groups_review_states_without_urls(test_env):
     } in report["states"]
     assert any(item["key"] == "missing_visible_price" and item["label"] == "Price is not verified" for item in report["top_reasons"])
     assert {"key": "Offer.price", "count": 1} in report["included_fields"]
+    assert {"key": "Offer.availability", "count": 1} in report["included_fields"]
     assert {"key": "Offer.price", "count": 1} in report["excluded_fields"]
     assert report["field_coverage"]["price"] == 1
     assert report["field_coverage"]["price_currency"] == 1
+    assert report["field_coverage"]["availability"] == 1
     assert report["field_coverage"]["rating_review_excluded"] == 1
+    assert any("Full Offer preview" in item for item in report["interpretation"])
     serialized = str(report).lower()
     assert "https://" not in serialized
     assert "shop.test" not in serialized
@@ -1316,7 +1321,13 @@ def test_publishability_diagnostic_uses_schema_preview_over_legacy_missing_field
 
     report = get_project_publishability_diagnostic(project_id, db=db)
 
-    assert report["publishability_gap"]["top_reasons"][0]["code"] == "product_schema_review_required"
+    assert report["publishability_gap"]["top_reasons"][0]["code"] == "schema_write_path_disabled"
+    assert report["capabilities"]["visible"] == 1
+    assert report["capabilities"]["reviewable"] == 1
+    assert report["capabilities"]["publishable"] == 0
+    assert report["capabilities"]["not_measurement_ready"] == 1
+    assert report["product_schema"]["totals"]["schema_write_ready"] == 0
+    assert report["product_schema"]["totals"]["publishable"] == 0
 
 
 def test_publishability_diagnostic_uses_verified_cms_offer_facts(test_env):
@@ -1369,7 +1380,7 @@ def test_publishability_diagnostic_uses_verified_cms_offer_facts(test_env):
 
     report = get_project_publishability_diagnostic(project_id, db=db)
 
-    assert report["publishability_gap"]["top_reasons"][0]["code"] == "product_schema_review_required"
+    assert report["publishability_gap"]["top_reasons"][0]["code"] == "schema_write_path_disabled"
 
 
 def test_observability_funnel_uses_latest_completed_scan_scope(test_env):

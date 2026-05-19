@@ -124,6 +124,9 @@ def build_product_jsonld_preview(*, features: dict[str, Any]) -> dict[str, Any]:
 
     review_state = "ready_for_schema_review" if not blockers else "needs_verified_product_data"
     offer_preview_available = bool(price and currency)
+    # Full means the preview has the core Offer fields we can verify today.
+    # It never means Product Schema can be written or published.
+    offer_preview_full = bool(price and currency and availability)
     offer_fields_partial = bool((price or currency or availability) and not offer_preview_available)
 
     return {
@@ -133,6 +136,7 @@ def build_product_jsonld_preview(*, features: dict[str, Any]) -> dict[str, Any]:
         "write_path_available": False,
         "schema_write_ready": False,
         "offer_preview_available": offer_preview_available,
+        "offer_preview_full": offer_preview_full,
         "offer_fields_verified": offer_preview_available,
         "offer_fields_partial": offer_fields_partial,
         "blockers": blockers,
