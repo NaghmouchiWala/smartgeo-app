@@ -46,6 +46,7 @@ ALLOWED_EASES = {"EASY", "MEDIUM", "HARD"}
 PRIORITIZED_SORT_FIELDS = {"priority_score", "business_value_score", "updated_at", "clicks"}
 PRIORITIZED_SORT_DIRECTIONS = {"asc", "desc"}
 PRIORITIZED_SCAN_SCOPES = {SCAN_SCOPE_LATEST_COMPLETED, SCAN_SCOPE_ALL_CURRENT}
+_LATEST_COMPLETED_EXCLUDED_SOURCES = {"post_apply_recrawl"}
 _PRIORITY_SCORE_WINDOW_MULTIPLIER = 4
 _PRIORITY_SCORE_WINDOW_MIN = 200
 _PRIORITY_SCORE_WINDOW_MAX = 1000
@@ -2142,6 +2143,10 @@ def _resolve_latest_completed_job(
                 "project_id": project_id,
                 "status": "DONE",
                 "stats.actions_created": {"$gt": 0},
+                "$or": [
+                    {"source": {"$exists": False}},
+                    {"source": {"$nin": list(_LATEST_COMPLETED_EXCLUDED_SOURCES)}},
+                ],
             },
             {
                 "finished_at": 1,

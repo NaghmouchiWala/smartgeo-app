@@ -16,6 +16,7 @@ from app.services.actions import (
     STATUS_APPROVED,
     STATUS_PROPOSED,
     STATUS_REJECTED,
+    _build_scan_scope_filter,
     enrich_actions_with_write_policy,
     list_actions_with_priority,
 )
@@ -659,26 +660,12 @@ def _latest_completed_scan_action_match(
     project_id: str,
     db: Optional[Database] = None,
 ) -> dict[str, Any]:
-    try:
-        latest_job = _crawl_jobs_col(db).find_one(
-            {
-                "project_id": project_id,
-                "status": "DONE",
-                "stats.actions_created": {"$gt": 0},
-            },
-            {"finished_at": 1, "updated_at": 1},
-            sort=[("finished_at", -1), ("updated_at", -1)],
-        )
-    except Exception:
-        logger.warning("latest_completed_scan_lookup_failed project_id=%s", project_id, exc_info=True)
-        return {"project_id": project_id}
-    if latest_job is None:
-        return {"project_id": project_id}
-    return {
-        "project_id": project_id,
-        "source_job_id": str(latest_job["_id"]),
-        "superseded_by_job_id": {"$exists": False},
-    }
+    action_scope, _latest_job = _build_scan_scope_filter(
+        project_id=project_id,
+        scan_scope=SCAN_SCOPE_LATEST_COMPLETED,
+        db=db,
+    )
+    return {"project_id": project_id, **action_scope}
 
 
 def _aggregate_weekly_gsc_history(

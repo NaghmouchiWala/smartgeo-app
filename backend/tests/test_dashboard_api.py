@@ -216,6 +216,7 @@ def test_sidebar_counts_use_latest_completed_scan_actions(client):
     db = get_db()
     old_job_id = ObjectId()
     latest_job_id = ObjectId()
+    post_apply_job_id = ObjectId()
     now = datetime.now(timezone.utc)
     db["crawl_jobs"].insert_many(
         [
@@ -223,6 +224,7 @@ def test_sidebar_counts_use_latest_completed_scan_actions(client):
                 "_id": old_job_id,
                 "project_id": project_id,
                 "status": "DONE",
+                "source": "site_scan",
                 "stats": {"actions_created": 2},
                 "finished_at": now - timedelta(days=1),
                 "updated_at": now - timedelta(days=1),
@@ -231,9 +233,19 @@ def test_sidebar_counts_use_latest_completed_scan_actions(client):
                 "_id": latest_job_id,
                 "project_id": project_id,
                 "status": "DONE",
+                "source": "site_scan",
                 "stats": {"actions_created": 1},
                 "finished_at": now,
                 "updated_at": now,
+            },
+            {
+                "_id": post_apply_job_id,
+                "project_id": project_id,
+                "status": "DONE",
+                "source": "post_apply_recrawl",
+                "stats": {"actions_created": 5},
+                "finished_at": now + timedelta(minutes=5),
+                "updated_at": now + timedelta(minutes=5),
             },
         ]
     )
@@ -260,6 +272,17 @@ def test_sidebar_counts_use_latest_completed_scan_actions(client):
                 "source_job_id": str(latest_job_id),
                 "created_at": now,
                 "updated_at": now,
+            },
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "page_id": str(ObjectId()),
+                "url": "https://counts.example/post-apply",
+                "type": "UPDATE_TITLE",
+                "status": "PROPOSED",
+                "source_job_id": str(post_apply_job_id),
+                "created_at": now + timedelta(minutes=5),
+                "updated_at": now + timedelta(minutes=5),
             },
         ]
     )

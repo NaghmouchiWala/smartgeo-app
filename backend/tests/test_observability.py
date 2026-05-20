@@ -1462,8 +1462,10 @@ def test_observability_funnel_uses_latest_completed_scan_scope(test_env):
     project_id = str(ObjectId())
     old_job_id = str(ObjectId())
     latest_job_id = str(ObjectId())
+    post_apply_job_id = str(ObjectId())
     old_page_id = str(ObjectId())
     latest_page_id = str(ObjectId())
+    post_apply_page_id = str(ObjectId())
     superseded_page_id = str(ObjectId())
     db.crawl_jobs.insert_many(
         [
@@ -1471,6 +1473,7 @@ def test_observability_funnel_uses_latest_completed_scan_scope(test_env):
                 "_id": ObjectId(old_job_id),
                 "project_id": project_id,
                 "status": "DONE",
+                "source": "site_scan",
                 "finished_at": datetime(2026, 5, 1, tzinfo=timezone.utc),
                 "stats": {"actions_created": 1},
             },
@@ -1478,8 +1481,17 @@ def test_observability_funnel_uses_latest_completed_scan_scope(test_env):
                 "_id": ObjectId(latest_job_id),
                 "project_id": project_id,
                 "status": "DONE",
+                "source": "site_scan",
                 "finished_at": datetime(2026, 5, 2, tzinfo=timezone.utc),
                 "stats": {"actions_created": 2},
+            },
+            {
+                "_id": ObjectId(post_apply_job_id),
+                "project_id": project_id,
+                "status": "DONE",
+                "source": "post_apply_recrawl",
+                "finished_at": datetime(2026, 5, 3, tzinfo=timezone.utc),
+                "stats": {"actions_created": 1},
             },
         ]
     )
@@ -1507,6 +1519,14 @@ def test_observability_funnel_uses_latest_completed_scan_scope(test_env):
                 "source_job_id": latest_job_id,
                 "superseded_by_job_id": str(ObjectId()),
                 "type": "ADD_ALT_TEXT",
+                "status": "PROPOSED",
+                "quality_gate": {"visible": True, "publish_eligible": True},
+            },
+            {
+                "project_id": project_id,
+                "page_id": post_apply_page_id,
+                "source_job_id": post_apply_job_id,
+                "type": "UPDATE_META_DESCRIPTION",
                 "status": "PROPOSED",
                 "quality_gate": {"visible": True, "publish_eligible": True},
             },

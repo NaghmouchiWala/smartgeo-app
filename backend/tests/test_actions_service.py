@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
+from bson import ObjectId
+
 from app.services.actions import (
     _PRIORITY_SCORE_WINDOW_MAX,
     _action_group_key,
     _build_prioritized_query,
     _business_outcome_group_expression,
+    _resolve_latest_completed_job,
     _merge_business_outcome_filter,
     _merge_template_group_filter,
     _preserve_stored_business_baseline,
@@ -15,6 +20,7 @@ from app.services.actions import (
     list_actions_with_priority,
     suppress_source_job_content_actions_for_crawl_blocker,
 )
+from app.services.mongo import get_db
 
 
 def test_preserve_stored_business_baseline_keeps_creation_snapshot():
@@ -66,6 +72,42 @@ def test_preserve_stored_business_baseline_refreshes_when_business_identity_chan
 
     assert merged is not None
     assert merged["baseline"] == refreshed["baseline"]
+
+
+def test_latest_completed_scan_ignores_post_apply_recrawl(test_env):
+    db = get_db()
+    project_id = str(ObjectId())
+    full_scan_id = ObjectId()
+    post_apply_scan_id = ObjectId()
+    db["crawl_jobs"].insert_many(
+        [
+            {
+                "_id": full_scan_id,
+                "project_id": project_id,
+                "status": "DONE",
+                "source": "site_scan",
+                "stats": {"actions_created": 500},
+                "finished_at": datetime(2026, 5, 1, 10, 0, tzinfo=timezone.utc),
+                "updated_at": datetime(2026, 5, 1, 10, 0, tzinfo=timezone.utc),
+                "config": {"max_urls_total": 500, "max_depth": 3},
+            },
+            {
+                "_id": post_apply_scan_id,
+                "project_id": project_id,
+                "status": "DONE",
+                "source": "post_apply_recrawl",
+                "stats": {"actions_created": 27},
+                "finished_at": datetime(2026, 5, 2, 10, 0, tzinfo=timezone.utc),
+                "updated_at": datetime(2026, 5, 2, 10, 0, tzinfo=timezone.utc),
+                "config": {"max_urls_total": 1, "max_depth": 1},
+            },
+        ]
+    )
+
+    latest = _resolve_latest_completed_job(project_id=project_id, db=db)
+
+    assert latest is not None
+    assert latest["id"] == str(full_scan_id)
 
 
 def test_business_outcome_grouping_uses_business_context_as_source_of_truth():
