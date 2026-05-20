@@ -311,10 +311,11 @@ Current:
 - FAQ rendering and matching JSON-LD on supported WordPress resources
 - SEO-only meta description reads/writes for supported Yoast and Rank Math resources
 - WooCommerce product meta descriptions use Companion as the safe write target; SmartGEO must not write them into visible product descriptions
+- WooCommerce category meta descriptions require Yoast SEO plus Companion `0.3.2+`; older Companion versions can store taxonomy SEO fields but are not accepted for Apply V0 because public category rendering was not verified. Rank Math category publishing remains review-only until its public rendering path is tested.
 
 Next:
 
-- install and re-check Companion on Tdiscount, then rerun Apply V0 readiness for `UPDATE_META_DESCRIPTION`
+- install and re-check Companion `0.3.2+` on Tdiscount, verify one controlled category meta description appears in public HTML, then rerun Apply V0 readiness for `UPDATE_META_DESCRIPTION`
 - keep Product Schema, alt text media resolution, internal linking and broader GEO actions on their own review/write-path tracks
 - validate on Gutenberg, classic editor and product pages
 - decide whether future advanced WordPress actions should move into Companion

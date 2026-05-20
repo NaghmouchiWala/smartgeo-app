@@ -2,7 +2,7 @@
 /**
  * Plugin Name: SmartGEO Companion
  * Description: Companion plugin for SmartGEO. Supports approved FAQ blocks and SEO-only meta description fields for supported WordPress SEO plugins.
- * Version: 0.3.1
+ * Version: 0.3.2
  * Author: SmartGEO
  * License: GPL-2.0-or-later
  * Text Domain: smartgeo-companion
@@ -13,7 +13,7 @@ if (!defined('ABSPATH')) {
 }
 
 final class SmartGEO_Companion {
-    const VERSION = '0.3.1';
+    const VERSION = '0.3.2';
     const NAMESPACE = 'smartgeo/v1';
     const FAQ_ENABLED_META = '_seo_opt_faq_enabled';
     const FAQ_DATA_META = '_seo_opt_faq_data';
@@ -25,6 +25,9 @@ final class SmartGEO_Companion {
         add_action('rest_api_init', array(__CLASS__, 'register_routes'));
         add_filter('the_content', array(__CLASS__, 'render_faq_block'), 50);
         add_action('wp_footer', array(__CLASS__, 'render_faq_jsonld'), 100);
+        add_filter('wpseo_metadesc', array(__CLASS__, 'filter_yoast_taxonomy_meta_description'), 20);
+        add_filter('wpseo_opengraph_desc', array(__CLASS__, 'filter_yoast_taxonomy_meta_description'), 20);
+        add_filter('wpseo_twitter_description', array(__CLASS__, 'filter_yoast_taxonomy_meta_description'), 20);
     }
 
     public static function capabilities() {
@@ -460,10 +463,12 @@ final class SmartGEO_Companion {
                     );
                 }
                 WPSEO_Taxonomy_Meta::set_value($resource_id, $resource_type, 'desc', $value);
+                self::clear_taxonomy_seo_cache($resource_id, $resource_type);
                 return true;
             }
             if ($provider === 'rankmath') {
                 update_term_meta($resource_id, 'rank_math_description', $value);
+                self::clear_taxonomy_seo_cache($resource_id, $resource_type);
                 return true;
             }
             return new WP_Error(
@@ -475,6 +480,49 @@ final class SmartGEO_Companion {
 
         update_post_meta($resource_id, $keys['description'], $value);
         return true;
+    }
+
+    public static function filter_yoast_taxonomy_meta_description($description) {
+        if (is_admin() || !is_tax('product_cat')) {
+            return $description;
+        }
+        $term = get_queried_object();
+        if (!$term || !isset($term->term_id)) {
+            return $description;
+        }
+        $stored = self::get_taxonomy_seo_value((int) $term->term_id, 'product_cat', 'yoast', 'description');
+        $stored = trim(wp_strip_all_tags((string) $stored));
+        if ($stored === '') {
+            return $description;
+        }
+        return $stored;
+    }
+
+    private static function clear_taxonomy_seo_cache($term_id, $taxonomy) {
+        clean_term_cache((int) $term_id, (string) $taxonomy);
+
+        if (function_exists('wp_cache_flush_group')) {
+            wp_cache_flush_group('terms');
+        }
+
+        if (function_exists('rocket_clean_term')) {
+            $reflection = new ReflectionFunction('rocket_clean_term');
+            if ($reflection->getNumberOfParameters() >= 2) {
+                rocket_clean_term((int) $term_id, (string) $taxonomy);
+            } else {
+                rocket_clean_term((int) $term_id);
+            }
+        } elseif (function_exists('rocket_clean_domain')) {
+            rocket_clean_domain();
+        }
+
+        if (function_exists('w3tc_flush_all')) {
+            w3tc_flush_all();
+        }
+
+        if (function_exists('wp_cache_clear_cache')) {
+            wp_cache_clear_cache();
+        }
     }
 
     private static function sanitize_source($source) {

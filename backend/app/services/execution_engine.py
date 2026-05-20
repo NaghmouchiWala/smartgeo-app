@@ -15,7 +15,6 @@ from app.services.actions import STATUS_APPROVED
 from app.services.apply_v0 import (
     APPLY_V0_MAX_DRY_RUN_BATCH,
     APPLY_V0_SUPPORTED_ACTION_TYPES,
-    APPLY_V0_TAXONOMY_META_BLOCK_REASON,
     strong_apply_v0_alt_suggestion,
     strong_apply_v0_text_suggestion,
     validate_apply_v0_dry_run_approval,
@@ -25,6 +24,7 @@ from app.services.auth import get_user_by_id
 from app.services.cms_companion import (
     WORDPRESS_COMPANION_FAQ_CAPABILITIES,
     is_wordpress_companion_seo_compatible,
+    is_wordpress_companion_taxonomy_seo_compatible,
 )
 from app.services.cms_connections import get_cms_mapping_by_page
 from app.services.cms_write_policy import MANUAL_REVIEW, resolve_action_write_policy
@@ -453,6 +453,17 @@ class ExecutionEngine:
         )
         return None if compatible else detail or "SmartGEO Companion SEO support is unavailable on this site"
 
+    def _taxonomy_seo_companion_support_error(self) -> str | None:
+        if self.cms_type != "wordpress":
+            return "Category SEO execution is only supported for WordPress sites"
+        if not _supports_companion_seo_execution(self.cms_client):
+            return "SmartGEO Companion SEO endpoints are not available on this site"
+        compatible, detail = is_wordpress_companion_taxonomy_seo_compatible(
+            version=str(self.cms_connection.get("companion_version") or "").strip() or None,
+            capabilities=list(self.cms_connection.get("companion_capabilities") or []),
+        )
+        return None if compatible else detail or "SmartGEO Companion category SEO support is unavailable on this site"
+
     def _resolve_write_policy(self, action: dict[str, Any], mapping: dict[str, Any] | None = None) -> dict[str, Any]:
         resource_type = str((mapping or {}).get("cms_resource_type") or action.get("cms_resource_type") or "page")
         policy = resolve_action_write_policy(
@@ -463,7 +474,11 @@ class ExecutionEngine:
             cms_client=self.cms_client,
         )
         if policy.get("write_target", "").startswith("companion_seo"):
-            support_error = self._seo_companion_support_error()
+            support_error = (
+                self._taxonomy_seo_companion_support_error()
+                if resource_type == "product_cat"
+                else self._seo_companion_support_error()
+            )
             if support_error:
                 policy = dict(policy)
                 policy["mode"] = MANUAL_REVIEW
@@ -1218,19 +1233,6 @@ class ExecutionEngine:
                     )
                     continue
 
-                resource_type = str(mapping.get("cms_resource_type") or "page")
-                if action_type == "UPDATE_META_DESCRIPTION" and resource_type == "product_cat":
-                    results.append(
-                        {
-                            "action_id": str(action["id"]),
-                            "status": STATUS_SKIPPED_UNSUPPORTED,
-                            "field": field or "",
-                            "error": "Category meta descriptions need public-page verification before controlled publishing.",
-                            "block_reason": APPLY_V0_TAXONOMY_META_BLOCK_REASON,
-                        }
-                    )
-                    continue
-
                 policy = self._resolve_write_policy(action, mapping)
                 if policy.get("mode") == MANUAL_REVIEW or not bool(policy.get("safe")):
                     results.append(
@@ -1628,19 +1630,6 @@ class ExecutionEngine:
 
             resource_type = str(mapping.get("cms_resource_type") or "page")
             resource_id = str(mapping.get("cms_resource_id") or "")
-            if resource_type == "product_cat":
-                results.append(
-                    {
-                        "action_id": action_id_str,
-                        "status": STATUS_SKIPPED_UNSUPPORTED,
-                        "error": "Category meta descriptions need public-page verification before controlled publishing.",
-                        "block_reason": APPLY_V0_TAXONOMY_META_BLOCK_REASON,
-                        "mode": policy.get("mode"),
-                        "write_target": policy.get("write_target"),
-                        "provider": policy.get("provider"),
-                    }
-                )
-                continue
 
             try:
                 current_value, before_remote = await self._read_companion_seo_value(

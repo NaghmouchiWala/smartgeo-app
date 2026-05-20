@@ -195,7 +195,14 @@ def _insert_mapping(*, project_id: str, page_id: str, resource_type: str = "page
     )
 
 
-def _insert_wordpress_connection(*, project_id: str, user_id: str | None = None) -> None:
+def _insert_wordpress_connection(
+    *,
+    project_id: str,
+    user_id: str | None = None,
+    companion_version: str = "0.2.1",
+    companion_capabilities: list[str] | None = None,
+    seo_provider: str = "yoast",
+) -> None:
     now = datetime.now(timezone.utc)
     db = get_db()
     db["cms_connections"].insert_one(
@@ -205,11 +212,12 @@ def _insert_wordpress_connection(*, project_id: str, user_id: str | None = None)
             "user_id": user_id or str(ObjectId()),
             "cms_type": "wordpress",
             "status": "CONNECTED",
-            "seo_provider": "yoast",
+            "seo_provider": seo_provider,
             "companion_installed": True,
             "companion_compatible": True,
-            "companion_version": "0.2.1",
-            "companion_capabilities": ["companion_seo_read", "companion_meta_description_write"],
+            "companion_version": companion_version,
+            "companion_capabilities": companion_capabilities
+            or ["companion_seo_read", "companion_meta_description_write"],
             "created_at": now,
             "updated_at": now,
         }
@@ -254,6 +262,7 @@ def _build_engine(
     cms_client: _FakeCmsClient,
     companion_installed: bool = False,
     companion_compatible: bool = False,
+    companion_version: str | None = None,
     companion_capabilities: list[str] | None = None,
     seo_provider: str = "unknown",
 ) -> ExecutionEngine:
@@ -265,7 +274,7 @@ def _build_engine(
         cms_connection={
             "companion_installed": companion_installed,
             "companion_compatible": companion_compatible,
-            "companion_version": "0.2.1" if companion_installed else None,
+            "companion_version": (companion_version or "0.2.1") if companion_installed else None,
             "companion_capabilities": companion_capabilities or [],
             "seo_provider": seo_provider,
         },
@@ -1416,8 +1425,131 @@ def test_apply_v0_dry_run_approval_rejects_product_category_until_public_verific
     assert payload["results"][0]["reason"] == APPLY_V0_TAXONOMY_META_BLOCK_REASON
 
 
+def test_apply_v0_dry_run_approval_allows_verified_product_category_companion():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="UPDATE_META_DESCRIPTION",
+        status="PROPOSED",
+        proposed="Explorez cette categorie chez Tdiscount avec une selection claire de produits et conseils utiles.",
+    )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product_cat", resource_id="204")
+    _insert_wordpress_connection(
+        project_id=project_id,
+        companion_version="0.3.2",
+        companion_capabilities=[
+            "companion_seo_read",
+            "companion_meta_description_write",
+            "companion_taxonomy_sync",
+            "companion_taxonomy_meta_description_write",
+        ],
+    )
+
+    payload = approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=str(ObjectId()),
+        db=get_db(),
+    )
+
+    assert payload["approved"] == 1
+    assert payload["results"][0]["status"] == "APPROVED_FOR_DRY_RUN"
+
+
+def test_apply_v0_dry_run_approval_keeps_rankmath_product_category_review_only():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="UPDATE_META_DESCRIPTION",
+        status="PROPOSED",
+        proposed="Explorez cette categorie chez Tdiscount avec une selection claire de produits et conseils utiles.",
+    )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product_cat", resource_id="204")
+    _insert_wordpress_connection(
+        project_id=project_id,
+        seo_provider="rankmath",
+        companion_version="0.3.2",
+        companion_capabilities=[
+            "companion_seo_read",
+            "companion_meta_description_write",
+            "companion_taxonomy_sync",
+            "companion_taxonomy_meta_description_write",
+        ],
+    )
+
+    payload = approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=str(ObjectId()),
+        db=get_db(),
+    )
+
+    assert payload["approved"] == 0
+    assert payload["results"][0]["reason"] == APPLY_V0_TAXONOMY_META_BLOCK_REASON
+
+
 @pytest.mark.anyio
 async def test_apply_v0_dry_run_blocks_stale_product_category_approval():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    user_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="UPDATE_META_DESCRIPTION",
+        status="PROPOSED",
+        proposed="Explorez cette categorie chez Tdiscount avec une selection claire de produits et conseils utiles.",
+        needs_reaudit=True,
+    )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product_cat", resource_id="204")
+    db = get_db()
+    action = db["actions"].find_one({"_id": ObjectId(action_id)})
+    db[COLLECTION_APPLY_V0_APPROVALS].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "action_id": action_id,
+            "purpose": "dry_run",
+            "status": "APPROVED_FOR_DRY_RUN",
+            "user_id": user_id,
+            "approved_by": user_id,
+            "approved_at": datetime.now(timezone.utc),
+            "action_fingerprint": compute_apply_v0_action_fingerprint(action),
+            "target_fingerprints": [],
+            "approval_scope": "dry_run_only",
+            "batch_limit": 3,
+            "created_at": datetime.now(timezone.utc),
+            "updated_at": datetime.now(timezone.utc),
+        }
+    )
+
+    engine = _build_engine(
+        project_id=project_id,
+        user_id=user_id,
+        cms_client=_FakeCmsClient(),
+        companion_installed=True,
+        companion_compatible=True,
+        companion_version="0.3.2",
+        companion_capabilities=[
+            "companion_seo_read",
+            "companion_meta_description_write",
+            "companion_taxonomy_sync",
+            "companion_taxonomy_meta_description_write",
+        ],
+        seo_provider="yoast",
+    )
+    payload = await engine.dry_run_apply_v0([action_id])
+
+    assert payload["results"][0]["status"] == STATUS_SKIPPED_UNSUPPORTED
+    assert payload["results"][0]["block_reason"] == "stale_data"
+
+
+@pytest.mark.anyio
+async def test_apply_v0_dry_run_previews_product_category_with_verified_companion():
     project_id = str(ObjectId())
     page_id = str(ObjectId())
     user_id = str(ObjectId())
@@ -1450,11 +1582,32 @@ async def test_apply_v0_dry_run_blocks_stale_product_category_approval():
         }
     )
 
-    engine = _build_engine(project_id=project_id, user_id=user_id, cms_client=_FakeCmsClient())
+    cms_client = _FakeCmsClient()
+    cms_client.companion_seo_state[("product_cat", "204")] = {
+        "seo_title": "",
+        "meta_description": "",
+        "updated_at": "2026-02-01T09:00:00+00:00",
+    }
+    engine = _build_engine(
+        project_id=project_id,
+        user_id=user_id,
+        cms_client=cms_client,
+        companion_installed=True,
+        companion_compatible=True,
+        companion_version="0.3.2",
+        companion_capabilities=[
+            "companion_seo_read",
+            "companion_meta_description_write",
+            "companion_taxonomy_sync",
+            "companion_taxonomy_meta_description_write",
+        ],
+        seo_provider="yoast",
+    )
+
     payload = await engine.dry_run_apply_v0([action_id])
 
-    assert payload["results"][0]["status"] == STATUS_SKIPPED_UNSUPPORTED
-    assert payload["results"][0]["block_reason"] == APPLY_V0_TAXONOMY_META_BLOCK_REASON
+    assert payload["results"][0]["status"] == STATUS_DRY_RUN_OK
+    assert payload["results"][0]["write_target"] == "companion_seo_meta_description"
 
 
 def test_apply_v0_dry_run_approval_rejects_product_schema():

@@ -18,6 +18,7 @@ from app.services.apply_v0 import (
     strong_apply_v0_text_suggestion,
 )
 from app.services.cms_connections import get_cms_connection
+from app.services.cms_companion import is_wordpress_companion_taxonomy_seo_compatible
 from app.services.cms_write_policy import resolve_action_write_policy
 from app.services.mongo import get_db
 from app.services.utils import parse_datetime_optional, utc_now, validate_object_id
@@ -711,6 +712,17 @@ def _apply_v0_reason_group(reason: str | None) -> str:
     if code == APPLY_V0_TAXONOMY_META_BLOCK_REASON:
         return "public_verification"
     return "outside_v0_scope"
+
+
+def _category_meta_public_result_supported(cms_connection: dict[str, Any] | None) -> bool:
+    provider = str((cms_connection or {}).get("seo_provider") or "").strip().lower()
+    if provider != "yoast":
+        return False
+    ready, _ = is_wordpress_companion_taxonomy_seo_compatible(
+        version=str((cms_connection or {}).get("companion_version") or "").strip() or None,
+        capabilities=list((cms_connection or {}).get("companion_capabilities") or []),
+    )
+    return ready
 
 
 def _normalized_block_reason(reason: Any) -> str:
@@ -1687,7 +1699,7 @@ def _apply_v0_meta_description_path_summary(
         else:
             draft_quality["needs_better_draft"] += 1
 
-        if resource_type == "product_cat":
+        if resource_type == "product_cat" and not _category_meta_public_result_supported(cms_connection):
             totals["needs_public_verification"] += 1
         elif bool(policy.get("safe")):
             totals["safe_write_target"] += 1
@@ -1755,6 +1767,7 @@ def _apply_v0_block_reason(
     mapping: dict[str, Any] | None,
     policy: dict[str, Any] | None,
     cms_connected: bool,
+    cms_connection: dict[str, Any],
 ) -> str | None:
     action_type = str(action.get("type") or "")
     quality_gate = action.get("quality_gate") if isinstance(action.get("quality_gate"), dict) else {}
@@ -1784,6 +1797,7 @@ def _apply_v0_block_reason(
     if (
         action_type == "UPDATE_META_DESCRIPTION"
         and str((mapping or {}).get("cms_resource_type") or action.get("cms_resource_type") or "") == "product_cat"
+        and not _category_meta_public_result_supported(cms_connection)
     ):
         return APPLY_V0_TAXONOMY_META_BLOCK_REASON
     if action_type in {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"}:
@@ -1895,6 +1909,7 @@ def get_project_apply_v0_candidates(
             mapping=mapping,
             policy=policy,
             cms_connected=cms_connected,
+            cms_connection=cms_connection,
         )
         if block_reason:
             excluded_reasons[block_reason] += 1

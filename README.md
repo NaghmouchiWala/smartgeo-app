@@ -233,7 +233,8 @@ Current maturity:
 - WordPress is the strongest execution path.
 - WooCommerce is handled as WordPress capability detection where applicable.
 - Shopify and PrestaShop have dedicated clients, but not every action is executable on every provider.
-- The WordPress Companion supports FAQ rendering and JSON-LD for supported WordPress resources.
+- The WordPress Companion supports FAQ rendering, JSON-LD, and SEO-only meta description fields for supported WordPress resources.
+- WooCommerce category meta description publishing currently requires Yoast SEO plus Companion `0.3.2+` so stored taxonomy SEO fields are also rendered on public category pages.
 - Several GEO content recommendations remain review/manual workflows.
 
 Do not describe SmartGEO as universal multi-CMS auto-apply. The correct positioning is controlled execution on supported CMS/action combinations.

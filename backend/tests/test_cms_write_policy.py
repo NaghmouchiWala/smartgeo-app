@@ -109,16 +109,41 @@ def test_update_meta_description_product_category_blocks_without_taxonomy_compan
     assert policy["companion_recommended"] is True
 
 
+def test_update_meta_description_product_category_requires_public_result_companion_version():
+    policy = resolve_action_write_policy(
+        action={"type": "UPDATE_META_DESCRIPTION"},
+        cms_type="wordpress",
+        resource_type="product_cat",
+        cms_connection=_base_connection(
+            seo_provider="yoast",
+            companion_installed=True,
+            companion_compatible=True,
+            companion_version="0.3.1",
+            companion_capabilities=[
+                "companion_seo_read",
+                "companion_meta_description_write",
+                "companion_taxonomy_sync",
+                "companion_taxonomy_meta_description_write",
+            ],
+        ),
+    )
+
+    assert policy["mode"] == MANUAL_REVIEW
+    assert policy["safe"] is False
+    assert policy["write_target"] == "manual_only"
+    assert policy["companion_recommended"] is True
+
+
 def test_update_meta_description_product_category_uses_companion_when_taxonomy_capability_is_available():
     policy = resolve_action_write_policy(
         action={"type": "UPDATE_META_DESCRIPTION"},
         cms_type="wordpress",
         resource_type="product_cat",
         cms_connection=_base_connection(
-            seo_provider="rankmath",
+            seo_provider="yoast",
             companion_installed=True,
             companion_compatible=True,
-            companion_version="0.3.0",
+            companion_version="0.3.2",
             companion_capabilities=[
                 "companion_seo_read",
                 "companion_meta_description_write",
@@ -132,6 +157,31 @@ def test_update_meta_description_product_category_uses_companion_when_taxonomy_c
     assert policy["safe"] is True
     assert policy["write_target"] == "companion_seo_meta_description"
     assert policy["applies_to_visible_content"] is False
+
+
+def test_update_meta_description_product_category_keeps_rankmath_review_only_until_public_rendering_is_verified():
+    policy = resolve_action_write_policy(
+        action={"type": "UPDATE_META_DESCRIPTION"},
+        cms_type="wordpress",
+        resource_type="product_cat",
+        cms_connection=_base_connection(
+            seo_provider="rankmath",
+            companion_installed=True,
+            companion_compatible=True,
+            companion_version="0.3.2",
+            companion_capabilities=[
+                "companion_seo_read",
+                "companion_meta_description_write",
+                "companion_taxonomy_sync",
+                "companion_taxonomy_meta_description_write",
+            ],
+        ),
+    )
+
+    assert policy["mode"] == MANUAL_REVIEW
+    assert policy["safe"] is False
+    assert policy["write_target"] == "manual_only"
+    assert "public rendering is verified" in policy["warning"]
 
 
 def test_update_meta_description_page_keeps_existing_safe_wordpress_chain():

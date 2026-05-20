@@ -8,6 +8,7 @@ from typing import Any
 from pymongo.database import Database
 
 from app.services.cms_connections import get_cms_connection
+from app.services.cms_companion import is_wordpress_companion_taxonomy_seo_compatible
 from app.services.cms_write_policy import resolve_action_write_policy
 from app.services.mongo import get_db
 from app.services.utils import stable_json, validate_object_id
@@ -348,7 +349,13 @@ def _apply_v0_write_policy_block_reason(
         cms_type = str(cms_connection.get("cms_type") or mapping.get("cms_type") or "wordpress")
         resource_type = str(mapping.get("cms_resource_type") or action.get("cms_resource_type") or "page")
         if resource_type == "product_cat":
-            return APPLY_V0_TAXONOMY_META_BLOCK_REASON
+            seo_provider = str(cms_connection.get("seo_provider") or "").strip().lower()
+            ready, _ = is_wordpress_companion_taxonomy_seo_compatible(
+                version=str(cms_connection.get("companion_version") or "").strip() or None,
+                capabilities=list(cms_connection.get("companion_capabilities") or []),
+            )
+            if not ready or seo_provider != "yoast":
+                return APPLY_V0_TAXONOMY_META_BLOCK_REASON
         policy = resolve_action_write_policy(
             action=action,
             cms_type=cms_type,

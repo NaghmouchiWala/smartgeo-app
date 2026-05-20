@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.services.cms_companion import is_wordpress_companion_seo_compatible
+from app.services.cms_companion import (
+    is_wordpress_companion_seo_compatible,
+    is_wordpress_companion_taxonomy_seo_compatible,
+)
 from app.services.cms_wordpress import (
     SEO_PROVIDER_RANKMATH,
     SEO_PROVIDER_UNKNOWN,
@@ -27,14 +30,11 @@ def _supports_companion_seo(cms_connection: dict[str, Any] | None) -> bool:
 
 
 def _supports_companion_taxonomy_seo(cms_connection: dict[str, Any] | None) -> bool:
-    if not _supports_companion_seo(cms_connection):
-        return False
-    caps = {
-        str(item or "").strip()
-        for item in list((cms_connection or {}).get("companion_capabilities") or [])
-        if str(item or "").strip()
-    }
-    return "companion_taxonomy_meta_description_write" in caps
+    compatible, _ = is_wordpress_companion_taxonomy_seo_compatible(
+        version=str((cms_connection or {}).get("companion_version") or "").strip() or None,
+        capabilities=list((cms_connection or {}).get("companion_capabilities") or []),
+    )
+    return compatible
 
 
 def _resolve_wordpress_policy(
@@ -68,7 +68,7 @@ def _resolve_wordpress_policy(
     if action_type == "UPDATE_META_DESCRIPTION":
         if resource_type == "product_cat":
             taxonomy_ready = _supports_companion_taxonomy_seo(cms_connection)
-            safe_provider = provider in {SEO_PROVIDER_YOAST, SEO_PROVIDER_RANKMATH}
+            safe_provider = provider == SEO_PROVIDER_YOAST
             safe = taxonomy_ready and safe_provider
             return {
                 "mode": COMPANION_ENHANCED if safe else MANUAL_REVIEW,
@@ -76,10 +76,15 @@ def _resolve_wordpress_policy(
                 "safe": safe,
                 "warning": None
                 if safe
-                else "SmartGEO Companion must support WooCommerce category SEO fields before this category meta description can be published automatically.",
+                else (
+                    "SmartGEO Companion category publishing is verified for Yoast SEO categories. "
+                    "Other SEO plugins stay review-only until public rendering is verified."
+                    if provider != SEO_PROVIDER_YOAST
+                    else "SmartGEO Companion must support WooCommerce category SEO fields before this category meta description can be published automatically."
+                ),
                 "provider": provider,
                 "applies_to_visible_content": False,
-                "companion_recommended": not safe and safe_provider,
+                "companion_recommended": not safe and provider in {SEO_PROVIDER_YOAST, SEO_PROVIDER_RANKMATH},
             }
         target = (
             cms_client.resolve_meta_description_target(resource_type, seo_provider=seo_provider, companion_seo_enabled=companion_seo_enabled)

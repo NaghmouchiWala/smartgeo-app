@@ -19,6 +19,7 @@ It can:
 - remove stored FAQ payloads for rollback
 - read SEO title and meta description fields for supported SEO plugins
 - update meta description fields for supported SEO plugins
+- render updated WooCommerce category meta descriptions in public Yoast category output when category SEO support is available
 
 It does not currently claim:
 
@@ -38,8 +39,10 @@ Default support:
 - `post`
 - `page`
 - `product` when the WordPress installation exposes that post type
+- `product_cat` when the WordPress installation exposes the WooCommerce product category taxonomy
 
 Product support should still be treated as capability-dependent until the full SmartGEO product workflow is validated end to end.
+Product category meta descriptions require Companion `0.3.2` or newer and are currently accepted for Apply V0 only on Yoast SEO, because earlier versions could store taxonomy SEO fields without proving that the public category page rendered the updated description. Rank Math category publishing remains review-only until its public rendering path is verified.
 
 ## Installation
 
@@ -74,6 +77,7 @@ The SaaS should not infer unsupported capabilities from plugin presence alone.
 - SEO metadata writes are limited to supported providers exposed by the health endpoint.
 - Current supported providers are Yoast SEO and Rank Math.
 - The Companion writes only SEO-specific meta fields, not visible WooCommerce product descriptions.
+- For WooCommerce categories, the Companion clears relevant WordPress/cache-plugin caches after taxonomy SEO writes and filters Yoast category description output from the stored taxonomy SEO field.
 - SmartGEO must still run dry-run preview, approval, and rollback checks before any publish.
 
 ## Rendering Rules

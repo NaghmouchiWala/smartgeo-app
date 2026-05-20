@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from io import BytesIO
+import zipfile
 
 from bson import ObjectId
 import httpx
@@ -553,6 +555,10 @@ def test_cms_connect_and_refresh_exposes_wordpress_companion(client, monkeypatch
     )
     assert download_res.status_code == 200, download_res.text
     assert download_res.headers["content-type"].startswith("application/zip")
+    with zipfile.ZipFile(BytesIO(download_res.content)) as archive:
+        names = archive.namelist()
+    assert "smartgeo-companion/smartgeo-companion.php" in names
+    assert "wordpress-companion/smartgeo-companion.php" not in names
 
 
 def test_cms_connect_sync_preview_wordpress_woocommerce_products_flow(client, monkeypatch):

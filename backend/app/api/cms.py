@@ -440,7 +440,10 @@ def _build_wordpress_companion_zip() -> bytes:
         for path in WORDPRESS_COMPANION_DIR.rglob("*"):
             if path.is_dir():
                 continue
-            archive.write(path, arcname=str(path.relative_to(WORDPRESS_COMPANION_DIR.parent)).replace("\\", "/"))
+            archive.write(
+                path,
+                arcname=str(Path("smartgeo-companion") / path.relative_to(WORDPRESS_COMPANION_DIR)).replace("\\", "/"),
+            )
     buffer.seek(0)
     return buffer.getvalue()
 

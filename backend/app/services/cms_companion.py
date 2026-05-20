@@ -4,9 +4,10 @@ from typing import Any
 
 WORDPRESS_COMPANION_SLUG = "smartgeo-companion"
 WORDPRESS_COMPANION_NAMESPACE = "smartgeo/v1"
-WORDPRESS_COMPANION_VERSION = "0.3.1"
+WORDPRESS_COMPANION_VERSION = "0.3.2"
 WORDPRESS_COMPANION_MIN_VERSION = "0.1.0"
 WORDPRESS_COMPANION_SEO_MIN_VERSION = "0.2.0"
+WORDPRESS_COMPANION_TAXONOMY_SEO_MIN_VERSION = "0.3.2"
 WORDPRESS_COMPANION_FAQ_CAPABILITIES = [
     "companion_faq_render",
     "companion_jsonld_render",
@@ -76,6 +77,30 @@ def is_wordpress_companion_seo_compatible(
         return (
             False,
             f"Companion version {version_value or 'unknown'} is below required {WORDPRESS_COMPANION_SEO_MIN_VERSION} for SEO writes",
+        )
+
+    return True, None
+
+
+def is_wordpress_companion_taxonomy_seo_compatible(
+    *,
+    version: str | None,
+    capabilities: list[str] | None,
+) -> tuple[bool, str | None]:
+    seo_compatible, seo_error = is_wordpress_companion_seo_compatible(version=version, capabilities=capabilities)
+    if not seo_compatible:
+        return False, seo_error
+
+    version_value = str(version or "").strip()
+    capability_list = [str(item or "").strip() for item in list(capabilities or []) if str(item or "").strip()]
+    missing = [cap for cap in WORDPRESS_COMPANION_TAXONOMY_SEO_CAPABILITIES if cap not in capability_list]
+    if missing:
+        return False, f"Missing companion category SEO capabilities: {', '.join(sorted(missing))}"
+
+    if _parse_semver(version_value) < _parse_semver(WORDPRESS_COMPANION_TAXONOMY_SEO_MIN_VERSION):
+        return (
+            False,
+            f"Companion version {version_value or 'unknown'} is below required {WORDPRESS_COMPANION_TAXONOMY_SEO_MIN_VERSION} for category SEO publishing",
         )
 
     return True, None
