@@ -710,10 +710,10 @@ _LOCALE_META_TEMPLATES: dict[str, dict[str, str | list[str]]] = {
     "fr": {
         "brand_at": "chez {brand}",
         "product": [
-            "Consultez {base}{brand_phrase} : caractéristiques, disponibilité et informations utiles pour choisir en confiance.",
+            "Consultez {base}{brand_phrase} : caractéristiques et informations utiles pour choisir en confiance.",
             "Retrouvez {base}{brand_phrase} avec les détails essentiels pour comparer et acheter plus sereinement.",
             "Comparez {base}{brand_phrase} et vérifiez les informations importantes avant de faire votre choix.",
-            "{base}{brand_phrase} : fiche détaillée, avis et disponibilité pour un achat en toute sérénité.",
+            "{base}{brand_phrase} : fiche détaillée et informations clés pour un achat en toute sérénité.",
             "Tout savoir sur {base}{brand_phrase} : spécifications, compatibilité et conseils d'achat.",
             "Découvrez les détails de {base}{brand_phrase} et faites un choix éclairé.",
             "{base}{brand_phrase} — consultez les caractéristiques complètes et les options disponibles.",
@@ -723,10 +723,10 @@ _LOCALE_META_TEMPLATES: dict[str, dict[str, str | list[str]]] = {
             "Parcourez {base}{brand_phrase} : comparez les produits disponibles et trouvez l'option adaptée à vos besoins.",
             "Trouvez facilement {base}{brand_phrase} avec une sélection claire de produits, marques et options.",
             "Comparez les offres de {base}{brand_phrase} et identifiez rapidement les produits qui correspondent à votre recherche.",
-            "{base}{brand_phrase} : explorez les produits disponibles, comparez les prix et trouvez la meilleure option.",
+            "{base}{brand_phrase} : explorez les produits, comparez les options et trouvez le meilleur choix.",
             "Sélection de {base}{brand_phrase} — parcourez, comparez et trouvez le produit idéal.",
             "Découvrez notre gamme {base}{brand_phrase} avec toutes les options pour un choix adapté.",
-            "Recherchez parmi {base}{brand_phrase} : filtrez par marque, prix et disponibilité.",
+            "Recherchez parmi {base}{brand_phrase} : filtrez par marque, usage et caractéristiques.",
             "{base}{brand_phrase} — les meilleurs produits réunis pour faciliter votre choix.",
         ],
         "article": [
@@ -756,10 +756,10 @@ _LOCALE_META_TEMPLATES: dict[str, dict[str, str | list[str]]] = {
     "en": {
         "brand_at": "at {brand}",
         "product": [
-            "Review {base}{brand_phrase}: key details, availability, and useful information before choosing.",
+            "Review {base}{brand_phrase}: key details and useful information before choosing.",
             "Compare {base}{brand_phrase} with the essential details you need to choose confidently.",
             "Find {base}{brand_phrase} with clear product information to support a faster buying decision.",
-            "{base}{brand_phrase}: full specs, availability, and the details that matter for your purchase.",
+            "{base}{brand_phrase}: full specs and the details that matter for your purchase.",
             "Everything you need to know about {base}{brand_phrase} — specifications, options, and more.",
             "Get the details on {base}{brand_phrase} and make a confident, informed choice.",
             "{base}{brand_phrase} — view complete specifications and available options.",
@@ -769,10 +769,10 @@ _LOCALE_META_TEMPLATES: dict[str, dict[str, str | list[str]]] = {
             "Browse {base}{brand_phrase}: compare available products and find the option that fits your needs.",
             "Explore {base}{brand_phrase} with a clear selection of products, brands, and useful options.",
             "Compare {base}{brand_phrase} and identify the products that best match your search.",
-            "{base}{brand_phrase}: explore available products, compare prices, and find the best option.",
+            "{base}{brand_phrase}: explore products, compare options, and find the best fit.",
             "Shop {base}{brand_phrase} — browse, compare, and find the right product for you.",
             "Discover our {base}{brand_phrase} range with all the options to make the right choice.",
-            "Search {base}{brand_phrase}: filter by brand, price, and availability.",
+            "Search {base}{brand_phrase}: filter by brand, use case, and key features.",
             "{base}{brand_phrase} — top products gathered to make your choice easier.",
         ],
         "article": [
@@ -855,14 +855,15 @@ def _describe_page(
     words = base.split()
     has_verb = bool(_VERB_HINT_RE.search(base_lower))
     attribute_heavy = _looks_like_attribute_heavy_label(base)
-    is_short_noun_phrase = (
-        len(words) <= 6
+    max_template_words = 12 if page_type in {"product", "category"} else 6
+    is_template_safe_noun_phrase = (
+        len(words) <= max_template_words
         and not base_lower.endswith((".", "!", "?"))
         and not has_verb
         and not attribute_heavy
     )
 
-    if is_short_noun_phrase and brand:
+    if is_template_safe_noun_phrase and brand:
         candidate = _descriptive_meta_sentence(base, brand, primary_lang, page_type=page_type)
         if candidate:
             candidate = re.sub(r"\s+", " ", candidate).strip()

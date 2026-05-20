@@ -793,6 +793,28 @@ class TestMissingTitleProductPage:
         assert payload["current"] is None
         assert "Apple Macbook Air" in payload["proposed"]
 
+    def test_update_meta_description_expands_product_title_into_summary(self):
+        payload = build_action_payload(
+            "UPDATE_META_DESCRIPTION",
+            _base_features(
+                url="https://tdiscount.tn/produit/electromenager/four-electrique-encastrable-ariston",
+                title="Four Électrique Encastrable ARISTON FA3-530-H-IX-A 66L – Inox | Marketplace Tdiscount",
+                title_length=91,
+                h1="Four Électrique Encastrable ARISTON FA3-530-H-IX-A 66L – Inox",
+                html_lang="fr-FR",
+                page_type="product",
+                jsonld_types=["Product"],
+                meta_description=None,
+                meta_description_length=0,
+                meta_description_missing=True,
+            ),
+        )
+        assert payload, "UPDATE_META_DESCRIPTION must produce a non-empty payload"
+        assert payload["current"] is None
+        assert "Four Électrique Encastrable ARISTON" in payload["proposed"]
+        assert not payload["proposed"].endswith("- Tdiscount")
+        assert len(payload["proposed"].split()) >= 12
+
     def test_existing_title_not_affected(self):
         """Pages that already have a title should go through normal assessment."""
         features = _base_features(title="MacBook Air", title_length=10)
