@@ -357,6 +357,11 @@ export function DashboardDeployTab({
     await loadApproved()
   }
 
+  const handlePublishAgain = useCallback(() => {
+    void loadApproved()
+    document.getElementById("controlled-publish-card")?.scrollIntoView({ behavior: "smooth", block: "start" })
+  }, [loadApproved])
+
   if (error) {
     return (
       <div className="p-6">
@@ -680,11 +685,13 @@ export function DashboardDeployTab({
         </div>
 
         <div className="space-y-6">
-          <ApplyV0ReadinessCard
-            projectId={projectId}
-            refreshTrigger={refreshTrigger + timelineRefresh}
-            onOpenRecommendations={onOpenRecommendations}
-          />
+          <div id="controlled-publish-card">
+            <ApplyV0ReadinessCard
+              projectId={projectId}
+              refreshTrigger={refreshTrigger + timelineRefresh}
+              onOpenRecommendations={onOpenRecommendations}
+            />
+          </div>
           {/* Deployment readiness status */}
           <Card>
               <CardHeader className="pb-3">
@@ -762,7 +769,12 @@ export function DashboardDeployTab({
 
       {/* Execution Timeline */}
       <div className="mt-8">
-      <ExecutionTimeline projectId={projectId} refreshTrigger={timelineRefresh} onExecutionChanged={loadApproved} />
+      <ExecutionTimeline
+        projectId={projectId}
+        refreshTrigger={timelineRefresh}
+        onExecutionChanged={loadApproved}
+        onPublishAgain={handlePublishAgain}
+      />
       </div>
 
       <ExecuteActionsDialog 

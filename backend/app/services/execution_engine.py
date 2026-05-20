@@ -2694,6 +2694,7 @@ class ExecutionEngine:
                                 "applied_at": "",
                                 "execution_claim_key": "",
                                 "execution_claimed_at": "",
+                                "superseded_by_job_id": "",
                             },
                         },
                     )
@@ -2764,6 +2765,7 @@ class ExecutionEngine:
                                 "applied_at": "",
                                 "execution_claim_key": "",
                                 "execution_claimed_at": "",
+                                "superseded_by_job_id": "",
                             },
                         },
                     )
@@ -2852,6 +2854,7 @@ class ExecutionEngine:
                                 "applied_at": "",
                                 "execution_claim_key": "",
                                 "execution_claimed_at": "",
+                                "superseded_by_job_id": "",
                             },
                         },
                     )
@@ -2921,6 +2924,7 @@ class ExecutionEngine:
                             "applied_at": "",
                             "execution_claim_key": "",
                             "execution_claimed_at": "",
+                            "superseded_by_job_id": "",
                         },
                     },
                 )

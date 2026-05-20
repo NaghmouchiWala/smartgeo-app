@@ -4,6 +4,7 @@ import { ExecutionTimeline } from "@/components/execution-timeline"
 
 const getExecutionTimelineMock = vi.fn()
 const cancelScheduledExecutionMock = vi.fn()
+const fetchJSONMock = vi.fn()
 const toastMock = vi.fn()
 
 vi.mock("@/lib/executions-api", async () => {
@@ -19,6 +20,10 @@ vi.mock("@/hooks/use-toast", () => ({
   useToast: () => ({ toast: toastMock }),
 }))
 
+vi.mock("@/lib/api-client", () => ({
+  fetchJSON: (...args: unknown[]) => fetchJSONMock(...args),
+}))
+
 vi.mock("@/components/rollback-dialog", () => ({
   RollbackDialog: () => null,
 }))
@@ -27,6 +32,7 @@ describe("ExecutionTimeline", () => {
   beforeEach(() => {
     getExecutionTimelineMock.mockReset()
     cancelScheduledExecutionMock.mockReset()
+    fetchJSONMock.mockReset()
     toastMock.mockReset()
   })
 
@@ -95,6 +101,50 @@ describe("ExecutionTimeline", () => {
     expect(toastMock).toHaveBeenCalledWith({
       title: "Scheduled publish cancelled",
       description: "The schedule was removed. Publish eligibility will refresh from the latest action state.",
+    })
+  })
+
+  it("explains rolled back changes and lets users publish again or remove approval", async () => {
+    const onPublishAgain = vi.fn()
+    const onExecutionChanged = vi.fn()
+    getExecutionTimelineMock.mockResolvedValue({
+      items: [
+        {
+          id: "exec-rolled-back",
+          action_id: "action-1",
+          page_id: "page-1",
+          url: "https://example.com/page",
+          action_type: "UPDATE_META_DESCRIPTION",
+          status: "ROLLED_BACK",
+          created_at: "2026-04-13T00:00:00Z",
+          updated_at: "2026-04-13T00:01:00Z",
+        },
+      ],
+      total: 1,
+    })
+    fetchJSONMock.mockResolvedValue({ data: { id: "action-1", status: "PROPOSED" } })
+
+    render(
+      <ExecutionTimeline
+        projectId="project-1"
+        onExecutionChanged={onExecutionChanged}
+        onPublishAgain={onPublishAgain}
+      />,
+    )
+
+    expect(await screen.findByText("Reverted, can be published again")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: /publish again/i }))
+    expect(onPublishAgain).toHaveBeenCalledWith("action-1")
+
+    fireEvent.click(screen.getByRole("button", { name: /remove approval/i }))
+    await waitFor(() => {
+      expect(fetchJSONMock).toHaveBeenCalledWith("/actions/action-1/reopen", {}, { method: "POST" })
+      expect(onExecutionChanged).toHaveBeenCalled()
+    })
+    expect(toastMock).toHaveBeenCalledWith({
+      title: "Approval removed",
+      description: "The recommendation is back in review. Nothing was changed on WordPress.",
     })
   })
 })

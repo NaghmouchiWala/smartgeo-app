@@ -9,6 +9,7 @@ import { Loader2, Undo2, CheckCircle2, XCircle, Clock, AlertCircle, Wrench } fro
 import { getExecutionTimeline, cancelScheduledExecution, type ExecutionTimelineEvent } from "@/lib/executions-api"
 import { formatActionType } from "@/lib/constants"
 import { formatExecutionMessage, formatExecutionStatus, formatWriteProvider, formatWriteTarget } from "@/lib/execution-copy"
+import { fetchJSON } from "@/lib/api-client"
 import { RollbackDialog } from "./rollback-dialog"
 import { CompanionBadge, VisibleContentBadge, WritePolicyBadge } from "./write-policy-badge"
 import { useToast } from "@/hooks/use-toast"
@@ -18,9 +19,10 @@ interface ExecutionTimelineProps {
   pageId?: string
   refreshTrigger?: number
   onExecutionChanged?: () => void | Promise<void>
+  onPublishAgain?: (actionId: string) => void
 }
 
-export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExecutionChanged }: ExecutionTimelineProps) {
+export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExecutionChanged, onPublishAgain }: ExecutionTimelineProps) {
   const [events, setEvents] = useState<ExecutionTimelineEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -28,6 +30,7 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
   const [rollbackOpen, setRollbackOpen] = useState(false)
   const [localRefresh, setLocalRefresh] = useState(0)
   const [cancellingId, setCancellingId] = useState<string | null>(null)
+  const [removingApprovalId, setRemovingApprovalId] = useState<string | null>(null)
   const { toast } = useToast()
 
   useEffect(() => {
@@ -79,6 +82,28 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
       })
     } finally {
       setCancellingId(null)
+    }
+  }
+
+  const handleRemoveApproval = async (actionId: string) => {
+    setRemovingApprovalId(actionId)
+    try {
+      const res = await fetchJSON(`/actions/${actionId}/reopen`, {}, { method: "POST" })
+      if (res.error) throw new Error(res.error)
+      toast({
+        title: "Approval removed",
+        description: "The recommendation is back in review. Nothing was changed on WordPress.",
+      })
+      setLocalRefresh(prev => prev + 1)
+      await onExecutionChanged?.()
+    } catch (err: unknown) {
+      toast({
+        title: "Could not remove approval",
+        description: err instanceof Error ? err.message : "Try again from the recommendation drawer.",
+        variant: "destructive",
+      })
+    } finally {
+      setRemovingApprovalId(null)
     }
   }
 
@@ -194,6 +219,37 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
                         <div className="text-xs text-amber-800 bg-amber-100 dark:text-amber-300 dark:bg-amber-950/30 p-2 rounded mt-2 flex items-start gap-1">
                           <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
                           <span>{event.warning_detail}</span>
+                        </div>
+                      )}
+
+                      {isRolledBack && (
+                        <div className="mt-3 rounded-md border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
+                          <p className="font-medium">Reverted, can be published again</p>
+                          <p className="mt-1 text-amber-800 dark:text-amber-300">
+                            The live WordPress value was restored. The recommendation stays approved so you can preview it again, or remove the approval if it was a mistake.
+                          </p>
+                          <div className="mt-3 flex flex-wrap gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-xs"
+                              onClick={() => onPublishAgain?.(event.action_id)}
+                            >
+                              Publish again
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 text-xs"
+                              disabled={removingApprovalId === event.action_id}
+                              onClick={() => handleRemoveApproval(event.action_id)}
+                            >
+                              {removingApprovalId === event.action_id ? (
+                                <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                              ) : null}
+                              Remove approval
+                            </Button>
+                          </div>
                         </div>
                       )}
 

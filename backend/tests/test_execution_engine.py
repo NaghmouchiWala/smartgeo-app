@@ -992,6 +992,10 @@ async def test_apply_v0_rollback_restores_companion_meta_description_after_publi
     assert dry_run["results"][0]["status"] == STATUS_DRY_RUN_OK
     applied = await engine.execute_apply_v0([action_id])
     execution_id = applied["results"][0]["execution_id"]
+    db["actions"].update_one(
+        {"_id": ObjectId(action_id)},
+        {"$set": {"superseded_by_job_id": str(ObjectId())}},
+    )
     assert cms.companion_seo_state[("product", "101")]["meta_description"] == (
         "A clear search summary for this page that can be safely published."
     )
@@ -1005,6 +1009,7 @@ async def test_apply_v0_rollback_restores_companion_meta_description_after_publi
     action = db["actions"].find_one({"_id": ObjectId(action_id)})
     assert action["status"] == "APPROVED"
     assert not action.get("applied_at")
+    assert "superseded_by_job_id" not in action
 
 
 @pytest.mark.anyio
