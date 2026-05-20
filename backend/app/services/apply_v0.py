@@ -126,9 +126,12 @@ def strong_apply_v0_text_suggestion(value: Any, *, action_type: str) -> bool:
             return False
         commerce_context_markers = {
             "acheter",
+            "achat",
             "choisir",
             "comparez",
             "consultez",
+            "conseil",
+            "conseils",
             "decouvrez",
             "découvrez",
             "disponibilite",
@@ -144,6 +147,7 @@ def strong_apply_v0_text_suggestion(value: Any, *, action_type: str) -> bool:
             "selection",
             "sélection",
             "shop",
+            "specifications",
             "summary",
             "tunis",
             "tunisie",

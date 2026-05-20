@@ -284,6 +284,13 @@ def test_apply_v0_meta_description_gate_accepts_useful_commerce_summary():
     )
 
 
+def test_apply_v0_meta_description_gate_accepts_buying_advice_summary():
+    assert strong_apply_v0_text_suggestion(
+        "Tout savoir sur Nettoyeur Haute Pression Karcher chez Tdiscount : specifications, compatibilite et conseils d'achat.",
+        action_type="UPDATE_META_DESCRIPTION",
+    )
+
+
 @pytest.mark.anyio
 async def test_execute_success_path(monkeypatch):
     project_id = str(ObjectId())
