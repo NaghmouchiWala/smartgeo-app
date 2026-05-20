@@ -36,6 +36,7 @@ function friendlyBlockerLabel(label: string, key: string) {
   if (key === "wordpress_setup") return "WordPress setup"
   if (key === "draft_or_target_quality") return "Draft or image target needs work"
   if (key === "safety_or_freshness") return "Safety check or fresh scan needed"
+  if (key === "public_verification") return "Live result check needed"
   if (key === "outside_v0_scope") return "Handled outside this first publish test"
   if (key === "not_apply_v0_candidate") return "Saved for later"
   if (key === "write_policy_not_safe") return "Needs a safer publishing path"
@@ -347,6 +348,21 @@ export function ApplyV0ReadinessCard({
                         {metaPath.companion.seo_write_available ? "Companion ready" : "Companion needed"}
                       </Badge>
                     </div>
+                  </div>
+                </div>
+              </div>
+            ) : null}
+
+            {metaPath && (metaPath.needs_public_verification || 0) > 0 ? (
+              <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-sm dark:border-amber-900 dark:bg-amber-950/20">
+                <div className="flex items-start gap-2">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                  <div className="min-w-0">
+                    <p className="font-medium text-foreground">Category meta needs a live result check</p>
+                    <p className="mt-1 text-muted-foreground">
+                      {formatCount(metaPath.needs_public_verification)} category meta description
+                      {metaPath.needs_public_verification !== 1 ? "s" : ""} can be previewed later after SmartGEO confirms the public page uses the updated SEO field.
+                    </p>
                   </div>
                 </div>
               </div>

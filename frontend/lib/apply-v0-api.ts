@@ -84,6 +84,7 @@ export interface ApplyV0Report {
     safe_write_target: number
     needs_companion_seo_target: number
     needs_wordpress_match: number
+    needs_public_verification?: number
     hidden_by_safety: number
     not_waiting_for_review: number
     unsafe_write_target: number

@@ -145,7 +145,20 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
                 const isFailed = event.status.includes("FAILED") || event.status === "ROLLBACK_CONFLICT"
                 const isScheduled = event.status === "SCHEDULED"
                 const isCancelled = event.status === "CANCELLED"
-                const canPublishAgain = isRolledBack && event.action_approved === true
+                const needsLiveResultCheck =
+                  event.action_type === "UPDATE_META_DESCRIPTION" && event.cms_resource_type === "product_cat"
+                const canPublishAgain = isRolledBack && event.action_approved === true && !needsLiveResultCheck
+                const canRemoveApproval = isRolledBack && event.action_approved === true
+                const rollbackTitle = needsLiveResultCheck
+                  ? "Reverted, live result check needed"
+                  : canPublishAgain
+                    ? "Reverted, can be published again"
+                    : "Reverted"
+                const rollbackDescription = needsLiveResultCheck
+                  ? "The live WordPress value was restored. Category meta publishing is paused until SmartGEO confirms the public page uses the updated SEO field."
+                  : canPublishAgain
+                    ? "The live WordPress value was restored. The recommendation stays approved so you can preview it again, or remove the approval if it was a mistake."
+                    : "The live WordPress value was restored. Review and approve this recommendation again before another preview."
 
                 return (
                   <div key={event.id} className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group is-active">
@@ -226,23 +239,23 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
                       {isRolledBack && (
                         <div className="mt-3 rounded-md border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
                           <p className="font-medium">
-                            {canPublishAgain ? "Reverted, can be published again" : "Reverted"}
+                            {rollbackTitle}
                           </p>
                           <p className="mt-1 text-amber-800 dark:text-amber-300">
-                            {canPublishAgain
-                              ? "The live WordPress value was restored. The recommendation stays approved so you can preview it again, or remove the approval if it was a mistake."
-                              : "The live WordPress value was restored. Review and approve this recommendation again before another preview."}
+                            {rollbackDescription}
                           </p>
-                          {canPublishAgain && (
+                          {(canPublishAgain || canRemoveApproval) && (
                             <div className="mt-3 flex flex-wrap gap-2">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="h-7 text-xs"
-                                onClick={() => onPublishAgain?.(event.action_id)}
-                              >
-                                Publish again
-                              </Button>
+                              {canPublishAgain ? (
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-7 text-xs"
+                                  onClick={() => onPublishAgain?.(event.action_id)}
+                                >
+                                  Publish again
+                                </Button>
+                              ) : null}
                               <Button
                                 variant="ghost"
                                 size="sm"

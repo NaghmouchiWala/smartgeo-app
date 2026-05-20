@@ -19,6 +19,7 @@ APPLY_V0_APPROVAL_STATUS_REMOVED = "APPROVAL_REMOVED"
 APPLY_V0_APPROVAL_PURPOSE = "dry_run"
 APPLY_V0_MAX_DRY_RUN_BATCH = 3
 APPLY_V0_SUPPORTED_ACTION_TYPES = {"UPDATE_META_DESCRIPTION"}
+APPLY_V0_TAXONOMY_META_BLOCK_REASON = "category_meta_public_verification_pending"
 _WEAK_ALT_TEXT_VALUES = {"image", "img", "photo", "picture", "product", "thumbnail", "logo"}
 
 
@@ -346,6 +347,8 @@ def _apply_v0_write_policy_block_reason(
         cms_connection = get_cms_connection(project_id, db=db) or {}
         cms_type = str(cms_connection.get("cms_type") or mapping.get("cms_type") or "wordpress")
         resource_type = str(mapping.get("cms_resource_type") or action.get("cms_resource_type") or "page")
+        if resource_type == "product_cat":
+            return APPLY_V0_TAXONOMY_META_BLOCK_REASON
         policy = resolve_action_write_policy(
             action=action,
             cms_type=cms_type,

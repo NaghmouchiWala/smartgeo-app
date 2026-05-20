@@ -15,6 +15,7 @@ from app.services.actions import STATUS_APPROVED
 from app.services.apply_v0 import (
     APPLY_V0_MAX_DRY_RUN_BATCH,
     APPLY_V0_SUPPORTED_ACTION_TYPES,
+    APPLY_V0_TAXONOMY_META_BLOCK_REASON,
     strong_apply_v0_alt_suggestion,
     strong_apply_v0_text_suggestion,
     validate_apply_v0_dry_run_approval,
@@ -1217,6 +1218,19 @@ class ExecutionEngine:
                     )
                     continue
 
+                resource_type = str(mapping.get("cms_resource_type") or "page")
+                if action_type == "UPDATE_META_DESCRIPTION" and resource_type == "product_cat":
+                    results.append(
+                        {
+                            "action_id": str(action["id"]),
+                            "status": STATUS_SKIPPED_UNSUPPORTED,
+                            "field": field or "",
+                            "error": "Category meta descriptions need public-page verification before controlled publishing.",
+                            "block_reason": APPLY_V0_TAXONOMY_META_BLOCK_REASON,
+                        }
+                    )
+                    continue
+
                 policy = self._resolve_write_policy(action, mapping)
                 if policy.get("mode") == MANUAL_REVIEW or not bool(policy.get("safe")):
                     results.append(
@@ -1614,6 +1628,19 @@ class ExecutionEngine:
 
             resource_type = str(mapping.get("cms_resource_type") or "page")
             resource_id = str(mapping.get("cms_resource_id") or "")
+            if resource_type == "product_cat":
+                results.append(
+                    {
+                        "action_id": action_id_str,
+                        "status": STATUS_SKIPPED_UNSUPPORTED,
+                        "error": "Category meta descriptions need public-page verification before controlled publishing.",
+                        "block_reason": APPLY_V0_TAXONOMY_META_BLOCK_REASON,
+                        "mode": policy.get("mode"),
+                        "write_target": policy.get("write_target"),
+                        "provider": policy.get("provider"),
+                    }
+                )
+                continue
 
             try:
                 current_value, before_remote = await self._read_companion_seo_value(

@@ -12,6 +12,7 @@ from pymongo.database import Database
 from app.services.actions import SCAN_SCOPE_LATEST_COMPLETED, STATUS_APPROVED, _build_scan_scope_filter
 from app.services.apply_v0 import (
     APPLY_V0_SUPPORTED_ACTION_TYPES,
+    APPLY_V0_TAXONOMY_META_BLOCK_REASON,
     approved_apply_v0_action_ids,
     strong_apply_v0_alt_suggestion,
     strong_apply_v0_text_suggestion,
@@ -62,6 +63,7 @@ BLOCK_REASONS = {
     "write_policy_not_safe",
     "alt_text_targets_missing",
     "weak_proposed_text",
+    "category_meta_public_verification_pending",
 }
 
 BLOCK_REASON_LABELS = {
@@ -104,6 +106,7 @@ BLOCK_REASON_LABELS = {
     "write_policy_not_safe": "Write target is not safe for this test",
     "alt_text_targets_missing": "Image target is not ready",
     "weak_proposed_text": "Suggested text needs review",
+    "category_meta_public_verification_pending": "Category meta needs live result verification",
 }
 
 PROJECT_BLOCK_REASONS = {"cms_mapping_missing", "search_console_not_connected", "search_console_sync_pending"}
@@ -127,6 +130,7 @@ _APPLY_V0_REASON_GROUP_LABELS = {
     "already_reviewed_or_not_waiting": "Already reviewed or not waiting",
     "outside_v0_scope": "Outside Apply V0 scope",
     "measurement_only": "Measurement only",
+    "public_verification": "Live result check needed",
 }
 _APPLY_V0_REASON_GROUP_NEXT_STEPS = {
     "wordpress_setup": "Improve WordPress matching or safe write targets before publishing.",
@@ -135,6 +139,7 @@ _APPLY_V0_REASON_GROUP_NEXT_STEPS = {
     "already_reviewed_or_not_waiting": "Use the regular publish preview only for approved ready items.",
     "outside_v0_scope": "Keep these recommendations in review or manual workflows for now.",
     "measurement_only": "Keep publishability separate from Search Console measurement.",
+    "public_verification": "Verify category meta descriptions on the public page before enabling this publish path.",
 }
 _COMMERCE_ACTION_TYPES = {
     "UPDATE_TITLE",
@@ -703,6 +708,8 @@ def _apply_v0_reason_group(reason: str | None) -> str:
         "measurement_pending",
     }:
         return "measurement_only"
+    if code == APPLY_V0_TAXONOMY_META_BLOCK_REASON:
+        return "public_verification"
     return "outside_v0_scope"
 
 
@@ -1680,7 +1687,9 @@ def _apply_v0_meta_description_path_summary(
         else:
             draft_quality["needs_better_draft"] += 1
 
-        if bool(policy.get("safe")):
+        if resource_type == "product_cat":
+            totals["needs_public_verification"] += 1
+        elif bool(policy.get("safe")):
             totals["safe_write_target"] += 1
         elif bool(policy.get("companion_recommended")):
             totals["needs_companion_seo_target"] += 1
@@ -1694,6 +1703,7 @@ def _apply_v0_meta_description_path_summary(
         "safe_write_target": int(totals.get("safe_write_target", 0)),
         "needs_companion_seo_target": int(totals.get("needs_companion_seo_target", 0)),
         "needs_wordpress_match": int(totals.get("needs_wordpress_match", 0)),
+        "needs_public_verification": int(totals.get("needs_public_verification", 0)),
         "hidden_by_safety": int(totals.get("hidden_by_safety", 0)),
         "not_waiting_for_review": int(totals.get("not_waiting_for_review", 0)),
         "unsafe_write_target": int(totals.get("unsafe_write_target", 0)),
@@ -1771,6 +1781,11 @@ def _apply_v0_block_reason(
         return "cms_connection_missing"
     if action_type in {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"} and mapping is None:
         return "cms_mapping_missing"
+    if (
+        action_type == "UPDATE_META_DESCRIPTION"
+        and str((mapping or {}).get("cms_resource_type") or action.get("cms_resource_type") or "") == "product_cat"
+    ):
+        return APPLY_V0_TAXONOMY_META_BLOCK_REASON
     if action_type in {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"}:
         proposed = payload.get("proposed")
         if proposed is None:
