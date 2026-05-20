@@ -934,6 +934,8 @@ async def test_apply_v0_execute_publishes_companion_meta_description_after_previ
     assert action["status"] == STATUS_APPLIED
     execution = db["action_executions"].find_one({"_id": ObjectId(result["execution_id"])})
     assert execution["approval_scope"] == "apply_v0_publish"
+    assert execution["rollback_safe"] is True
+    assert execution["rollback_conflict_reason"] is None
     assert execution["before_snapshot"]["value"] == ""
     assert execution["after_snapshot"]["value"] == "A clear search summary for this page that can be safely published."
     assert scheduled_recrawls
