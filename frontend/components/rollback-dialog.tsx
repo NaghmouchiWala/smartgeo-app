@@ -60,9 +60,17 @@ export function RollbackDialog({
             Revert published change
           </DialogTitle>
           <DialogDescription>
-            Revert this published change and restore the previous version in your CMS.
+            Restore the previous WordPress value saved before this publish. If the field changed after SmartGEO published it, the rollback will stop for review.
           </DialogDescription>
         </DialogHeader>
+
+        <Alert className="mt-4">
+          <Undo2 className="h-4 w-4" />
+          <AlertTitle>This updates the live site</AlertTitle>
+          <AlertDescription>
+            For a meta description, this restores the previous SEO meta description. If the previous value was empty, the field will be cleared.
+          </AlertDescription>
+        </Alert>
 
         {error && (
           <Alert variant="destructive" className="mt-4">

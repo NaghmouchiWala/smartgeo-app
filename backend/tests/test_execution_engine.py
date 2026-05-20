@@ -943,6 +943,129 @@ async def test_apply_v0_execute_publishes_companion_meta_description_after_previ
 
 
 @pytest.mark.anyio
+async def test_apply_v0_rollback_restores_companion_meta_description_after_publish(monkeypatch):
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="UPDATE_META_DESCRIPTION",
+        status="PROPOSED",
+        proposed="A clear search summary for this page that can be safely published.",
+    )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="101")
+    _insert_wordpress_connection(project_id=project_id)
+    db = get_db()
+
+    approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=str(ObjectId()),
+        db=db,
+    )
+
+    cms = _FakeCmsClient()
+    cms.companion_seo_state[("product", "101")] = {
+        "seo_title": "",
+        "meta_description": "Original meta description",
+        "updated_at": None,
+    }
+    engine = _build_engine(
+        project_id=project_id,
+        user_id=str(ObjectId()),
+        cms_client=cms,
+        companion_installed=True,
+        companion_compatible=True,
+        companion_capabilities=["companion_seo_read", "companion_meta_description_write"],
+        seo_provider="yoast",
+    )
+    monkeypatch.setattr(
+        "app.services.execution_engine.schedule_post_apply_recrawl",
+        lambda **kwargs: {"mode": "scheduled", "job_id": "recrawl-job"},
+    )
+    monkeypatch.setattr(
+        "app.services.execution_engine.create_measurement_job",
+        lambda **kwargs: {"id": "measurement-job"},
+    )
+
+    dry_run = await engine.dry_run_apply_v0([action_id])
+    assert dry_run["results"][0]["status"] == STATUS_DRY_RUN_OK
+    applied = await engine.execute_apply_v0([action_id])
+    execution_id = applied["results"][0]["execution_id"]
+    assert cms.companion_seo_state[("product", "101")]["meta_description"] == (
+        "A clear search summary for this page that can be safely published."
+    )
+
+    rollback = await engine.rollback(execution_id)
+
+    assert rollback["status"] == STATUS_ROLLED_BACK
+    assert cms.companion_seo_state[("product", "101")]["meta_description"] == "Original meta description"
+    execution = db["action_executions"].find_one({"_id": ObjectId(execution_id)})
+    assert execution["status"] == STATUS_ROLLED_BACK
+    action = db["actions"].find_one({"_id": ObjectId(action_id)})
+    assert action["status"] == "APPROVED"
+    assert not action.get("applied_at")
+
+
+@pytest.mark.anyio
+async def test_apply_v0_rollback_blocks_if_companion_meta_changed_after_publish(monkeypatch):
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="UPDATE_META_DESCRIPTION",
+        status="PROPOSED",
+        proposed="A clear search summary for this page that can be safely published.",
+    )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="101")
+    _insert_wordpress_connection(project_id=project_id)
+    db = get_db()
+
+    approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=str(ObjectId()),
+        db=db,
+    )
+
+    cms = _FakeCmsClient()
+    cms.companion_seo_state[("product", "101")] = {"seo_title": "", "meta_description": "", "updated_at": None}
+    engine = _build_engine(
+        project_id=project_id,
+        user_id=str(ObjectId()),
+        cms_client=cms,
+        companion_installed=True,
+        companion_compatible=True,
+        companion_capabilities=["companion_seo_read", "companion_meta_description_write"],
+        seo_provider="yoast",
+    )
+    monkeypatch.setattr(
+        "app.services.execution_engine.schedule_post_apply_recrawl",
+        lambda **kwargs: {"mode": "scheduled", "job_id": "recrawl-job"},
+    )
+    monkeypatch.setattr(
+        "app.services.execution_engine.create_measurement_job",
+        lambda **kwargs: {"id": "measurement-job"},
+    )
+
+    dry_run = await engine.dry_run_apply_v0([action_id])
+    assert dry_run["results"][0]["status"] == STATUS_DRY_RUN_OK
+    applied = await engine.execute_apply_v0([action_id])
+    execution_id = applied["results"][0]["execution_id"]
+    cms.companion_seo_state[("product", "101")]["meta_description"] = "Edited directly in WordPress"
+
+    rollback = await engine.rollback(execution_id)
+
+    assert rollback["status"] == STATUS_ROLLBACK_CONFLICT
+    assert rollback["error"] == "CMS SEO field changed since apply"
+    assert cms.companion_seo_state[("product", "101")]["meta_description"] == "Edited directly in WordPress"
+    execution = db["action_executions"].find_one({"_id": ObjectId(execution_id)})
+    assert execution["status"] == STATUS_ROLLBACK_CONFLICT
+    assert execution["rollback_conflict_reason"] == "CMS SEO field changed since apply"
+
+
+@pytest.mark.anyio
 async def test_apply_v0_execute_blocks_when_preview_is_stale():
     project_id = str(ObjectId())
     page_id = str(ObjectId())
