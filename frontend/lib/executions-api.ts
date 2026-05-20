@@ -81,6 +81,9 @@ export interface ExecutionTimelineEvent {
   error_detail?: string | null
   warning_detail?: string | null
   reconcile_needed?: boolean
+  action_status?: string
+  action_approved?: boolean
+  action_approved_at?: string | null
   write_mode?: string
   write_target?: string
   write_provider?: string

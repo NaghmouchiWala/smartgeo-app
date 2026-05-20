@@ -714,6 +714,31 @@ def test_timeline_pagination():
     assert len(payload["items"]) == 2
 
 
+def test_timeline_includes_current_action_approval_state():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    action_id = _insert_action(project_id=project_id, page_id=page_id, status="PROPOSED")
+    now = datetime.now(timezone.utc)
+    db = get_db()
+    db["action_executions"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "page_id": page_id,
+            "action_id": action_id,
+            "status": STATUS_ROLLED_BACK,
+            "execution_key": f"timeline-action-status-{project_id}",
+            "created_at": now,
+        }
+    )
+
+    engine = _build_engine(project_id=project_id, user_id=str(ObjectId()), cms_client=_FakeCmsClient())
+    payload = engine.get_timeline(page_id=page_id, limit=20, offset=0)
+
+    assert payload["items"][0]["action_status"] == "PROPOSED"
+    assert payload["items"][0]["action_approved"] is False
+
+
 @pytest.mark.anyio
 async def test_apply_unsupported_action_type():
     project_id = str(ObjectId())

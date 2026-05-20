@@ -145,6 +145,7 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
                 const isFailed = event.status.includes("FAILED") || event.status === "ROLLBACK_CONFLICT"
                 const isScheduled = event.status === "SCHEDULED"
                 const isCancelled = event.status === "CANCELLED"
+                const canPublishAgain = isRolledBack && event.action_approved === true
 
                 return (
                   <div key={event.id} className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group is-active">
@@ -224,32 +225,38 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
 
                       {isRolledBack && (
                         <div className="mt-3 rounded-md border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
-                          <p className="font-medium">Reverted, can be published again</p>
-                          <p className="mt-1 text-amber-800 dark:text-amber-300">
-                            The live WordPress value was restored. The recommendation stays approved so you can preview it again, or remove the approval if it was a mistake.
+                          <p className="font-medium">
+                            {canPublishAgain ? "Reverted, can be published again" : "Reverted"}
                           </p>
-                          <div className="mt-3 flex flex-wrap gap-2">
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="h-7 text-xs"
-                              onClick={() => onPublishAgain?.(event.action_id)}
-                            >
-                              Publish again
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              className="h-7 text-xs"
-                              disabled={removingApprovalId === event.action_id}
-                              onClick={() => handleRemoveApproval(event.action_id)}
-                            >
-                              {removingApprovalId === event.action_id ? (
-                                <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                              ) : null}
-                              Remove approval
-                            </Button>
-                          </div>
+                          <p className="mt-1 text-amber-800 dark:text-amber-300">
+                            {canPublishAgain
+                              ? "The live WordPress value was restored. The recommendation stays approved so you can preview it again, or remove the approval if it was a mistake."
+                              : "The live WordPress value was restored. Review and approve this recommendation again before another preview."}
+                          </p>
+                          {canPublishAgain && (
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-7 text-xs"
+                                onClick={() => onPublishAgain?.(event.action_id)}
+                              >
+                                Publish again
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 text-xs"
+                                disabled={removingApprovalId === event.action_id}
+                                onClick={() => handleRemoveApproval(event.action_id)}
+                              >
+                                {removingApprovalId === event.action_id ? (
+                                  <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                                ) : null}
+                                Remove approval
+                              </Button>
+                            </div>
+                          )}
                         </div>
                       )}
 

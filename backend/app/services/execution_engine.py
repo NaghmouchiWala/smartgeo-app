@@ -3268,15 +3268,40 @@ class ExecutionEngine:
         offset: int,
     ) -> dict[str, Any]:
         total = self._col_executions().count_documents(query)
-        rows = (
+        rows = list(
             self._col_executions()
             .find(query)
             .sort("created_at", DESCENDING)
             .skip(offset)
             .limit(limit)
         )
+        action_ids: list[Any] = []
+        for row in rows:
+            action_id = row.get("action_id")
+            if not action_id:
+                continue
+            try:
+                action_ids.append(validate_object_id(str(action_id), "action_id"))
+            except ValueError:
+                continue
+
+        action_status_by_id: dict[str, dict[str, Any]] = {}
+        if action_ids:
+            for action in self._col_actions().find(
+                {"_id": {"$in": action_ids}, "project_id": self.project_id},
+                {"status": 1, "approved_at": 1},
+            ):
+                action_status_by_id[str(action["_id"])] = {
+                    "action_status": action.get("status"),
+                    "action_approved": action.get("status") == STATUS_APPROVED,
+                    "action_approved_at": action.get("approved_at"),
+                }
+
         items = []
         for row in rows:
+            action_id = str(row.get("action_id") or "")
+            if action_id in action_status_by_id:
+                row.update(action_status_by_id[action_id])
             row["id"] = str(row.pop("_id"))
             items.append(row)
         return {"items": items, "total": total, "limit": limit, "offset": offset}
