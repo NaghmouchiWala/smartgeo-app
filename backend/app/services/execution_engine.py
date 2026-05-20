@@ -1175,6 +1175,7 @@ class ExecutionEngine:
                     }
                 )
                 continue
+            approval_id = str((approval_check.get("approval") or {}).get("_id") or "")
 
             if self._action_needs_reaudit(action):
                 results.append(
@@ -1217,7 +1218,7 @@ class ExecutionEngine:
                 action_id=str(action["id"]),
                 field=field or "unsupported",
                 proposed_value=proposed_value,
-                purpose="apply_v0_dry_run",
+                purpose=f"apply_v0_dry_run:{approval_id}",
             )
             if action_type in {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"}:
                 mapping = self._load_mapping(str(action.get("page_id") or ""))
@@ -1289,7 +1290,7 @@ class ExecutionEngine:
                         write_policy=policy,
                     )
                     doc["approval_scope"] = "apply_v0_dry_run"
-                    doc["dry_run_approval_id"] = str((approval_check.get("approval") or {}).get("_id") or "")
+                    doc["dry_run_approval_id"] = approval_id
                     inserted = self._insert_execution(doc)
                     results.append(
                         {

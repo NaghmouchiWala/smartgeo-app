@@ -1610,6 +1610,64 @@ async def test_apply_v0_dry_run_previews_product_category_with_verified_companio
     assert payload["results"][0]["write_target"] == "companion_seo_meta_description"
 
 
+@pytest.mark.anyio
+async def test_apply_v0_dry_run_creates_fresh_preview_for_new_approval():
+    project_id = str(ObjectId())
+    page_id = str(ObjectId())
+    user_id = str(ObjectId())
+    action_id = _insert_action(
+        project_id=project_id,
+        page_id=page_id,
+        action_type="UPDATE_META_DESCRIPTION",
+        status="PROPOSED",
+        proposed="Comparez ce produit chez Tdiscount et vérifiez les informations importantes avant votre choix.",
+    )
+    _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="5226")
+    _insert_wordpress_connection(project_id=project_id, user_id=user_id)
+
+    cms_client = _FakeCmsClient()
+    cms_client.companion_seo_state[("product", "5226")] = {
+        "seo_title": "",
+        "meta_description": "",
+        "updated_at": "2026-02-01T09:00:00+00:00",
+    }
+    engine = _build_engine(
+        project_id=project_id,
+        user_id=user_id,
+        cms_client=cms_client,
+        companion_installed=True,
+        companion_compatible=True,
+        companion_version="0.2.1",
+        companion_capabilities=["companion_seo_read", "companion_meta_description_write"],
+        seo_provider="yoast",
+    )
+    db = get_db()
+
+    first_approval = approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=user_id,
+        db=db,
+    )
+    first_preview = await engine.dry_run_apply_v0([action_id])
+
+    db[COLLECTION_APPLY_V0_APPROVALS].delete_many({"project_id": project_id, "action_id": action_id})
+    second_approval = approve_apply_v0_dry_run(
+        project_id=project_id,
+        action_ids=[action_id],
+        user_id=user_id,
+        db=db,
+    )
+    second_preview = await engine.dry_run_apply_v0([action_id])
+
+    first_approval_id = first_approval["results"][0]["approval_id"]
+    second_approval_id = second_approval["results"][0]["approval_id"]
+    assert first_approval_id != second_approval_id
+    assert first_preview["results"][0]["approval_id"] == first_approval_id
+    assert second_preview["results"][0]["approval_id"] == second_approval_id
+    assert first_preview["results"][0]["execution_id"] != second_preview["results"][0]["execution_id"]
+
+
 def test_apply_v0_dry_run_approval_rejects_product_schema():
     project_id = str(ObjectId())
     page_id = str(ObjectId())
