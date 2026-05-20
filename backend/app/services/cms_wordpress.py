@@ -307,6 +307,12 @@ class WordPressClient:
                 capabilities.append("products")
             except httpx.HTTPError:
                 pass
+            try:
+                categories, _ = await self.list_product_categories(page=1, per_page=1)
+                if any(str(item.get("link") or item.get("permalink") or "").strip() for item in categories):
+                    capabilities.append("product_categories")
+            except httpx.HTTPError:
+                pass
 
         provider_info = await self.detect_seo_provider()
         companion_state = await self.get_companion_status()
@@ -366,6 +372,37 @@ class WordPressClient:
         total_pages = int(response.headers.get("X-WP-TotalPages", "1") or 1)
         return [item for item in payload if isinstance(item, dict)], total_pages
 
+    async def list_product_categories(
+        self,
+        *,
+        page: int = 1,
+        per_page: int = MAX_PER_PAGE,
+    ) -> tuple[list[dict[str, Any]], int]:
+        try:
+            payload = await self._companion_request(
+                "GET",
+                "/taxonomies/product_cat/terms",
+                payload=None,
+            )
+            items = list(payload.get("items") or []) if isinstance(payload, dict) else []
+            if page == 1:
+                return [item for item in items if isinstance(item, dict)], 1
+            return [], 1
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 404:
+                raise
+
+        payload, response = await self._wc_get(
+            "/products/categories",
+            {
+                "page": page,
+                "per_page": per_page,
+                "_fields": "id,slug,name,permalink,link",
+            },
+        )
+        total_pages = int(response.headers.get("X-WP-TotalPages", "1") or 1)
+        return [item for item in payload if isinstance(item, dict)], total_pages
+
     async def get_store_currency(self) -> str | None:
         payload, _ = await self._wc_get("/data/currencies/current")
         if not isinstance(payload, dict):
@@ -386,6 +423,20 @@ class WordPressClient:
         if not isinstance(payload, dict):
             return {}
         return self._normalize_product_resource(payload)
+
+    async def get_product_category(self, term_id: int) -> dict[str, Any]:
+        payload, _ = await self._wc_get(f"/products/categories/{term_id}")
+        if not isinstance(payload, dict):
+            return {}
+        return {
+            "id": payload.get("id"),
+            "slug": payload.get("slug") or "",
+            "name": str(payload.get("name") or ""),
+            "title": {"rendered": str(payload.get("name") or "")},
+            "content": {"rendered": str(payload.get("description") or "")},
+            "excerpt": {"rendered": str(payload.get("description") or "")},
+            "link": str(payload.get("permalink") or payload.get("link") or ""),
+        }
 
     async def get_media(self, media_id: int) -> dict[str, Any]:
         payload, _ = await self._get(f"/media/{media_id}")
@@ -424,6 +475,8 @@ class WordPressClient:
             return await self.get_page(numeric_id)
         if resource_type == "product":
             return await self.get_product(numeric_id)
+        if resource_type == "product_cat":
+            return await self.get_product_category(numeric_id)
         raise ValueError(f"Unsupported WordPress resource type: {resource_type}")
 
     async def update_post(self, post_id: int, payload: dict[str, Any]) -> dict[str, Any]:
@@ -481,6 +534,18 @@ class WordPressClient:
                 "url": str(resource.get("permalink") or resource.get("link") or ""),
                 "cms_offer": offer,
                 "cms_media": _extract_woocommerce_media(resource),
+            }
+
+        if resource_type == "product_cat":
+            modified = parse_datetime_optional(resource.get("date_modified_gmt") or resource.get("date_modified"))
+            return {
+                "cms_type": "wordpress",
+                "cms_resource_type": resource_type,
+                "cms_resource_id": str(resource.get("id") or ""),
+                "cms_resource_slug": str(resource.get("slug") or ""),
+                "cms_title": str(resource.get("name") or resource.get("title") or ""),
+                "cms_updated_at": modified,
+                "url": str(resource.get("permalink") or resource.get("link") or ""),
             }
 
         title = resource.get("title")

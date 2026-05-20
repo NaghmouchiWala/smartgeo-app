@@ -1,9 +1,8 @@
 <?php
 /**
  * Plugin Name: SmartGEO Companion
- * Plugin URI: https://smartgeo.ai
  * Description: Companion plugin for SmartGEO. Supports approved FAQ blocks and SEO-only meta description fields for supported WordPress SEO plugins.
- * Version: 0.2.1
+ * Version: 0.3.1
  * Author: SmartGEO
  * License: GPL-2.0-or-later
  * Text Domain: smartgeo-companion
@@ -14,7 +13,7 @@ if (!defined('ABSPATH')) {
 }
 
 final class SmartGEO_Companion {
-    const VERSION = '0.2.1';
+    const VERSION = '0.3.1';
     const NAMESPACE = 'smartgeo/v1';
     const FAQ_ENABLED_META = '_seo_opt_faq_enabled';
     const FAQ_DATA_META = '_seo_opt_faq_data';
@@ -38,6 +37,10 @@ final class SmartGEO_Companion {
         if (self::supports_seo_routes()) {
             $capabilities[] = 'companion_seo_read';
             $capabilities[] = 'companion_meta_description_write';
+            if (taxonomy_exists('product_cat')) {
+                $capabilities[] = 'companion_taxonomy_sync';
+                $capabilities[] = 'companion_taxonomy_meta_description_write';
+            }
         }
         return $capabilities;
     }
@@ -46,6 +49,9 @@ final class SmartGEO_Companion {
         $types = array('post', 'page');
         if (post_type_exists('product')) {
             $types[] = 'product';
+        }
+        if (taxonomy_exists('product_cat')) {
+            $types[] = 'product_cat';
         }
         return $types;
     }
@@ -96,6 +102,12 @@ final class SmartGEO_Companion {
                 'permission_callback' => array(__CLASS__, 'can_edit_resource'),
             ),
         ));
+
+        register_rest_route(self::NAMESPACE, '/taxonomies/(?P<taxonomy>[a-z_]+)/terms', array(
+            'methods' => 'GET',
+            'callback' => array(__CLASS__, 'handle_list_terms'),
+            'permission_callback' => array(__CLASS__, 'can_sync_taxonomy'),
+        ));
     }
 
     public static function handle_health() {
@@ -114,15 +126,33 @@ final class SmartGEO_Companion {
 
     public static function can_edit_resource($request) {
         $resource_type = self::sanitize_resource_type($request->get_param('resource_type'));
-        $post_id = absint($request->get_param('resource_id'));
-        if (!$resource_type || !$post_id) {
+        $resource_id = absint($request->get_param('resource_id'));
+        if (!$resource_type || !$resource_id) {
             return new WP_Error(
                 'smartgeo_invalid_resource',
                 'Invalid resource type or resource ID.',
                 array('status' => 404)
             );
         }
-        $post = get_post($post_id);
+        if (self::is_taxonomy_resource($resource_type)) {
+            $term = get_term($resource_id, $resource_type);
+            if (!$term || is_wp_error($term)) {
+                return new WP_Error(
+                    'smartgeo_resource_not_found',
+                    'The requested taxonomy term was not found.',
+                    array('status' => 404)
+                );
+            }
+            if (current_user_can('edit_term', $resource_id)) {
+                return true;
+            }
+            return new WP_Error(
+                'smartgeo_forbidden',
+                'You are not allowed to edit this taxonomy term.',
+                array('status' => rest_authorization_required_code())
+            );
+        }
+        $post = get_post($resource_id);
         if (!$post || $post->post_type !== $resource_type) {
             return new WP_Error(
                 'smartgeo_resource_not_found',
@@ -130,7 +160,7 @@ final class SmartGEO_Companion {
                 array('status' => 404)
             );
         }
-        if (current_user_can('edit_post', $post_id)) {
+        if (current_user_can('edit_post', $resource_id)) {
             return true;
         }
         return new WP_Error(
@@ -140,7 +170,69 @@ final class SmartGEO_Companion {
         );
     }
 
+    public static function can_sync_taxonomy($request) {
+        $taxonomy = sanitize_key((string) $request->get_param('taxonomy'));
+        if ($taxonomy !== 'product_cat' || !taxonomy_exists($taxonomy)) {
+            return new WP_Error(
+                'smartgeo_taxonomy_not_supported',
+                'This taxonomy is not supported by SmartGEO Companion.',
+                array('status' => 404)
+            );
+        }
+        if (current_user_can('edit_posts') || current_user_can('manage_product_terms') || current_user_can('manage_options')) {
+            return true;
+        }
+        return new WP_Error(
+            'smartgeo_forbidden',
+            'You are not allowed to sync this taxonomy.',
+            array('status' => rest_authorization_required_code())
+        );
+    }
+
+    public static function handle_list_terms($request) {
+        $taxonomy = sanitize_key((string) $request->get_param('taxonomy'));
+        if ($taxonomy !== 'product_cat' || !taxonomy_exists($taxonomy)) {
+            return new WP_Error(
+                'smartgeo_taxonomy_not_supported',
+                'This taxonomy is not supported by SmartGEO Companion.',
+                array('status' => 404)
+            );
+        }
+
+        $terms = get_terms(array(
+            'taxonomy' => $taxonomy,
+            'hide_empty' => false,
+        ));
+        if (is_wp_error($terms)) {
+            return $terms;
+        }
+
+        $items = array();
+        foreach ($terms as $term) {
+            $link = get_term_link($term, $taxonomy);
+            if (is_wp_error($link)) {
+                $link = '';
+            }
+            $items[] = array(
+                'id' => (int) $term->term_id,
+                'slug' => (string) $term->slug,
+                'name' => (string) $term->name,
+                'taxonomy' => $taxonomy,
+                'link' => (string) $link,
+            );
+        }
+
+        return rest_ensure_response(array('items' => $items));
+    }
+
     public static function handle_get_faq($request) {
+        if (self::is_taxonomy_resource(self::sanitize_resource_type($request->get_param('resource_type')))) {
+            return new WP_Error(
+                'smartgeo_faq_taxonomy_unsupported',
+                'FAQ blocks are only supported on posts, pages, and products.',
+                array('status' => 400)
+            );
+        }
         $post_id = absint($request->get_param('resource_id'));
         $state = self::get_faq_state($post_id);
         $state['renderable'] = self::is_renderable_faq_state($state);
@@ -148,6 +240,13 @@ final class SmartGEO_Companion {
     }
 
     public static function handle_upsert_faq($request) {
+        if (self::is_taxonomy_resource(self::sanitize_resource_type($request->get_param('resource_type')))) {
+            return new WP_Error(
+                'smartgeo_faq_taxonomy_unsupported',
+                'FAQ blocks are only supported on posts, pages, and products.',
+                array('status' => 400)
+            );
+        }
         $post_id = absint($request->get_param('resource_id'));
         $payload = $request->get_json_params();
         if (!is_array($payload)) {
@@ -174,6 +273,13 @@ final class SmartGEO_Companion {
     }
 
     public static function handle_delete_faq($request) {
+        if (self::is_taxonomy_resource(self::sanitize_resource_type($request->get_param('resource_type')))) {
+            return new WP_Error(
+                'smartgeo_faq_taxonomy_unsupported',
+                'FAQ blocks are only supported on posts, pages, and products.',
+                array('status' => 400)
+            );
+        }
         $post_id = absint($request->get_param('resource_id'));
         update_post_meta($post_id, self::FAQ_ENABLED_META, '0');
         delete_post_meta($post_id, self::FAQ_DATA_META);
@@ -184,12 +290,14 @@ final class SmartGEO_Companion {
     }
 
     public static function handle_get_seo($request) {
-        $post_id = absint($request->get_param('resource_id'));
-        return rest_ensure_response(self::get_seo_state($post_id));
+        $resource_type = self::sanitize_resource_type($request->get_param('resource_type'));
+        $resource_id = absint($request->get_param('resource_id'));
+        return rest_ensure_response(self::get_seo_state($resource_id, $resource_type));
     }
 
     public static function handle_update_seo($request) {
-        $post_id = absint($request->get_param('resource_id'));
+        $resource_type = self::sanitize_resource_type($request->get_param('resource_type'));
+        $resource_id = absint($request->get_param('resource_id'));
         $payload = $request->get_json_params();
         if (!is_array($payload)) {
             return new WP_Error('smartgeo_invalid_payload', 'Invalid SEO payload.', array('status' => 400));
@@ -222,8 +330,11 @@ final class SmartGEO_Companion {
         }
 
         if (array_key_exists('meta_description', $payload)) {
-            update_post_meta($post_id, $keys['description'], sanitize_text_field((string) $payload['meta_description']));
-            return rest_ensure_response(self::get_seo_state($post_id));
+            $updated = self::update_meta_description($resource_id, $resource_type, $keys, sanitize_text_field((string) $payload['meta_description']));
+            if (is_wp_error($updated)) {
+                return $updated;
+            }
+            return rest_ensure_response(self::get_seo_state($resource_id, $resource_type));
         }
 
         if (!array_key_exists('meta_description', $payload)) {
@@ -241,6 +352,10 @@ final class SmartGEO_Companion {
             return '';
         }
         return $resource_type;
+    }
+
+    private static function is_taxonomy_resource($resource_type) {
+        return in_array((string) $resource_type, array('product_cat'), true);
     }
 
     private static function detect_seo_provider() {
@@ -286,19 +401,27 @@ final class SmartGEO_Companion {
         );
     }
 
-    private static function get_seo_state($post_id) {
+    private static function get_seo_state($resource_id, $resource_type = 'post') {
         $provider = self::detect_seo_provider();
         $keys = self::seo_meta_keys($provider);
-        $post = get_post($post_id);
-        $post_title = $post ? (string) $post->post_title : '';
+        $post_title = '';
         $seo_title = '';
         $meta_description = '';
 
-        if (!empty($keys['title'])) {
-            $seo_title = (string) get_post_meta($post_id, $keys['title'], true);
-        }
-        if (!empty($keys['description'])) {
-            $meta_description = (string) get_post_meta($post_id, $keys['description'], true);
+        if (self::is_taxonomy_resource($resource_type)) {
+            $term = get_term($resource_id, $resource_type);
+            $post_title = ($term && !is_wp_error($term)) ? (string) $term->name : '';
+            $seo_title = self::get_taxonomy_seo_value($resource_id, $resource_type, $provider, 'title');
+            $meta_description = self::get_taxonomy_seo_value($resource_id, $resource_type, $provider, 'description');
+        } else {
+            $post = get_post($resource_id);
+            $post_title = $post ? (string) $post->post_title : '';
+            if (!empty($keys['title'])) {
+                $seo_title = (string) get_post_meta($resource_id, $keys['title'], true);
+            }
+            if (!empty($keys['description'])) {
+                $meta_description = (string) get_post_meta($resource_id, $keys['description'], true);
+            }
         }
 
         return array(
@@ -308,6 +431,50 @@ final class SmartGEO_Companion {
             'meta_description' => $meta_description,
             'post_title' => $post_title,
         );
+    }
+
+    private static function get_taxonomy_seo_value($term_id, $taxonomy, $provider, $field) {
+        if ($provider === 'yoast') {
+            if (!class_exists('WPSEO_Taxonomy_Meta')) {
+                return '';
+            }
+            $yoast_key = $field === 'description' ? 'desc' : 'title';
+            return (string) WPSEO_Taxonomy_Meta::get_term_meta($term_id, $taxonomy, $yoast_key);
+        }
+        if ($provider === 'rankmath') {
+            $key = $field === 'description' ? 'rank_math_description' : 'rank_math_title';
+            return (string) get_term_meta($term_id, $key, true);
+        }
+        return '';
+    }
+
+    private static function update_meta_description($resource_id, $resource_type, $keys, $value) {
+        if (self::is_taxonomy_resource($resource_type)) {
+            $provider = self::detect_seo_provider();
+            if ($provider === 'yoast') {
+                if (!class_exists('WPSEO_Taxonomy_Meta')) {
+                    return new WP_Error(
+                        'smartgeo_taxonomy_seo_unavailable',
+                        'Yoast taxonomy SEO fields are not available on this site.',
+                        array('status' => 409)
+                    );
+                }
+                WPSEO_Taxonomy_Meta::set_value($resource_id, $resource_type, 'desc', $value);
+                return true;
+            }
+            if ($provider === 'rankmath') {
+                update_term_meta($resource_id, 'rank_math_description', $value);
+                return true;
+            }
+            return new WP_Error(
+                'smartgeo_taxonomy_seo_unsupported',
+                'This taxonomy SEO provider is not supported yet.',
+                array('status' => 409)
+            );
+        }
+
+        update_post_meta($resource_id, $keys['description'], $value);
+        return true;
     }
 
     private static function sanitize_source($source) {

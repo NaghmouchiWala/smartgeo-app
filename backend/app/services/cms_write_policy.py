@@ -26,6 +26,17 @@ def _supports_companion_seo(cms_connection: dict[str, Any] | None) -> bool:
     return compatible
 
 
+def _supports_companion_taxonomy_seo(cms_connection: dict[str, Any] | None) -> bool:
+    if not _supports_companion_seo(cms_connection):
+        return False
+    caps = {
+        str(item or "").strip()
+        for item in list((cms_connection or {}).get("companion_capabilities") or [])
+        if str(item or "").strip()
+    }
+    return "companion_taxonomy_meta_description_write" in caps
+
+
 def _resolve_wordpress_policy(
     *,
     action_type: str,
@@ -55,6 +66,21 @@ def _resolve_wordpress_policy(
         }
 
     if action_type == "UPDATE_META_DESCRIPTION":
+        if resource_type == "product_cat":
+            taxonomy_ready = _supports_companion_taxonomy_seo(cms_connection)
+            safe_provider = provider in {SEO_PROVIDER_YOAST, SEO_PROVIDER_RANKMATH}
+            safe = taxonomy_ready and safe_provider
+            return {
+                "mode": COMPANION_ENHANCED if safe else MANUAL_REVIEW,
+                "write_target": "companion_seo_meta_description" if safe else "manual_only",
+                "safe": safe,
+                "warning": None
+                if safe
+                else "SmartGEO Companion must support WooCommerce category SEO fields before this category meta description can be published automatically.",
+                "provider": provider,
+                "applies_to_visible_content": False,
+                "companion_recommended": not safe and safe_provider,
+            }
         target = (
             cms_client.resolve_meta_description_target(resource_type, seo_provider=seo_provider, companion_seo_enabled=companion_seo_enabled)
             if cms_client and hasattr(cms_client, "resolve_meta_description_target")

@@ -141,6 +141,37 @@ class _FakeWooWordPressClient(_FakeWordPressClient):
         return _FakeWordPressClient.extract_mapping_fields(resource, resource_type)
 
 
+class _FakeWooCategoryWordPressClient(_FakeWooWordPressClient):
+    async def test_connection(self):
+        return {
+            "connected": True,
+            "user": "wp-user",
+            "capabilities": ["posts", "pages", "products"],
+            "companion_installed": True,
+            "companion_compatible": True,
+            "companion_version": "0.3.0",
+            "companion_capabilities": [
+                "companion_seo_read",
+                "companion_meta_description_write",
+                "companion_taxonomy_sync",
+                "companion_taxonomy_meta_description_write",
+            ],
+            "seo_provider": "yoast",
+        }
+
+    async def list_product_categories(self, *, page: int = 1, per_page: int = 100):
+        if page > 1:
+            return [], 1
+        return [
+            {
+                "id": 404,
+                "slug": "electromenager",
+                "name": "Electromenager",
+                "link": "https://example.com/categorie-produit/electromenager/",
+            }
+        ], 1
+
+
 class _FakeCompanionWordPressClient(_FakeWordPressClient):
     async def test_connection(self):
         return {
@@ -620,6 +651,56 @@ def test_cms_connect_sync_preview_wordpress_woocommerce_products_flow(client, mo
     preview = preview_res.json()
     assert preview["total_changes"] >= 1
     assert preview["changes"][0]["field"] == "title"
+
+
+def test_cms_sync_matches_woocommerce_product_categories_when_companion_exposes_terms(client, monkeypatch):
+    monkeypatch.setattr("app.services.cms_factory.WordPressClient", _FakeWooCategoryWordPressClient)
+
+    auth = _signup(client, name="CMS Woo Category", email="cms_woo_category@example.com", password="password123")
+    project_id = _create_project(
+        client,
+        token=auth["access_token"],
+        name="CMS Woo Category Project",
+        base_url="https://example.com",
+    )
+
+    page_id = str(ObjectId())
+    now = datetime.now(timezone.utc)
+    db = get_db()
+    db["pages"].insert_one(
+        {
+            "_id": ObjectId(page_id),
+            "project_id": project_id,
+            "url": "https://example.com/categorie-produit/electromenager",
+            "title": "Electromenager",
+            "html": "<html><body>Electromenager</body></html>",
+            "created_at": now,
+            "updated_at": now,
+        }
+    )
+
+    connect_res = client.post(
+        f"/projects/{project_id}/cms/connect",
+        headers=_auth_headers(auth["access_token"]),
+        json={
+            "cms_type": "wordpress",
+            "base_url": "https://example.com",
+            "username": "admin",
+            "app_password": "app-pass",
+        },
+    )
+    assert connect_res.status_code == 200, connect_res.text
+    assert "product_categories" not in connect_res.json()["capabilities"]
+    assert "companion_taxonomy_sync" in connect_res.json()["companion_capabilities"]
+
+    sync_res = client.post(f"/projects/{project_id}/cms/sync", headers=_auth_headers(auth["access_token"]))
+    assert sync_res.status_code == 200, sync_res.text
+    assert sync_res.json()["matched"] >= 1
+
+    mapping_doc = db["cms_page_mappings"].find_one({"project_id": project_id, "page_id": page_id})
+    assert mapping_doc is not None
+    assert mapping_doc["cms_resource_type"] == "product_cat"
+    assert mapping_doc["cms_resource_id"] == "404"
 
 
 def test_cms_sync_matches_urls_with_or_without_trailing_slash(client, monkeypatch):

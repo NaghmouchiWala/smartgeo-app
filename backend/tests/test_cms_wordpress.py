@@ -73,6 +73,24 @@ def test_extract_mapping_fields_parses_woocommerce_product_resource():
     ]
 
 
+def test_extract_mapping_fields_parses_woocommerce_product_category_resource():
+    resource = {
+        "id": 12,
+        "slug": "electromenager",
+        "name": "Electromenager",
+        "link": "https://example.com/categorie-produit/electromenager/",
+    }
+
+    mapping = WordPressClient.extract_mapping_fields(resource, "product_cat")
+
+    assert mapping["cms_type"] == "wordpress"
+    assert mapping["cms_resource_type"] == "product_cat"
+    assert mapping["cms_resource_id"] == "12"
+    assert mapping["cms_resource_slug"] == "electromenager"
+    assert mapping["cms_title"] == "Electromenager"
+    assert mapping["url"] == "https://example.com/categorie-produit/electromenager/"
+
+
 @pytest.mark.anyio
 async def test_get_resource_delegates_to_page_or_post(monkeypatch):
     client = WordPressClient(base_url="https://example.com", username="user", app_password="pass")
@@ -106,6 +124,18 @@ async def test_get_resource_delegates_to_product(monkeypatch):
     monkeypatch.setattr(client, "get_product", fake_get_product)
     product = await client.get_resource("product", "456")
     assert product == {"kind": "product", "id": 456}
+
+
+@pytest.mark.anyio
+async def test_get_resource_delegates_to_product_category(monkeypatch):
+    client = WordPressClient(base_url="https://example.com", username="user", app_password="pass")
+
+    async def fake_get_product_category(term_id: int):
+        return {"kind": "product_cat", "id": term_id}
+
+    monkeypatch.setattr(client, "get_product_category", fake_get_product_category)
+    category = await client.get_resource("product_cat", "789")
+    assert category == {"kind": "product_cat", "id": 789}
 
 
 @pytest.mark.anyio

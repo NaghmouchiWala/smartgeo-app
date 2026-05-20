@@ -332,6 +332,18 @@ async def _sync_resources(
                 break
             products_page += 1
 
+    if cms_type == "wordpress" and (
+        "product_categories" in (connection_capabilities or [])
+        or "companion_taxonomy_sync" in (connection_capabilities or [])
+    ):
+        categories_page = 1
+        while True:
+            categories, total_pages = await client.list_product_categories(page=categories_page)
+            resources.extend(("product_cat", row) for row in categories)
+            if categories_page >= total_pages:
+                break
+            categories_page += 1
+
     return resources, warnings
 
 
@@ -634,7 +646,10 @@ async def cms_sync(
         resources, warnings = await _sync_resources(
             client,
             cms_type=cms_type,
-            connection_capabilities=list(connection.get("capabilities") or []),
+            connection_capabilities=[
+                *list(connection.get("capabilities") or []),
+                *list(connection.get("companion_capabilities") or []),
+            ],
         )
         total_wp = len(resources)
         for resource_type, resource in resources:
