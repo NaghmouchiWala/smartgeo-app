@@ -47,9 +47,9 @@ const STATUS_TABS = [
 
 const READINESS_TABS: Array<{ value: RecommendationReadinessBucket; label: string; description: string }> = [
   { value: "ALL", label: "All", description: "Every visible recommendation" },
-  { value: "NEEDS_APPROVAL", label: "Needs review", description: "Can be approved before final Publish preview" },
-  { value: "CAN_PUBLISH", label: "Ready for Publish", description: "Approved and ready for final preview" },
-  { value: "NEEDS_SETUP", label: "WordPress setup", description: "Needs a page, media, or SEO plugin match first" },
+  { value: "NEEDS_APPROVAL", label: "Needs review", description: "Ready for a human decision" },
+  { value: "CAN_PUBLISH", label: "Ready for Publish", description: "Approved and ready for a final safety preview" },
+  { value: "NEEDS_SETUP", label: "WordPress setup", description: "Needs a WordPress page, media, or SEO field match first" },
   { value: "MANUAL_WORK", label: "Manual tasks", description: "Useful, but not automated in SmartGEO yet" },
   { value: "SAFETY_CHECKS", label: "Safety hold", description: "Needs fresher evidence or a safer draft" },
 ]
@@ -468,9 +468,9 @@ export function DashboardActionsTab({
       : readinessFilter === "NEEDS_APPROVAL"
         ? "No recommendations need review right now."
         : readinessFilter === "CAN_PUBLISH"
-          ? "No approved recommendations are ready for final Publish preview yet."
+          ? "No approved recommendations are ready for the final safety preview yet."
           : readinessFilter === "NEEDS_SETUP"
-            ? "No recommendations need WordPress matching right now."
+            ? "No recommendations need WordPress setup right now."
             : readinessFilter === "MANUAL_WORK"
               ? "No manual tasks match this filter right now."
               : readinessFilter === "SAFETY_CHECKS"
@@ -520,7 +520,7 @@ export function DashboardActionsTab({
           <div>
             <p className="text-sm font-medium text-foreground">Work queue</p>
             <p className="text-xs text-muted-foreground">
-              Separate recommendations that need review, WordPress matching, manual work, or final Publish preview.
+              Separate recommendations that need a decision, WordPress setup, manual work, or a final safety preview.
             </p>
           </div>
         </div>
@@ -635,9 +635,7 @@ export function DashboardActionsTab({
             {scanScope === "latest_completed" && latestCompletedJobId ? (
               <> &middot; latest scan {latestCompletedJobId.slice(0, 8)}</>
             ) : null}
-            {viewMode === "grouped" ? (
-              <> &middot; grouped by recommended outcome</>
-            ) : null}
+            {viewMode === "grouped" ? <> &middot; grouped by similar work</> : null}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -645,7 +643,7 @@ export function DashboardActionsTab({
             <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50/50 px-4 py-3 text-xs text-blue-900">
               Grouped view shows the top{" "}
               <span className="font-data tabular-nums">{GROUPED_ITEMS_PER_GROUP}</span>{" "}
-              recommendations inside large groups. Switch to list view or refine filters to review every item.
+              recommendations inside large groups. Switch to list view or refine filters to check every item.
             </div>
           ) : null}
           {loading ? (
