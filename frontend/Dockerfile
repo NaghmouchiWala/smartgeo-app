@@ -2,9 +2,11 @@ FROM node:22-alpine AS deps
 
 WORKDIR /app/frontend
 
-RUN corepack enable
+ARG PNPM_VERSION=11.3.0
 
-COPY frontend/package.json frontend/pnpm-lock.yaml ./
+RUN corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate
+
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
 
@@ -12,6 +14,7 @@ FROM node:22-alpine AS builder
 
 WORKDIR /app/frontend
 
+ARG PNPM_VERSION=11.3.0
 ARG NEXT_PUBLIC_API_BASE_URL
 ARG NEXT_PUBLIC_AUTH_ENFORCE_EMAIL_VERIFICATION
 ARG NEXT_PUBLIC_GOOGLE_OAUTH_CLIENT_ID
@@ -26,7 +29,8 @@ ARG SENTRY_ORG
 ARG SENTRY_FRONTEND_PROJECT
 ARG SENTRY_UPLOAD_SOURCE_MAPS
 
-ENV NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL} \
+ENV NEXT_TELEMETRY_DISABLED=1 \
+    NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL} \
     NEXT_PUBLIC_AUTH_ENFORCE_EMAIL_VERIFICATION=${NEXT_PUBLIC_AUTH_ENFORCE_EMAIL_VERIFICATION} \
     NEXT_PUBLIC_GOOGLE_OAUTH_CLIENT_ID=${NEXT_PUBLIC_GOOGLE_OAUTH_CLIENT_ID} \
     NEXT_PUBLIC_LANDING_ONLY=${NEXT_PUBLIC_LANDING_ONLY} \
@@ -40,7 +44,7 @@ ENV NEXT_PUBLIC_API_BASE_URL=${NEXT_PUBLIC_API_BASE_URL} \
     SENTRY_FRONTEND_PROJECT=${SENTRY_FRONTEND_PROJECT} \
     SENTRY_UPLOAD_SOURCE_MAPS=${SENTRY_UPLOAD_SOURCE_MAPS}
 
-RUN corepack enable
+RUN corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate
 
 COPY --from=deps /app/frontend/node_modules ./node_modules
 COPY frontend ./
@@ -51,12 +55,11 @@ RUN pnpm build
 FROM node:22-alpine AS runner
 
 ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
     HOSTNAME=0.0.0.0 \
     PORT=3000
 
 WORKDIR /app/frontend
-
-RUN corepack enable
 
 COPY --from=builder /app/frontend/package.json ./package.json
 COPY --from=builder /app/frontend/pnpm-lock.yaml ./pnpm-lock.yaml
@@ -67,4 +70,4 @@ COPY --from=builder /app/frontend/next.config.mjs ./next.config.mjs
 
 EXPOSE 3000
 
-CMD ["pnpm", "start"]
+CMD ["node", "node_modules/next/dist/bin/next", "start"]

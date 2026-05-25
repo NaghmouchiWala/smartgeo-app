@@ -18,6 +18,12 @@ COPY backend/requirements.fly.txt ./requirements.txt
 RUN pip install --upgrade pip setuptools wheel \
     && pip install -r requirements.txt
 
+RUN python -m playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m spacy download fr_core_news_md \
+    && python -m spacy download en_core_web_md
+
 COPY backend /app/backend
 
 EXPOSE 8080

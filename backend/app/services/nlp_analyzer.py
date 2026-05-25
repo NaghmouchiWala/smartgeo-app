@@ -29,7 +29,7 @@ MAX_CLEAN_TEXT_EXCERPT_CHARS = 4_000
 MAX_ENTITIES = 100
 MAX_TOPICS = 20
 
-_NLP_MODEL = None
+_NLP_MODELS: dict[str, Any | None] = {}
 _NLP_MODEL_LOCK = threading.Lock()
 
 
@@ -38,37 +38,71 @@ def _fallback_sentences(text: str) -> list[str]:
     return [part.strip() for part in segments if part.strip()]
 
 
-def _load_spacy_model():
-    global _NLP_MODEL
-    if _NLP_MODEL is not None:
-        return _NLP_MODEL
+def _language_hint(text: str, url: str, features: dict[str, Any] | None = None) -> str:
+    raw = ""
+    if features:
+        raw = str(features.get("html_lang") or features.get("language") or "").strip().lower()
+    if raw.startswith("fr"):
+        return "fr"
+    if raw.startswith("en"):
+        return "en"
+
+    lowered_url = url.lower()
+    if "/fr/" in lowered_url or lowered_url.endswith("/fr"):
+        return "fr"
+    if "/en/" in lowered_url or lowered_url.endswith("/en"):
+        return "en"
+
+    lowered_text = text.lower()
+    french_markers = (" le ", " la ", " les ", " des ", " pour ", " avec ", " produit ", " catégorie ", " prix ")
+    english_markers = (" the ", " and ", " for ", " with ", " product ", " category ", " price ", " buy ")
+    french_score = sum(lowered_text.count(marker) for marker in french_markers)
+    english_score = sum(lowered_text.count(marker) for marker in english_markers)
+    if french_score > english_score:
+        return "fr"
+    if english_score > french_score:
+        return "en"
+    return "default"
+
+
+def _spacy_model_candidates(language: str) -> list[str]:
+    override = os.getenv("SPACY_MODEL", "").strip()
+    fr_model = os.getenv("SPACY_MODEL_FR", "fr_core_news_md").strip()
+    en_model = os.getenv("SPACY_MODEL_EN", "en_core_web_md").strip()
+    if override:
+        return [override, fr_model, en_model]
+    if language == "en":
+        return [en_model, fr_model]
+    return [fr_model, en_model]
+
+
+def _load_spacy_model(language: str = "default"):
+    cache_key = language or "default"
+    if cache_key in _NLP_MODELS:
+        return _NLP_MODELS[cache_key]
     with _NLP_MODEL_LOCK:
-        if _NLP_MODEL is not None:
-            return _NLP_MODEL
+        if cache_key in _NLP_MODELS:
+            return _NLP_MODELS[cache_key]
         try:
             import spacy  # type: ignore
         except Exception:
             logger.info("spaCy unavailable, using fallback NLP analyzer")
-            _NLP_MODEL = None
+            _NLP_MODELS[cache_key] = None
             return None
 
-        model_candidates = [
-            os.getenv("SPACY_MODEL", "").strip(),
-            "fr_core_news_md",
-            "en_core_web_md",
-        ]
-        for candidate in model_candidates:
+        for candidate in _spacy_model_candidates(cache_key):
             if not candidate:
                 continue
             try:
-                _NLP_MODEL = spacy.load(candidate)
-                logger.info("NLP model loaded: %s", candidate)
-                return _NLP_MODEL
+                model = spacy.load(candidate)
+                logger.info("NLP model loaded for %s: %s", cache_key, candidate)
+                _NLP_MODELS[cache_key] = model
+                return model
             except Exception:
                 continue
 
-        logger.warning("No spaCy model available, using fallback NLP analyzer")
-        _NLP_MODEL = None
+        logger.warning("No spaCy model available for %s, using fallback NLP analyzer", cache_key)
+        _NLP_MODELS[cache_key] = None
         return None
 
 
@@ -236,7 +270,7 @@ def extract_nlp_signals(
             "clean_text_excerpt": "",
         }
 
-    nlp = _load_spacy_model()
+    nlp = _load_spacy_model(_language_hint(text, url, features))
     if nlp is None:
         return _fallback_extract(text, url, features)
 

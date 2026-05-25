@@ -1,11 +1,19 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
 services:
   caddy:
     image: caddy:2-alpine
     container_name: smartgeo_caddy
     restart: unless-stopped
     depends_on:
-      - frontend
-      - backend
+      frontend:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
     environment:
       ACME_EMAIL: ${ACME_EMAIL:-admin@geo4seo.com}
     ports:
@@ -16,6 +24,7 @@ services:
       - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
+    logging: *default-logging
     networks:
       - public
       - internal
@@ -40,23 +49,26 @@ services:
         SENTRY_UPLOAD_SOURCE_MAPS: ${SENTRY_UPLOAD_SOURCE_MAPS:-0}
     container_name: smartgeo_frontend
     restart: unless-stopped
+    env_file:
+      - frontend/.env.production
     environment:
       NODE_ENV: production
       PORT: 3000
       HOSTNAME: 0.0.0.0
-      SMTP_HOST: ${SMTP_HOST}
-      SMTP_PORT: ${SMTP_PORT:-465}
-      SMTP_SECURE: ${SMTP_SECURE:-true}
-      SMTP_USER: ${SMTP_USER}
-      SMTP_PASSWORD: ${SMTP_PASSWORD}
-      CONTACT_TO_EMAIL: ${CONTACT_TO_EMAIL}
-      CONTACT_FROM_EMAIL: ${CONTACT_FROM_EMAIL}
-      CONTACT_TRUST_PROXY_HEADERS: ${CONTACT_TRUST_PROXY_HEADERS:-false}
       SENTRY_ENVIRONMENT: production
-      SENTRY_RELEASE: ${SENTRY_RELEASE}
-      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0.05}
     expose:
       - "3000"
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "node -e \"fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\"",
+        ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 40s
+    logging: *default-logging
     networks:
       - internal
 
@@ -81,6 +93,13 @@ services:
         condition: service_healthy
     expose:
       - "8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:${PORT:-8080}/health >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    logging: *default-logging
     networks:
       - internal
 
@@ -96,6 +115,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    logging: *default-logging
     networks:
       - internal
 
@@ -107,4 +127,3 @@ volumes:
 networks:
   public:
   internal:
-    internal: true

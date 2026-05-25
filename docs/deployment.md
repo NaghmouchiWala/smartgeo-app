@@ -2,6 +2,11 @@
 
 This guide covers the deployment profiles currently supported by the repository.
 
+Before opening production to users, also complete
+[`docs/prod-launch-checklist.md`](prod-launch-checklist.md). Use
+[`docs/prod-runbook.md`](prod-runbook.md) for deploy, smoke test and rollback
+commands.
+
 ## Supported Profiles
 
 ### Local development
@@ -21,7 +26,8 @@ This guide covers the deployment profiles currently supported by the repository.
 
 - backend and frontend can run on a VPS behind a reverse proxy such as Nginx or Caddy
 - HTTPS should be enabled before exposing auth or CMS connection flows
-- MongoDB and Redis can start on the VPS for a small first launch, but backups must be configured before real customer data
+- Redis can run on the VPS as an internal container
+- MongoDB should stay on Mongo Atlas for the first launch
 - process management should use a service manager such as systemd, Docker Compose or PM2 depending on the final packaging choice
 
 For the first `geo4seo.com` launch, use the Docker Compose profile in
@@ -31,15 +37,33 @@ For the first `geo4seo.com` launch, use the Docker Compose profile in
 - The frontend runs internally on port 3000 and serves `geo4seo.com`.
 - The backend runs internally on port 8080 and serves `api.geo4seo.com`.
 - Redis runs as an internal container.
+- Backend, frontend and Redis have Docker healthchecks.
+- Compose applies bounded Docker JSON log files for the app containers.
+- The backend image includes Playwright Chromium for JS-rendered pages.
+- The backend image includes spaCy French and English models for production NLP signals.
 - MongoDB stays external on Mongo Atlas through `MONGO_URI`.
 - Azure/OpenAI, SMTP, Sentry and Google APIs stay external managed services.
 
 Run from the repository root on the VPS after copying the production env files:
 
 ```bash
-docker compose --env-file frontend/.env.production -f docker-compose.prod.yml config
-docker compose --env-file frontend/.env.production -f docker-compose.prod.yml up -d --build
+cp .env.deploy.example .env.deploy
+# edit .env.deploy, backend/.env.prod and frontend/.env.production before launch
+docker compose --env-file .env.deploy -f docker-compose.prod.yml config
+docker compose --env-file .env.deploy -f docker-compose.prod.yml up -d --build
 ```
+
+Environment ownership for this profile:
+
+- `.env.deploy`: Docker Compose and frontend build-time public values.
+- `backend/.env.prod`: backend secrets and backend runtime configuration.
+- `frontend/.env.production`: frontend runtime configuration, including the server-side contact form SMTP values.
+
+Do not put backend secrets such as `MONGO_URI`, `JWT_SECRET_KEY`,
+`GOOGLE_CLIENT_SECRET` or `AZURE_OPENAI_API_KEY` in `.env.deploy`.
+Do put public build-time frontend values such as
+`NEXT_PUBLIC_GOOGLE_OAUTH_CLIENT_ID` in `.env.deploy`, because Next.js bakes
+`NEXT_PUBLIC_*` values into the production build.
 
 ### Fly.io backend profile
 
@@ -56,11 +80,13 @@ Deployment-related files:
 - `docker-compose.yml`
 - `docker-compose.prod.yml`
 - `backend/Dockerfile`
+- `frontend/Dockerfile`
 - `backend/requirements.fly.txt`
 - `.dockerignore`
 - `fly.toml`
 
-The repository does not currently ship a first-party frontend container image. The intended frontend deployment target is Vercel.
+The repository ships a frontend container image for the first VPS profile.
+Vercel remains a possible future frontend deployment target.
 
 ## Local Development
 
@@ -97,6 +123,12 @@ Health check:
 GET http://127.0.0.1:8000/health
 ```
 
+The production frontend container also exposes:
+
+```text
+GET /api/health
+```
+
 ## Backend Environment
 
 Required:
@@ -119,9 +151,9 @@ Strongly recommended:
 - `SENTRY_PROFILES_SAMPLE_RATE`
 - `SMTP_HOST`
 - `SMTP_PORT`
-- `SMTP_USERNAME`
+- `SMTP_USER`
 - `SMTP_PASSWORD`
-- `SMTP_FROM_EMAIL`
+- `EMAIL_FROM`
 - `CONTACT_TO_EMAIL`
 - `CONTACT_TRUST_PROXY_HEADERS`
 
@@ -151,6 +183,8 @@ GEO and AI:
 - `OLLAMA_BASE_URL`
 - `OLLAMA_MODEL`
 - `SPACY_MODEL`
+- `SPACY_MODEL_FR`
+- `SPACY_MODEL_EN`
 - `EMBEDDING_PROVIDER`
 - `EMBEDDING_MODEL`
 - `MAX_PROMPT_TEST_PAGES`
@@ -187,7 +221,11 @@ Build-only Sentry variables:
 
 Contact form variables, if enabled:
 
-- `RESEND_API_KEY`
+- `SMTP_HOST`
+- `SMTP_PORT`
+- `SMTP_SECURE`
+- `SMTP_USER`
+- `SMTP_PASSWORD`
 - `CONTACT_TO_EMAIL`
 - `CONTACT_FROM_EMAIL`
 - `CONTACT_TRUST_PROXY_HEADERS`
@@ -218,7 +256,7 @@ MAX_PROMPT_TEST_PAGES=20
 CMS_WP_RATE_LIMIT_RPM=30
 ```
 
-This profile favors uptime and predictable memory use. Azure/OpenAI can be enabled for bounded draft refresh jobs, while local Ollama should remain a development fallback unless explicitly enabled. Full local development can enable Playwright, spaCy, Ollama and embeddings; small hosted deployments should enable heavier workers only when the host has enough memory and cold-start budget.
+This profile favors uptime and predictable memory use. Azure/OpenAI can be enabled for bounded draft refresh jobs, while local Ollama should remain a development fallback unless explicitly enabled. The VPS backend image includes Playwright Chromium because browser rendering is part of crawl quality, and spaCy FR/EN models because NLP signals feed page classification, recommendations and meta-description fact packs. Full local development can also enable local Ollama and embeddings; small hosted deployments should enable those heavier extras only when the host has enough memory and cold-start budget.
 
 Sentry should be enabled in production by setting `SENTRY_DSN` in the server secret manager. Keep `SENTRY_SEND_DEFAULT_PII=false` and `SENTRY_ENABLE_LOGS=false` at launch because the app handles users, CMS connections and customer URLs. Enable log forwarding only after log redaction has been audited. The debug endpoint must stay disabled unless testing a private deployment:
 

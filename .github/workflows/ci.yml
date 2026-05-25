@@ -1,0 +1,152 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - feature/wassim-backend-foundation
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend targeted tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install -r backend/requirements.txt
+
+      - name: Run targeted backend tests
+        env:
+          ENV: test
+          MONGO_URI: mongodb://localhost:27017
+          MONGO_DB: smartgeo_test
+          JWT_SECRET_KEY: ci-jwt-secret-not-for-prod
+          TOKEN_ENCRYPTION_KEY: 3kEmW0wuvs1eFGOB-2f5xGgM1C5o6nCBJ_Wk3Zr34AA=
+          REDIS_URL: redis://localhost:6379/0
+          AUTH_ENFORCE_EMAIL_VERIFICATION: "0"
+        run: |
+          python -m pytest \
+            backend/tests/test_nlp_analyzer.py \
+            backend/tests/test_recommendation_readiness.py \
+            backend/tests/test_actions_display_summaries.py \
+            -q
+
+  frontend:
+    name: Frontend typecheck and focused tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Enable pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@11.3.0 --activate
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm exec tsc --noEmit
+
+      - name: Run focused frontend tests
+        run: pnpm test -- dashboard-actions-tab
+
+  docker-compose:
+    name: Production compose config
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Create non-secret CI env files
+        run: |
+          cat > .env.deploy <<'EOF'
+          ACME_EMAIL=admin@geo4seo.com
+          NEXT_PUBLIC_API_BASE_URL=https://api.geo4seo.com
+          NEXT_PUBLIC_AUTH_ENFORCE_EMAIL_VERIFICATION=1
+          NEXT_PUBLIC_GOOGLE_OAUTH_CLIENT_ID=ci-google-client-id.apps.googleusercontent.com
+          NEXT_PUBLIC_LANDING_ONLY=false
+          NEXT_PUBLIC_SENTRY_DSN=
+          NEXT_PUBLIC_SENTRY_ENVIRONMENT=production
+          NEXT_PUBLIC_SENTRY_RELEASE=ci
+          NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE=0
+          NEXT_PUBLIC_SENTRY_REPLAYS_SESSION_SAMPLE_RATE=0
+          NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE=0
+          SENTRY_ORG=wassim-fj
+          SENTRY_FRONTEND_PROJECT=javascript-nextjs
+          SENTRY_UPLOAD_SOURCE_MAPS=0
+          EOF
+
+          cat > backend/.env.prod <<'EOF'
+          ENV=production
+          MONGO_URI=mongodb://localhost:27017/seo_optimizer_prod
+          MONGO_DB=seo_optimizer_prod
+          JWT_SECRET_KEY=ci-jwt-secret-not-for-prod
+          TOKEN_ENCRYPTION_KEY=3kEmW0wuvs1eFGOB-2f5xGgM1C5o6nCBJ_Wk3Zr34AA=
+          FRONTEND_BASE_URL=https://geo4seo.com
+          ALLOWED_ORIGINS=https://geo4seo.com,https://www.geo4seo.com
+          GOOGLE_OAUTH_CLIENT_ID=ci-google-client-id.apps.googleusercontent.com
+          GOOGLE_CLIENT_ID=ci-google-client-id.apps.googleusercontent.com
+          GOOGLE_CLIENT_SECRET=ci-google-client-secret
+          GOOGLE_REDIRECT_URI=https://api.geo4seo.com/auth/google/callback
+          REDIS_URL=redis://redis:6379/0
+          SMTP_HOST=localhost
+          SMTP_PORT=465
+          SMTP_USER=ci@example.com
+          SMTP_PASSWORD=ci-password
+          EMAIL_FROM=SmartGEO <ci@example.com>
+          SENTRY_DSN=
+          SENTRY_ENVIRONMENT=production
+          SENTRY_TRACES_SAMPLE_RATE=0
+          SENTRY_PROFILES_SAMPLE_RATE=0
+          SENTRY_ENABLE_LOGS=false
+          SENTRY_SEND_DEFAULT_PII=false
+          EOF
+
+          cat > frontend/.env.production <<'EOF'
+          NEXT_PUBLIC_API_BASE_URL=https://api.geo4seo.com
+          NEXT_PUBLIC_AUTH_ENFORCE_EMAIL_VERIFICATION=1
+          NEXT_PUBLIC_GOOGLE_OAUTH_CLIENT_ID=ci-google-client-id.apps.googleusercontent.com
+          NEXT_PUBLIC_LANDING_ONLY=false
+          NEXT_PUBLIC_SENTRY_DSN=
+          NEXT_PUBLIC_SENTRY_ENVIRONMENT=production
+          NEXT_PUBLIC_SENTRY_RELEASE=ci
+          NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE=0
+          NEXT_PUBLIC_SENTRY_REPLAYS_SESSION_SAMPLE_RATE=0
+          NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE=0
+          SMTP_HOST=localhost
+          SMTP_PORT=465
+          SMTP_USER=ci@example.com
+          SMTP_PASSWORD=ci-password
+          CONTACT_TO_EMAIL=ci@example.com
+          EOF
+
+      - name: Validate production compose
+        run: docker compose --env-file .env.deploy -f docker-compose.prod.yml config --quiet

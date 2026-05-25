@@ -26,6 +26,7 @@ frontend/.pnpm-debug.log*
 # Environment files (secrets)
 # ======================
 .env
+.env.deploy
 .env.local
 .env.*.local
 .env.production

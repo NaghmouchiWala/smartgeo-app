@@ -1,0 +1,126 @@
+name: Deploy production
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to VPS
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: production
+      url: https://geo4seo.com
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure SSH
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          test -n "$VPS_HOST"
+          test -n "$VPS_USER"
+          test -n "$VPS_SSH_KEY"
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/smartgeo_vps
+          chmod 600 ~/.ssh/smartgeo_vps
+          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+
+      - name: Create deployment archive
+        run: |
+          tar \
+            --exclude='.git' \
+            --exclude='.github/prompts' \
+            --exclude='.pytest_cache' \
+            --exclude='.mypy_cache' \
+            --exclude='.ruff_cache' \
+            --exclude='.idea' \
+            --exclude='.vscode' \
+            --exclude='backend/.venv' \
+            --exclude='frontend/node_modules' \
+            --exclude='frontend/.next' \
+            --exclude='frontend/.env.local' \
+            --exclude='backend/.env' \
+            --exclude='backend/.env.prod' \
+            --exclude='frontend/.env.production' \
+            --exclude='.env.deploy' \
+            --exclude='dist' \
+            --exclude='Test_data' \
+            --exclude='**/__pycache__' \
+            --exclude='**/*.pyc' \
+            --exclude='backend/tests' \
+            --exclude='frontend/__tests__' \
+            --exclude='frontend/tsconfig.tsbuildinfo' \
+            --exclude='*.log' \
+            -czf smartgeo-deploy.tar.gz .
+
+      - name: Upload archive to VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          scp -i ~/.ssh/smartgeo_vps smartgeo-deploy.tar.gz "$VPS_USER@$VPS_HOST:/tmp/smartgeo-deploy.tar.gz"
+
+      - name: Deploy on VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_DEPLOY_PATH: ${{ vars.VPS_DEPLOY_PATH || '/opt/smartgeo' }}
+        run: |
+          ssh -i ~/.ssh/smartgeo_vps "$VPS_USER@$VPS_HOST" "VPS_DEPLOY_PATH='$VPS_DEPLOY_PATH' bash -s" <<'REMOTE'
+          set -eu
+          deploy_path="${VPS_DEPLOY_PATH:-/opt/smartgeo}"
+          cd "$deploy_path"
+
+          tmp_env_dir="$(mktemp -d)"
+          for f in .env.deploy backend/.env.prod frontend/.env.production; do
+            if [ -f "$f" ]; then
+              mkdir -p "$tmp_env_dir/$(dirname "$f")"
+              cp "$f" "$tmp_env_dir/$f"
+            fi
+          done
+
+          backup="$HOME/smartgeo-backups/smartgeo.$(date +%Y%m%d%H%M%S)"
+          mkdir -p "$backup"
+          cp -a . "$backup/"
+
+          find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          tar -xzf /tmp/smartgeo-deploy.tar.gz -C "$deploy_path"
+          rm -f /tmp/smartgeo-deploy.tar.gz
+
+          for f in .env.deploy backend/.env.prod frontend/.env.production; do
+            if [ -f "$tmp_env_dir/$f" ]; then
+              mkdir -p "$(dirname "$f")"
+              cp "$tmp_env_dir/$f" "$f"
+            else
+              echo "Missing preserved env file: $f" >&2
+              exit 1
+            fi
+          done
+          rm -rf "$tmp_env_dir"
+
+          docker compose --env-file .env.deploy -f docker-compose.prod.yml config --quiet
+          docker compose --env-file .env.deploy -f docker-compose.prod.yml build backend frontend
+          docker compose --env-file .env.deploy -f docker-compose.prod.yml up -d
+          docker compose --env-file .env.deploy -f docker-compose.prod.yml ps
+          REMOTE
+
+      - name: Public health checks
+        run: |
+          curl -fsS https://api.geo4seo.com/health
+          curl -fsS https://geo4seo.com/api/health
+          curl -fsSI https://geo4seo.com/ >/dev/null

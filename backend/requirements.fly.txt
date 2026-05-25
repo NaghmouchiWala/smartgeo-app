@@ -15,6 +15,13 @@ httpx[http2]==0.28.1
 # Hybrid crawl: TLS impersonation fallback (bypass Cloudflare/WAF)
 curl_cffi==0.14.0
 
+# Hybrid crawl: JS rendering fallback for SPA/thin HTML pages.
+# The Dockerfile installs the Chromium browser runtime.
+playwright==1.58.0
+
+# Production NLP signals for page classification and recommendation context.
+spacy==3.7.5
+
 google-auth==2.38.0
 google-auth-oauthlib==1.2.1
 google-api-python-client==2.164.0
