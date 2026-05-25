@@ -1,9 +1,8 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Button } from "@/components/ui/button"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Loader2, AlertTriangle, CheckCircle2, Play, CalendarClock, Eye, Clock3 } from "lucide-react"
@@ -28,6 +27,12 @@ function pluralize(count: number, singular: string, plural = `${singular}s`): st
   return `${count} ${count === 1 ? singular : plural}`
 }
 
+function resetScrollPosition(element: HTMLDivElement | null): void {
+  if (element) {
+    element.scrollTop = 0
+  }
+}
+
 export function ExecuteActionsDialog({
   projectId,
   actionIds,
@@ -43,10 +48,12 @@ export function ExecuteActionsDialog({
   const [error, setError] = useState<string | null>(null)
   const [isExecuting, setIsExecuting] = useState(false)
   const [scheduleOpen, setScheduleOpen] = useState(false)
+  const previewScrollRef = useRef<HTMLDivElement>(null)
 
   const loadPreviews = useCallback(async () => {
     setLoading(true)
     setError(null)
+    resetScrollPosition(previewScrollRef.current)
     try {
       const dryRunRes = await dryRunActions(projectId, actionIds)
       setDryRunResults(dryRunRes.results)
@@ -80,6 +87,12 @@ export function ExecuteActionsDialog({
       setError(null)
     }
   }, [actionIds, loadPreviews, open])
+
+  useEffect(() => {
+    if (open && !loading) {
+      resetScrollPosition(previewScrollRef.current)
+    }
+  }, [dryRunResults.length, loading, open])
 
   const handleExecute = async () => {
     setIsExecuting(true)
@@ -145,8 +158,8 @@ export function ExecuteActionsDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent className="max-h-[90vh] sm:max-w-175 flex flex-col">
-          <DialogHeader>
+        <DialogContent className="!flex h-[min(94vh,760px)] flex-col overflow-hidden sm:max-w-[900px]">
+          <DialogHeader className="shrink-0 pr-8">
             <DialogTitle className="flex items-center gap-2">
               <Play className="h-5 w-5 text-primary" />
               {hasBlockingResults ? "Changes Need Attention" : `Review ${actionIds.length} Change${actionIds.length !== 1 ? "s" : ""}`}
@@ -170,9 +183,7 @@ export function ExecuteActionsDialog({
               <AlertDescription>{error}</AlertDescription>
             </Alert>
           ) : (
-            <div className="flex flex-col gap-4 overflow-hidden">
-              {allSelectedActionsPreviewable ? <ImpactEstimateCard estimate={impactEstimate} /> : null}
-
+            <div ref={previewScrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto pb-4 pr-1">
               {(warningsCount > 0 || skipCount > 0 || failCount > 0) && (
                 <Alert variant="destructive" className="bg-destructive/10 text-destructive border-destructive/20">
                   <AlertTriangle className="h-4 w-4" />
@@ -187,28 +198,19 @@ export function ExecuteActionsDialog({
                 </Alert>
               )}
 
-              {stalenessNotes.length > 0 && (
-                <Alert>
-                  <Clock3 className="h-4 w-4" />
-                  <AlertTitle>Connection context</AlertTitle>
-                  <AlertDescription>
-                    {stalenessNotes.map((item) => (
-                      <div key={item}>{item}</div>
-                    ))}
-                  </AlertDescription>
-                </Alert>
-              )}
-
-              <div className="flex-1 overflow-hidden flex flex-col border rounded-md">
+              <div className="flex flex-col rounded-md border">
                 <div className="bg-muted px-4 py-2 text-sm font-medium border-b flex items-center gap-2">
                   <Eye className="h-4 w-4" />
-                  Readiness check
+                  Final preview
                 </div>
-                <ScrollArea className="flex-1 p-4 max-h-75">
+                <div className={dryRunResults.length > 2 ? "max-h-[300px] overflow-y-auto p-4" : "p-4"}>
                   <div className="space-y-4">
-                    {dryRunResults.map((result, i) => (
-                      <div key={i} className="border rounded-md p-3 text-sm">
-                        <div className="flex items-center justify-between mb-2">
+                    {dryRunResults.map((result, i) => {
+                      const hasCurrentValue = String(result.current_value ?? "").trim().length > 0
+
+                      return (
+                        <div key={i} className="border rounded-md p-2 text-sm">
+                        <div className="flex items-center justify-between mb-1">
                           <span className="text-xs text-muted-foreground">Change {i + 1}</span>
                           <div className="flex flex-wrap items-center justify-end gap-2">
                             {result.mode ? (
@@ -229,8 +231,8 @@ export function ExecuteActionsDialog({
                         </div>
 
                         {result.write_target ? (
-                          <div className="mb-2 text-xs text-muted-foreground">
-                            Update area: <span>{formatWriteTarget(result.write_target)}</span>
+                          <div className="mb-1 text-xs text-muted-foreground">
+                            {formatWriteTarget(result.write_target)}
                           </div>
                         ) : null}
                         
@@ -247,27 +249,45 @@ export function ExecuteActionsDialog({
                         )}
 
                         {(result.current_value !== undefined || result.proposed_value !== undefined) ? (
-                          <div className="mt-4 space-y-2">
-                            <div className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Changes for {result.field || 'field'}</div>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                              <div className="rounded-md border border-destructive/20 bg-destructive/5 overflow-hidden flex flex-col">
-                                <div className="bg-destructive/10 px-3 py-1.5 text-xs font-medium text-destructive border-b border-destructive/10 flex items-center justify-between">
-                                  <span>Current version</span>
-                                  <span className="text-[10px] opacity-70">Before publishing</span>
+                          <div className="mt-2 space-y-2">
+                            <div className="space-y-2">
+                              {hasCurrentValue ? (
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                  <div className="rounded-md border border-destructive/20 bg-destructive/5 overflow-hidden flex flex-col">
+                                    <div className="bg-destructive/10 px-3 py-1.5 text-xs font-medium text-destructive border-b border-destructive/10 flex items-center justify-between">
+                                      <span>Current version</span>
+                                      <span className="text-[10px] opacity-70">Before publishing</span>
+                                    </div>
+                                    <div className="p-3 text-sm text-destructive/90 whitespace-pre-wrap wrap-break-word flex-1">
+                                      {result.current_value}
+                                    </div>
+                                  </div>
+                                  <div className="rounded-md border border-emerald-500/20 bg-emerald-500/5 overflow-hidden flex flex-col">
+                                    <div className="bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-600 border-b border-emerald-500/10 flex items-center justify-between">
+                                      <span>New version</span>
+                                      <span className="text-[10px] opacity-70">Preview only</span>
+                                    </div>
+                                    <div className="p-3 text-sm text-emerald-600/90 whitespace-pre-wrap wrap-break-word flex-1">
+                                      {result.proposed_value || <span className="italic opacity-50">Empty</span>}
+                                    </div>
+                                  </div>
                                 </div>
-                                <div className="p-3 text-sm text-destructive/90 whitespace-pre-wrap wrap-break-word flex-1">
-                                  {result.current_value || <span className="italic opacity-50">Empty</span>}
-                                </div>
-                              </div>
-                              <div className="rounded-md border border-emerald-500/20 bg-emerald-500/5 overflow-hidden flex flex-col">
-                                <div className="bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-600 border-b border-emerald-500/10 flex items-center justify-between">
-                                  <span>New version</span>
-                                  <span className="text-[10px] opacity-70">Preview only</span>
-                                </div>
-                                <div className="p-3 text-sm text-emerald-600/90 whitespace-pre-wrap wrap-break-word flex-1">
-                                  {result.proposed_value || <span className="italic opacity-50">Empty</span>}
-                                </div>
-                              </div>
+                              ) : (
+                                <>
+                                  <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                                    Current version: empty
+                                  </div>
+                                  <div className="rounded-md border border-emerald-500/20 bg-emerald-500/5 overflow-hidden">
+                                    <div className="bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-600 border-b border-emerald-500/10 flex items-center justify-between">
+                                      <span>New version</span>
+                                      <span className="text-[10px] opacity-70">Preview only</span>
+                                    </div>
+                                    <div className="p-3 text-sm text-emerald-600/90 whitespace-pre-wrap wrap-break-word">
+                                      {result.proposed_value || <span className="italic opacity-50">Empty</span>}
+                                    </div>
+                                  </div>
+                                </>
+                              )}
                             </div>
                           </div>
                         ) : result.faq_preview ? (
@@ -301,15 +321,30 @@ export function ExecuteActionsDialog({
                             </pre>
                           </div>
                         ) : null}
-                      </div>
-                    ))}
+                        </div>
+                      )
+                    })}
                   </div>
-                </ScrollArea>
+                </div>
               </div>
+
+              {allSelectedActionsPreviewable ? <ImpactEstimateCard estimate={impactEstimate} /> : null}
+
+              {stalenessNotes.length > 0 && (
+                <Alert>
+                  <Clock3 className="h-4 w-4" />
+                  <AlertTitle>Connection context</AlertTitle>
+                  <AlertDescription>
+                    {stalenessNotes.map((item) => (
+                      <div key={item}>{item}</div>
+                    ))}
+                  </AlertDescription>
+                </Alert>
+              )}
             </div>
           )}
 
-          <DialogFooter className="mt-4">
+          <DialogFooter className="relative z-10 shrink-0 border-t bg-background pt-4">
             <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isExecuting}>
               Cancel
             </Button>

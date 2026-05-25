@@ -54,9 +54,7 @@ export function CmsPreviewDrawer({ projectId, pageId, isOpen, onClose }: CmsPrev
   }
 
   const metadata: CmsPreviewMetadata = preview?.metadata || {}
-  const pageMeta = typeof metadata.page_id === "string" ? metadata.page_id : pageId
   const resourceType = typeof metadata.cms_resource_type === "string" ? metadata.cms_resource_type : "--"
-  const resourceId = typeof metadata.cms_resource_id === "string" ? metadata.cms_resource_id : "--"
   const rawWarnings = Array.isArray(preview?.warnings) ? preview.warnings : Array.isArray(metadata.warnings) ? metadata.warnings : []
   const previewWarnings = rawWarnings.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
   const connectionFreshness = [
@@ -87,20 +85,12 @@ export function CmsPreviewDrawer({ projectId, pageId, isOpen, onClose }: CmsPrev
         ) : (
           <div className="mt-6 space-y-6">
             <div className="space-y-3">
-              <div>
-                <div className="text-sm font-medium text-muted-foreground">Page reference</div>
-                <div className="mt-1 font-mono text-xs break-all">{pageMeta}</div>
-              </div>
               <div className="flex items-center gap-3">
                 <div>
                   <div className="text-sm font-medium text-muted-foreground">CMS item type</div>
                   <Badge variant="secondary" className="mt-1">
                     {resourceType}
                   </Badge>
-                </div>
-                <div>
-                  <div className="text-sm font-medium text-muted-foreground">CMS item ID</div>
-                  <div className="mt-1 font-mono text-xs">{resourceId}</div>
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">

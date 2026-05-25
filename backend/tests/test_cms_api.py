@@ -106,6 +106,7 @@ class _FakeWooWordPressClient(_FakeWordPressClient):
                 "regular_price": "1399.900",
                 "sale_price": "1299.900",
                 "stock_status": "instock",
+                "short_description": "<p>Smartphone Android avec ecran AMOLED et format compact.</p>",
             }
         ], 1
 
@@ -139,6 +140,7 @@ class _FakeWooWordPressClient(_FakeWordPressClient):
                     "stock_status": str(resource.get("stock_status") or ""),
                     "availability": "InStock",
                 },
+                "cms_excerpt": str(resource.get("short_description") or ""),
             }
         return _FakeWordPressClient.extract_mapping_fields(resource, resource_type)
 
@@ -646,6 +648,7 @@ def test_cms_connect_sync_preview_wordpress_woocommerce_products_flow(client, mo
     assert features["price_value"] == "1299.900"
     assert features["price_currency"] == "TND"
     assert features["availability"] == "InStock"
+    assert features["cms_visible_description"] == "Smartphone Android avec ecran AMOLED et format compact."
     assert features["fact_bank"]["facts"]["price"]["value"] == "1299.900"
     assert features["fact_bank"]["facts"]["price_currency"]["value"] == "TND"
 

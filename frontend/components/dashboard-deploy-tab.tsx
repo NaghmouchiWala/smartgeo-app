@@ -294,7 +294,7 @@ export function DashboardDeployTab({
     }
   }, [currentPage, safePage])
 
-  // ── Per-action selection (extracted hook) ──────────────────────
+  // Per-action selection.
   const {
     selectedIds,
     selectedIdArray: selectedActionIds,
@@ -373,9 +373,9 @@ export function DashboardDeployTab({
   }
 
   return (
-    <div className="space-y-6 p-6">
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-6">
+    <div className="min-w-0 space-y-5 p-4 sm:space-y-6 sm:p-6">
+      <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-3 lg:gap-6">
+        <div className="min-w-0 space-y-5 sm:space-y-6 lg:col-span-2">
           {/* Platform / CMS connection card */}
           {cmsLoading ? (
             <Card>
@@ -395,7 +395,7 @@ export function DashboardDeployTab({
                 </CardTitle>
               </CardHeader>
               <CardContent>
-                <div className="flex items-center gap-4">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
                   {(() => {
                     const meta = PLATFORM_META[cmsStatus?.cms_type ?? ""] ?? PLATFORM_META.wordpress
                     const Icon = meta.icon
@@ -405,10 +405,10 @@ export function DashboardDeployTab({
                       </div>
                     )
                   })()}
-                  <div>
+                  <div className="min-w-0">
                     <p className="font-medium text-foreground">{platformLabel}</p>
                     {cmsStatus?.base_url && (
-                      <p className="text-xs text-muted-foreground">{cmsStatus.base_url.replace(/^https?:\/\//, "")}</p>
+                      <p className="break-all text-xs text-muted-foreground sm:truncate">{cmsStatus.base_url.replace(/^https?:\/\//, "")}</p>
                     )}
                     {cmsStatus?.last_sync_at && (
                       <p className="mt-0.5 text-xs text-muted-foreground">
@@ -421,7 +421,7 @@ export function DashboardDeployTab({
                       </p>
                     )}
                   </div>
-                  <Badge variant="outline" className="ml-auto text-green-600 border-green-200">
+                  <Badge variant="outline" className="border-green-200 text-green-600 sm:ml-auto">
                     Connected
                   </Badge>
                 </div>
@@ -470,7 +470,7 @@ export function DashboardDeployTab({
 
           {/* Approved actions list */}
           <Card>
-            <CardHeader className="pb-3 flex flex-row items-center justify-between">
+            <CardHeader className="flex flex-col gap-3 pb-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <CardTitle className="text-base">Approved changes</CardTitle>
                 <CardDescription>
@@ -483,7 +483,7 @@ export function DashboardDeployTab({
               </div>
               <Button 
                 size="sm" 
-                className="gap-2" 
+                className="w-full gap-2 sm:w-auto"
                 disabled={!canDeploy} 
                 onClick={openExecuteReview}
               >
@@ -575,7 +575,7 @@ export function DashboardDeployTab({
                                 && (action.page_type === "product" || (!action.page_type && action.cms_resource_type === "product"))) && (
                                 <Badge variant="secondary" className="gap-1 text-xs text-blue-600 border-blue-200 bg-blue-50 dark:text-blue-300 dark:bg-blue-950/30">
                                   <Info className="h-3 w-3" />
-                                  Review product support
+                                  Product SEO field
                                 </Badge>
                               )}
                             </div>
@@ -598,7 +598,7 @@ export function DashboardDeployTab({
                       {totalPages > 1 ? (
                         <div className="flex items-center justify-between border-t border-border pt-3 mt-3 text-xs text-muted-foreground">
                           <p>
-                            Showing <span className="font-data tabular-nums">{Math.min(readyActions.length, (safePage - 1) * PAGE_SIZE + 1)}</span>–
+                            Showing <span className="font-data tabular-nums">{Math.min(readyActions.length, (safePage - 1) * PAGE_SIZE + 1)}</span>-
                             <span className="font-data tabular-nums">{Math.min(safePage * PAGE_SIZE, readyActions.length)}</span> of{" "}
                             <span className="font-data tabular-nums">{readyActions.length}</span>
                           </p>
@@ -684,7 +684,7 @@ export function DashboardDeployTab({
           </Card>
         </div>
 
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-5 sm:space-y-6">
           <div id="controlled-publish-card">
             <ApplyV0ReadinessCard
               projectId={projectId}

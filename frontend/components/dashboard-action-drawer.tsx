@@ -11,7 +11,11 @@ import type { DashboardAction } from "@/lib/action-types"
 import { getAuditHistoryById, getPageAuditHistory } from "@/lib/audit-api"
 import type { AuditHistorySeriesItem } from "@/lib/audit-types"
 import { CompanionBadge, RecommendationConfidenceBadge, VisibleContentBadge, WritePolicyBadge } from "@/components/write-policy-badge"
-import type { RecommendationReadinessBucket } from "@/lib/action-types"
+import {
+  proposedStatusLabelForReadiness,
+  readinessTitle,
+  readinessTone,
+} from "@/lib/recommendation-readiness-copy"
 
 interface ActionDrawerProps {
   action: DashboardAction | null
@@ -66,23 +70,23 @@ function formatFieldModified(value?: string | null) {
     .replace(/^\w/, (letter) => letter.toUpperCase())
 }
 
-function readinessTone(bucket?: RecommendationReadinessBucket) {
-  if (bucket === "CAN_PUBLISH") return "border-emerald-200 bg-emerald-50 text-emerald-700"
-  if (bucket === "NEEDS_APPROVAL") return "border-blue-200 bg-blue-50 text-blue-700"
-  if (bucket === "NEEDS_SETUP") return "border-amber-200 bg-amber-50 text-amber-800"
-  if (bucket === "MANUAL_WORK") return "border-slate-200 bg-slate-50 text-slate-700"
-  if (bucket === "SAFETY_CHECKS") return "border-red-200 bg-red-50 text-red-700"
-  return "border-border bg-background text-muted-foreground"
-}
-
-function readinessTitle(bucket?: RecommendationReadinessBucket) {
-  if (bucket === "CAN_PUBLISH") return "Ready for Publish"
-  if (bucket === "NEEDS_APPROVAL") return "Needs review"
-  if (bucket === "NEEDS_SETUP") return "WordPress setup"
-  if (bucket === "MANUAL_WORK") return "Manual task"
-  if (bucket === "SAFETY_CHECKS") return "Safety hold"
-  if (bucket === "DONE") return "Done"
-  return "Work queue"
+function formatGeoSignal(value?: string | null) {
+  if (!value) return "AI visibility"
+  const labels: Record<string, string> = {
+    answer_first_score: "Answer-first summary",
+    citation_readiness_score: "Citation readiness",
+    content_depth_score: "Content depth",
+    entity_coverage_score: "Entity coverage",
+    evidence_score: "Evidence strength",
+    freshness_score: "Freshness",
+    structure_score: "Page structure",
+  }
+  if (labels[value]) return labels[value]
+  return value
+    .replace(/_score$/i, "")
+    .replaceAll("_", " ")
+    .toLowerCase()
+    .replace(/^\w/, (letter) => letter.toUpperCase())
 }
 
 function statusLabel(value?: string) {
@@ -329,8 +333,17 @@ export function DashboardActionDrawer({
     readinessBucket === "MANUAL_WORK"
       ? "This stays as manual work; SmartGEO will not publish it automatically."
       : formatWritePolicyWarning(action.write_policy?.warning)
+  const draftQualityPercent =
+    typeof action.payload?.candidate_score === "number"
+      ? Math.round(Math.max(0, Math.min(1, action.payload.candidate_score)) * 100)
+      : null
   const canApproveForPublishReview = action.status === "PROPOSED" && readinessBucket === "NEEDS_APPROVAL"
   const canDismiss = action.status === "PROPOSED" && readinessBucket !== "NEEDS_APPROVAL"
+  const proposedReadinessStatusLabel = proposedStatusLabelForReadiness(
+    action.status,
+    readinessBucket,
+    readiness?.label,
+  )
 
   return (
     <>
@@ -358,7 +371,7 @@ export function DashboardActionDrawer({
                 <CardTitle className="text-xs font-medium text-muted-foreground uppercase">Status</CardTitle>
               </CardHeader>
               <CardContent>
-                <StatusBadge status={action.status} />
+                <StatusBadge status={action.status} label={proposedReadinessStatusLabel} />
               </CardContent>
             </Card>
 
@@ -402,11 +415,6 @@ export function DashboardActionDrawer({
               </div>
             </div>
           ) : null}
-
-          <div>
-            <label className="text-sm font-medium text-muted-foreground uppercase">Page reference</label>
-            <p className="mt-2 p-3 bg-muted rounded-lg font-mono text-sm text-muted-foreground">{action.page_id}</p>
-          </div>
 
           {action.gsc_metrics && (
             <div>
@@ -456,6 +464,9 @@ export function DashboardActionDrawer({
                 <div className="flex flex-wrap items-center gap-2">
                   {action.page_type ? <Badge variant="outline">Page type: {action.page_type}</Badge> : null}
                   <RecommendationConfidenceBadge confidence={action.recommendation_confidence} />
+                  {draftQualityPercent !== null ? (
+                    <Badge variant="outline">Draft quality {draftQualityPercent}%</Badge>
+                  ) : null}
                   {action.needs_reaudit ? (
                     <Badge variant="secondary" className="border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
                       Re-audit recommended
@@ -559,17 +570,17 @@ export function DashboardActionDrawer({
 
           {action.source === "geo_analyzer" && action.geo_score_context ? (
             <div>
-              <label className="text-sm font-medium text-muted-foreground uppercase">GEO Context</label>
+              <label className="text-sm font-medium text-muted-foreground uppercase">AI visibility context</label>
               <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50/40 p-3 dark:border-amber-900 dark:bg-amber-950/20">
                 <p className="text-xs text-muted-foreground">
-                  Driver: <span className="font-mono">{action.geo_score_context.score_key}</span>
+                  Main signal: <span className="font-medium text-foreground">{formatGeoSignal(action.geo_score_context.score_key)}</span>
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  Current: <span className="font-data tabular-nums">{Math.round((action.geo_score_context.score_value ?? 0) * 100)}%</span>{" "}
-                  - Threshold: <span className="font-data tabular-nums">{Math.round((action.geo_score_context.threshold ?? 0) * 100)}%</span>
+                  Current score: <span className="font-data tabular-nums">{Math.round((action.geo_score_context.score_value ?? 0) * 100)}%</span>{" "}
+                  - Target: <span className="font-data tabular-nums">{Math.round((action.geo_score_context.threshold ?? 0) * 100)}%</span>
                 </p>
                 <p className="text-xs text-muted-foreground mt-1">
-                  GEO Total: <span className="font-data tabular-nums">{action.geo_score_context.geo_total ?? 0}/100</span>
+                  Overall GEO score: <span className="font-data tabular-nums">{action.geo_score_context.geo_total ?? 0}/100</span>
                 </p>
               </div>
             </div>
@@ -580,7 +591,10 @@ export function DashboardActionDrawer({
               <label className="text-sm font-medium text-muted-foreground uppercase">Alt Text Review</label>
               <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <StatusBadge status={action.payload.manual_only ? "PROPOSED" : "APPROVED"} />
+                  <StatusBadge
+                    status={action.payload.manual_only ? "PROPOSED" : "APPROVED"}
+                    label={action.payload.manual_only ? "Manual task" : null}
+                  />
                   <span className="text-xs text-muted-foreground">
                     {action.payload.manual_only ? "Manual wording needed" : "Media target matched; final preview required"}
                   </span>
@@ -620,7 +634,7 @@ export function DashboardActionDrawer({
               <label className="text-sm font-medium text-muted-foreground uppercase">FAQ Draft</label>
               <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <StatusBadge status="PROPOSED" />
+                  <StatusBadge status="PROPOSED" label="Manual task" />
                   <span className="text-xs text-muted-foreground">Manual update required</span>
                 </div>
                 {action.payload.summary ? <p className="text-sm text-muted-foreground leading-relaxed">{action.payload.summary}</p> : null}
@@ -653,7 +667,7 @@ export function DashboardActionDrawer({
               <label className="text-sm font-medium text-muted-foreground uppercase">Product Schema review</label>
               <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <StatusBadge status="PROPOSED" />
+                  <StatusBadge status="PROPOSED" label="Product Schema preview" />
                   <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-800">
                     Review only
                   </Badge>

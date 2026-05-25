@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any
 
@@ -22,6 +23,188 @@ APPLY_V0_MAX_DRY_RUN_BATCH = 3
 APPLY_V0_SUPPORTED_ACTION_TYPES = {"UPDATE_META_DESCRIPTION"}
 APPLY_V0_TAXONOMY_META_BLOCK_REASON = "category_meta_public_verification_pending"
 _WEAK_ALT_TEXT_VALUES = {"image", "img", "photo", "picture", "product", "thumbnail", "logo"}
+META_DESCRIPTION_REASON_GENERIC = "meta_description_generic"
+META_DESCRIPTION_REASON_UNVERIFIED_CLAIM = "meta_description_unverified_claim"
+META_DESCRIPTION_REASON_ENTITY_MISMATCH = "meta_description_entity_mismatch"
+META_DESCRIPTION_REASON_TOO_SHORT = "meta_description_too_short"
+META_DESCRIPTION_REASON_TITLE_LIKE = "meta_description_title_like"
+
+_META_GENERIC_PATTERNS = (
+    "√",
+    "Ã",
+    "Â",
+    "�",
+    "verifiez les informations importantes",
+    "[",
+    "]",
+    "concrete detail from title",
+    "informations importantes",
+    "informations utiles",
+    "informations completes",
+    "faites un choix eclaire",
+    "faire un choix eclaire",
+    "details cles ici",
+    "details cles",
+    "details essentiels",
+    "details essentiels pour comparer",
+    "details complets",
+    "acheter plus sereinement",
+    "comparer et acheter plus sereinement",
+    "avec d autres modeles",
+    "d autres modeles",
+    "autres modeles",
+    "explorez la gamme",
+    "la gamme d",
+    "trouvez l option",
+    "qui vous convient le mieux",
+    "comparez les offres de",
+    "identifiez rapidement les produits",
+    "correspondent a votre recherche",
+    "caracteristiques verifiees",
+    "contexte de categorie",
+    "specifications verifiees",
+    "repaires utiles",
+    "reperes utiles",
+    "evaluer ce modele",
+    "comparateur de",
+    "fonctionnalites cles",
+    "notre ",
+    "nos ",
+    "decouvrez",
+    "decouvrez les details",
+    "besoin d informations",
+    "besoins",
+    "plus d informations",
+    "fiche detaillee",
+    "fiche produit",
+    "notre page de produit",
+    "page de produit",
+    "prendre votre decision",
+    "decision d achat",
+    "revele les details",
+    "attention particuliere",
+    "sans surprise",
+    "solution pour vos besoins",
+    "option ideale",
+    "option adaptee",
+    "adaptee a vos besoins",
+    "parfait bon moyenne",
+    "toutes les caracteristiques",
+    "taux parfait",
+    "tres pauvre",
+    "nom du magasin",
+    "votre categorie",
+    "votre marche specialise",
+    "a decouvrir",
+    "en savoir plus",
+    "trouvez le produit ideal",
+    "produit ideal",
+    "important information",
+    "useful information",
+    "complete information",
+    "key details here",
+    "key details",
+    "make an informed choice",
+    "learn more",
+    "find the ideal product",
+    "ideal product",
+    "ideal option",
+)
+_META_UNVERIFIED_CLAIM_PATTERNS = (
+    "prix",
+    "pas cher",
+    "promo",
+    "promotion",
+    "reduction",
+    "en vente",
+    "nous proposons",
+    "stock",
+    "disponible",
+    "disponibilit",
+    "livraison",
+    "avis",
+    "meilleur",
+    "meilleure",
+    "qualite",
+    "performance",
+    "parfait",
+    "parfaite",
+    "optimiser",
+    "optimise",
+    "optimale",
+    "transmission optimale",
+    "populaire",
+    "pratique",
+    "reference dans",
+    "specialise",
+    "compatible",
+    "compatibilite",
+    "comprend",
+    "robuste",
+    "facile",
+    "facile a monter",
+    "facile a installer",
+    "facile a utiliser",
+    "grandes familles",
+    "ideal pour",
+    "adapte aux",
+    "adapte a",
+    "design",
+    "extreme",
+    "offre a la peau",
+    "garantie",
+    "inclut",
+    "inclus",
+    "incluse",
+    "incluses",
+    "authentique",
+    "original",
+    "anti-irritation",
+    "respirant",
+    "resistant",
+    "etanche",
+    "price",
+    "cheap",
+    "sale",
+    "in stock",
+    "stock",
+    "availability",
+    "available",
+    "delivery",
+    "shipping",
+    "reviews",
+    "best",
+    "quality",
+    "performance",
+    "perfect",
+    "performant",
+    "performants",
+    "optimize",
+    "optimized",
+    "optimal",
+    "popular",
+    "market leader",
+    "compatible",
+    "compatibility",
+    "easy to assemble",
+    "easy to install",
+    "easy to use",
+    "durable",
+    "robust",
+    "ideal for",
+    "extreme",
+    "perfect for",
+    "designed for",
+    "warranty",
+    "authentic",
+    "original",
+)
+_META_ENTITY_MISMATCH_PATTERNS = (
+    "retour a categorie",
+    "retour categorie",
+    "back to category",
+    "return to category",
+)
 
 
 def _now() -> datetime:
@@ -30,6 +213,25 @@ def _now() -> datetime:
 
 def _normalized_text(value: Any) -> str:
     return str(value or "").strip()
+
+
+def _folded_text(value: Any) -> str:
+    text = _normalized_text(value).lower()
+    text = (
+        text.replace("\u00c3\u00a9", "e")
+        .replace("\u00c3\u00a8", "e")
+        .replace("\u00c3\u00aa", "e")
+        .replace("\u00c3\u00a0", "a")
+        .replace("\u00c3\u00a2", "a")
+        .replace("\u00c3\u00b9", "u")
+        .replace("\u00c3\u00bb", "u")
+        .replace("\u00c3\u00ae", "i")
+        .replace("\u00c3\u00b4", "o")
+        .replace("\u00c3\u00a7", "c")
+    )
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(char for char in text if not unicodedata.combining(char))
+    return re.sub(r"\s+", " ", text).strip()
 
 
 def _slug_like_alt_text(value: Any) -> bool:
@@ -113,53 +315,63 @@ def _proposed_text(action: dict[str, Any]) -> str:
     return _normalized_text(proposed)
 
 
-def strong_apply_v0_text_suggestion(value: Any, *, action_type: str) -> bool:
+def _meta_description_quality_block_reason(text: str) -> str | None:
+    folded = _folded_text(text)
+    if any(pattern in folded for pattern in _META_ENTITY_MISMATCH_PATTERNS):
+        return META_DESCRIPTION_REASON_ENTITY_MISMATCH
+    if any(pattern in folded for pattern in _META_UNVERIFIED_CLAIM_PATTERNS):
+        return META_DESCRIPTION_REASON_UNVERIFIED_CLAIM
+    if any(pattern in folded for pattern in _META_GENERIC_PATTERNS):
+        return META_DESCRIPTION_REASON_GENERIC
+
+    if not 120 <= len(text) <= 170:
+        return META_DESCRIPTION_REASON_TOO_SHORT
+    words = re.findall(r"[^\W\d_][\w'-]*", text, re.UNICODE)
+    if len(words) < 16:
+        return META_DESCRIPTION_REASON_TOO_SHORT
+    if not re.search(r"[.!?]$", text):
+        return META_DESCRIPTION_REASON_TITLE_LIKE
+    if re.search(r"\s[-\u2013\u2014]\s*t?discount\s*$", text.lower()) and not re.search(r"[,.!?;:]", text):
+        return META_DESCRIPTION_REASON_TITLE_LIKE
+
+    commerce_context_markers = {
+        "acheter",
+        "achat",
+        "browse",
+        "choisir",
+        "compare",
+        "comparez",
+        "consultez",
+        "conseil",
+        "conseils",
+        "accessoire",
+        "modele",
+        "modeles",
+        "review",
+        "search",
+        "selection",
+        "shop",
+        "specifications",
+        "summary",
+        "tunis",
+        "tunisie",
+    }
+    if not any(marker in folded for marker in commerce_context_markers):
+        return META_DESCRIPTION_REASON_GENERIC
+    return None
+
+
+def apply_v0_text_suggestion_block_reason(value: Any, *, action_type: str) -> str | None:
     text = _normalized_text(value)
     if action_type == "UPDATE_TITLE":
-        return 10 <= len(text) <= 75
+        return None if 10 <= len(text) <= 75 else "weak_proposed_text"
     if action_type == "UPDATE_META_DESCRIPTION":
-        if not 40 <= len(text) <= 180:
-            return False
-        words = re.findall(r"[^\W\d_][\w'-]*", text, re.UNICODE)
-        if len(words) < 12:
-            return False
-        lower = text.lower()
-        if re.search(r"\s[-–—]\s*t?discount\s*$", lower) and not re.search(r"[,.!?;:]", text):
-            return False
-        commerce_context_markers = {
-            "acheter",
-            "achat",
-            "choisir",
-            "comparez",
-            "consultez",
-            "conseil",
-            "conseils",
-            "decouvrez",
-            "découvrez",
-            "disponibilite",
-            "disponibilité",
-            "informations",
-            "details",
-            "détails",
-            "livraison",
-            "prix",
-            "qualite",
-            "qualité",
-            "search",
-            "selection",
-            "sélection",
-            "shop",
-            "specifications",
-            "summary",
-            "tunis",
-            "tunisie",
-            "verifiez",
-            "vérifiez",
-        }
-        if not any(marker in lower for marker in commerce_context_markers):
-            return False
-        return True
-    return bool(text)
+        return _meta_description_quality_block_reason(text)
+    return None if text else "weak_proposed_text"
+
+
+def strong_apply_v0_text_suggestion(value: Any, *, action_type: str) -> bool:
+    return apply_v0_text_suggestion_block_reason(value, action_type=action_type) is None
 
 
 def _alt_target_snapshot(target: dict[str, Any], *, source: str) -> dict[str, Any]:
@@ -450,9 +662,11 @@ def approve_apply_v0_dry_run(
             if not target_fingerprints:
                 results.append({"action_id": action_id, "status": "SKIPPED", "reason": "alt_text_targets_missing"})
                 continue
-        elif not strong_apply_v0_text_suggestion(_proposed_text(action), action_type=action_type):
-            results.append({"action_id": action_id, "status": "SKIPPED", "reason": "weak_proposed_text"})
-            continue
+        else:
+            text_block_reason = apply_v0_text_suggestion_block_reason(_proposed_text(action), action_type=action_type)
+            if text_block_reason:
+                results.append({"action_id": action_id, "status": "SKIPPED", "reason": text_block_reason})
+                continue
 
         doc = {
             "project_id": project_id,

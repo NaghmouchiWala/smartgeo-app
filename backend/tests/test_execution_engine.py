@@ -20,6 +20,10 @@ from app.services.execution_engine import (
 from app.services.apply_v0 import (
     COLLECTION_APPLY_V0_APPROVALS,
     APPLY_V0_TAXONOMY_META_BLOCK_REASON,
+    META_DESCRIPTION_REASON_ENTITY_MISMATCH,
+    META_DESCRIPTION_REASON_GENERIC,
+    META_DESCRIPTION_REASON_UNVERIFIED_CLAIM,
+    apply_v0_text_suggestion_block_reason,
     approve_apply_v0_dry_run,
     compute_apply_v0_action_fingerprint,
     remove_apply_v0_dry_run_approval,
@@ -99,8 +103,7 @@ class _FakeCmsClient:
                 (resource_type, resource_id),
                 {"enabled": False, "faq_candidates": [], "jsonld": None, "summary": "", "updated_at": None},
             )
-        )
-
+)
     async def upsert_companion_faq(self, resource_type: str, resource_id: str, payload: dict) -> dict:
         state = {
             "enabled": bool(payload.get("enabled")),
@@ -160,6 +163,20 @@ class _PostUpdateReadFailureCmsClient(_FakeCmsClient):
         result = await super().update_resource(resource_type, resource_id, payload)
         self.fail_after_update_read = True
         return result
+
+
+VALID_APPLY_V0_META = (
+    "Consultez Casque Gaming Orion Pro sur Tdiscount : format audio filaire, micro integre "
+    "et categorie casque pour comparer ce modele."
+)
+VALID_APPLY_V0_CATEGORY_META = (
+    "Consultez la categorie lave-vaisselle sur Tdiscount : modeles 13 couverts, formats "
+    "encastrables et reperes pour comparer avant achat."
+)
+VALID_APPLY_V0_KARCHER_META = (
+    "Consultez Nettoyeur Haute Pression Karcher sur Tdiscount : debit 2 l/min, autonomie "
+    "15 min et categorie aspirateur pour comparer."
+)
 
 
 @pytest.fixture(autouse=True)
@@ -290,16 +307,75 @@ def test_apply_v0_meta_description_gate_rejects_title_like_text():
 
 def test_apply_v0_meta_description_gate_accepts_useful_commerce_summary():
     assert strong_apply_v0_text_suggestion(
-        "Consultez Casque Micro Logitech USB Noir chez Tdiscount : caractéristiques, disponibilité et informations utiles pour choisir en confiance.",
+        "Consultez Casque Micro Logitech USB Noir chez Tdiscount avec les caracteristiques essentielles pour choisir un accessoire adapte.",
         action_type="UPDATE_META_DESCRIPTION",
     )
 
 
 def test_apply_v0_meta_description_gate_accepts_buying_advice_summary():
     assert strong_apply_v0_text_suggestion(
-        "Tout savoir sur Nettoyeur Haute Pression Karcher chez Tdiscount : specifications, compatibilite et conseils d'achat.",
+        VALID_APPLY_V0_KARCHER_META,
         action_type="UPDATE_META_DESCRIPTION",
     )
+
+
+def test_apply_v0_meta_description_gate_rejects_generic_filler():
+    text = "Comparez ce produit chez Tdiscount et verifiez les informations importantes avant votre choix."
+
+    assert apply_v0_text_suggestion_block_reason(
+        text,
+        action_type="UPDATE_META_DESCRIPTION",
+    ) == META_DESCRIPTION_REASON_GENERIC
+
+
+def test_apply_v0_meta_description_gate_rejects_unverified_claims():
+    text = "Consultez Calculatrice Casio chez Tdiscount avec avis, prix et disponibilite pour choisir en confiance."
+
+    assert apply_v0_text_suggestion_block_reason(
+        text,
+        action_type="UPDATE_META_DESCRIPTION",
+    ) == META_DESCRIPTION_REASON_UNVERIFIED_CLAIM
+
+
+def test_apply_v0_meta_description_gate_rejects_page_filler_and_unverified_popularity():
+    assert apply_v0_text_suggestion_block_reason(
+        "Notre page de produit revele les details complets du Refrigerateur Tornado NoFrost 480L, un choix populaire dans l'electromenager.",
+        action_type="UPDATE_META_DESCRIPTION",
+    ) == META_DESCRIPTION_REASON_UNVERIFIED_CLAIM
+
+    assert apply_v0_text_suggestion_block_reason(
+        "Filtre FOCUS a charbon pour hotte Galaxy 60 chez Tdiscount avec une attention particuliere aux caracteristiques techniques.",
+        action_type="UPDATE_META_DESCRIPTION",
+    ) == META_DESCRIPTION_REASON_GENERIC
+
+    assert apply_v0_text_suggestion_block_reason(
+        "Sur la page du Refrigerateur Tornado NoFrost 480L - NOIR, vous trouverez toutes les caracteristiques techniques du modele.",
+        action_type="UPDATE_META_DESCRIPTION",
+    ) == META_DESCRIPTION_REASON_GENERIC
+
+    assert apply_v0_text_suggestion_block_reason(
+        "Consultez la fiche produit pour plus d'informations sur le Filtre FOCUS a Charbon Pour Hotte Galaxy 60.",
+        action_type="UPDATE_META_DESCRIPTION",
+    ) == META_DESCRIPTION_REASON_GENERIC
+
+    assert apply_v0_text_suggestion_block_reason(
+        "Comparateur de filtres a charbon pour hotte : analysez les specifications du Filtre FOCUS a Charbon Pour Hotte Galaxy 60.",
+        action_type="UPDATE_META_DESCRIPTION",
+    ) == META_DESCRIPTION_REASON_GENERIC
+
+    assert apply_v0_text_suggestion_block_reason(
+        "Le filtre FOCUS a charbon pour hotte Galaxy 60 est un produit de qualite pour optimiser la performance de votre hotte cuisine.",
+        action_type="UPDATE_META_DESCRIPTION",
+    ) == META_DESCRIPTION_REASON_UNVERIFIED_CLAIM
+
+
+def test_apply_v0_meta_description_gate_rejects_wrong_entity_template():
+    text = "Retour a Categorie chez Tdiscount : fiche detaillee et caracteristiques pour comparer ce produit."
+
+    assert apply_v0_text_suggestion_block_reason(
+        text,
+        action_type="UPDATE_META_DESCRIPTION",
+    ) == META_DESCRIPTION_REASON_ENTITY_MISMATCH
 
 
 @pytest.mark.anyio
@@ -813,7 +889,7 @@ async def test_apply_v0_dry_run_uses_separate_approval_without_action_approval()
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="A clear search summary for this page that can be reviewed before publishing.",
+        proposed=VALID_APPLY_V0_META,
     )
     _insert_mapping(project_id=project_id, page_id=page_id, resource_type="page", resource_id="101")
     db = get_db()
@@ -835,7 +911,7 @@ async def test_apply_v0_dry_run_uses_separate_approval_without_action_approval()
     result = payload["results"][0]
     assert result["status"] == STATUS_DRY_RUN_OK
     assert result["publish_requires_separate_confirmation"] is True
-    assert result["proposed_value"] == "A clear search summary for this page that can be reviewed before publishing."
+    assert result["proposed_value"] == VALID_APPLY_V0_META
     assert cms.update_calls == 0
 
 
@@ -848,7 +924,7 @@ async def test_apply_v0_dry_run_supports_meta_description_without_publishing():
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="A clear search summary for this page that can be reviewed before publishing.",
+        proposed=VALID_APPLY_V0_META,
     )
     _insert_mapping(project_id=project_id, page_id=page_id, resource_type="page", resource_id="101")
     db = get_db()
@@ -871,7 +947,7 @@ async def test_apply_v0_dry_run_supports_meta_description_without_publishing():
     assert result["status"] == STATUS_DRY_RUN_OK
     assert result["field"] == "meta_description"
     assert result["publish_requires_separate_confirmation"] is True
-    assert result["proposed_value"] == "A clear search summary for this page that can be reviewed before publishing."
+    assert result["proposed_value"] == VALID_APPLY_V0_META
     assert cms.resources[("page", "101")]["excerpt"]["rendered"] == "Existing summary"
     assert cms.update_calls == 0
 
@@ -885,7 +961,7 @@ async def test_apply_v0_execute_requires_successful_preview_first():
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="A clear search summary for this page that can be safely published.",
+        proposed=VALID_APPLY_V0_META,
     )
     _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="101")
     _insert_wordpress_connection(project_id=project_id)
@@ -926,7 +1002,7 @@ async def test_apply_v0_execute_publishes_companion_meta_description_after_previ
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="A clear search summary for this page that can be safely published.",
+        proposed=VALID_APPLY_V0_META,
     )
     _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="101")
     _insert_wordpress_connection(project_id=project_id)
@@ -971,7 +1047,7 @@ async def test_apply_v0_execute_publishes_companion_meta_description_after_previ
     assert result["status"] == STATUS_APPLIED
     assert result["write_target"] == "companion_seo_meta_description"
     assert cms.companion_seo_state[("product", "101")]["meta_description"] == (
-        "A clear search summary for this page that can be safely published."
+        VALID_APPLY_V0_META
     )
     action = db["actions"].find_one({"_id": ObjectId(action_id)})
     assert action["status"] == STATUS_APPLIED
@@ -980,7 +1056,7 @@ async def test_apply_v0_execute_publishes_companion_meta_description_after_previ
     assert execution["rollback_safe"] is True
     assert execution["rollback_conflict_reason"] is None
     assert execution["before_snapshot"]["value"] == ""
-    assert execution["after_snapshot"]["value"] == "A clear search summary for this page that can be safely published."
+    assert execution["after_snapshot"]["value"] == VALID_APPLY_V0_META
     assert scheduled_recrawls
     assert measurement_jobs
 
@@ -994,7 +1070,7 @@ async def test_apply_v0_rollback_restores_companion_meta_description_after_publi
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="A clear search summary for this page that can be safely published.",
+        proposed=VALID_APPLY_V0_META,
     )
     _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="101")
     _insert_wordpress_connection(project_id=project_id)
@@ -1040,7 +1116,7 @@ async def test_apply_v0_rollback_restores_companion_meta_description_after_publi
         {"$set": {"superseded_by_job_id": str(ObjectId())}},
     )
     assert cms.companion_seo_state[("product", "101")]["meta_description"] == (
-        "A clear search summary for this page that can be safely published."
+        VALID_APPLY_V0_META
     )
 
     rollback = await engine.rollback(execution_id)
@@ -1064,7 +1140,7 @@ async def test_apply_v0_rollback_blocks_if_companion_meta_changed_after_publish(
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="A clear search summary for this page that can be safely published.",
+        proposed=VALID_APPLY_V0_META,
     )
     _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="101")
     _insert_wordpress_connection(project_id=project_id)
@@ -1122,7 +1198,7 @@ async def test_apply_v0_execute_blocks_when_preview_is_stale():
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="A clear search summary for this page that can be safely published.",
+        proposed=VALID_APPLY_V0_META,
     )
     _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="101")
     _insert_wordpress_connection(project_id=project_id)
@@ -1172,7 +1248,7 @@ async def test_apply_v0_execute_blocks_after_preview_approval_removed():
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="A clear search summary for this page that can be safely published.",
+        proposed=VALID_APPLY_V0_META,
     )
     _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="101")
     _insert_wordpress_connection(project_id=project_id)
@@ -1240,7 +1316,7 @@ async def test_apply_v0_dry_run_blocks_candidate_changed_after_approval():
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="A clear search summary for this page that can be reviewed before publishing.",
+        proposed=VALID_APPLY_V0_META,
     )
     _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="101")
     _insert_wordpress_connection(project_id=project_id)
@@ -1248,7 +1324,14 @@ async def test_apply_v0_dry_run_blocks_candidate_changed_after_approval():
     approve_apply_v0_dry_run(project_id=project_id, action_ids=[action_id], user_id=str(ObjectId()), db=db)
     db["actions"].update_one(
         {"_id": ObjectId(action_id)},
-        {"$set": {"payload.proposed": "A changed search summary for this page that needs a new preview."}},
+        {
+            "$set": {
+                "payload.proposed": (
+                    "Consultez Casque Gaming Orion Pro sur Tdiscount : format audio filaire, micro integre "
+                    "et categorie gaming pour refaire une preview."
+                )
+            }
+        },
     )
 
     cms = _FakeCmsClient()
@@ -1365,7 +1448,7 @@ def test_apply_v0_dry_run_approval_rejects_meta_without_cms_mapping():
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="A clear search summary that should not be previewed without a CMS page match.",
+        proposed=VALID_APPLY_V0_META,
     )
 
     payload = approve_apply_v0_dry_run(
@@ -1410,7 +1493,7 @@ def test_apply_v0_dry_run_approval_rejects_product_category_until_public_verific
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="Explorez cette categorie chez Tdiscount avec une selection claire de produits et conseils utiles.",
+        proposed=VALID_APPLY_V0_CATEGORY_META,
     )
     _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product_cat", resource_id="204")
 
@@ -1433,7 +1516,7 @@ def test_apply_v0_dry_run_approval_allows_verified_product_category_companion():
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="Explorez cette categorie chez Tdiscount avec une selection claire de produits et conseils utiles.",
+        proposed=VALID_APPLY_V0_CATEGORY_META,
     )
     _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product_cat", resource_id="204")
     _insert_wordpress_connection(
@@ -1466,7 +1549,7 @@ def test_apply_v0_dry_run_approval_keeps_rankmath_product_category_review_only()
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="Explorez cette categorie chez Tdiscount avec une selection claire de produits et conseils utiles.",
+        proposed=VALID_APPLY_V0_CATEGORY_META,
     )
     _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product_cat", resource_id="204")
     _insert_wordpress_connection(
@@ -1502,7 +1585,7 @@ async def test_apply_v0_dry_run_blocks_stale_product_category_approval():
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="Explorez cette categorie chez Tdiscount avec une selection claire de produits et conseils utiles.",
+        proposed=VALID_APPLY_V0_CATEGORY_META,
         needs_reaudit=True,
     )
     _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product_cat", resource_id="204")
@@ -1558,7 +1641,7 @@ async def test_apply_v0_dry_run_previews_product_category_with_verified_companio
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="Explorez cette categorie chez Tdiscount avec une selection claire de produits et conseils utiles.",
+        proposed=VALID_APPLY_V0_CATEGORY_META,
     )
     _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product_cat", resource_id="204")
     db = get_db()
@@ -1620,7 +1703,7 @@ async def test_apply_v0_dry_run_creates_fresh_preview_for_new_approval():
         page_id=page_id,
         action_type="UPDATE_META_DESCRIPTION",
         status="PROPOSED",
-        proposed="Comparez ce produit chez Tdiscount et vérifiez les informations importantes avant votre choix.",
+        proposed="Consultez Hama Chargeur USB Type-C chez Tdiscount avec les caracteristiques essentielles pour choisir un accessoire adapte.",
     )
     _insert_mapping(project_id=project_id, page_id=page_id, resource_type="product", resource_id="5226")
     _insert_wordpress_connection(project_id=project_id, user_id=user_id)

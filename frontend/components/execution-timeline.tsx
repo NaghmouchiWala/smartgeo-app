@@ -122,14 +122,14 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
   }
 
   return (
-    <Card>
+    <Card className="min-w-0">
         <CardHeader>
         <CardTitle>Publishing Timeline</CardTitle>
         <CardDescription>
           {pageId ? "Previews, scheduled updates, published changes, and reversions for this page" : "Previews, scheduled updates, published changes, and reversions across the project"}
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="min-w-0">
         {error ? (
           <div className="text-sm text-destructive p-4 bg-destructive/10 rounded-md">{error}</div>
         ) : events.length === 0 ? (
@@ -137,7 +137,7 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
             No execution history found.
           </div>
         ) : (
-          <ScrollArea className="h-100 pr-4">
+          <ScrollArea className="h-100 pr-0 sm:pr-4">
             <div className="space-y-6 relative before:absolute before:inset-0 before:ml-5 before:-translate-x-px md:before:mx-auto md:before:translate-x-0 before:h-full before:w-0.5 before:bg-linear-to-b before:from-transparent before:via-border before:to-transparent">
               {events.map((event) => {
                 const isApplied = event.status === "APPLIED"
@@ -161,7 +161,7 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
                     : "The live WordPress value was restored. Review and approve this recommendation again before another preview."
 
                 return (
-                  <div key={event.id} className="relative flex items-center justify-between md:justify-normal md:odd:flex-row-reverse group is-active">
+                  <div key={event.id} className="relative flex items-start gap-3 md:items-center md:justify-normal md:gap-0 md:odd:flex-row-reverse group is-active">
                     <div className={`flex items-center justify-center w-10 h-10 rounded-full border-4 border-background shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2 shadow-sm ${
                       isApplied ? "bg-emerald-500 text-white" :
                       isRolledBack ? "bg-amber-500 text-white" :
@@ -177,12 +177,12 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
                        <Clock className="h-5 w-5" />}
                     </div>
                     
-                    <div className="w-[calc(100%-4rem)] md:w-[calc(50%-2.5rem)] p-4 rounded-lg border bg-card shadow-sm">
-                      <div className="flex items-center justify-between mb-1">
+                    <div className="min-w-0 flex-1 rounded-lg border bg-card p-4 shadow-sm md:w-[calc(50%-2.5rem)] md:flex-none">
+                      <div className="mb-1 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                         <div className="text-xs text-muted-foreground font-medium">
                           {new Date(event.updated_at).toLocaleString()}
                         </div>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           {event.reconcile_needed && (
                             <Badge variant="secondary" className="gap-1 border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
                               <Wrench className="h-3 w-3" />
@@ -210,7 +210,7 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
                         </div>
                       ) : null}
                       {!pageId && (
-                        <div className="text-xs text-muted-foreground truncate mb-2" title={event.url}>
+                        <div className="mb-2 break-all text-xs text-muted-foreground sm:truncate" title={event.url}>
                           {event.url}
                         </div>
                       )}

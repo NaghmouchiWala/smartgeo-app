@@ -20,7 +20,11 @@ def _action(**overrides):
         "quality_gate": {"visible": True, "payload_safe": True, "publish_eligible": True},
         "write_policy": {"mode": "auto_safe", "safe": True},
         "payload": {
-            "proposed": "A clear buyer-facing search summary with useful details for customers choosing this page."
+            "proposed": (
+                "Compare this Tdiscount product summary with clear specifications, model context, and category details "
+                "before reviewing the page."
+            ),
+            "candidate_score": 0.92,
         },
     }
     base.update(overrides)
@@ -33,6 +37,41 @@ def test_needs_approval_is_separate_from_can_publish():
     assert readiness["bucket"] == READINESS_NEEDS_APPROVAL
     assert readiness["reviewable"] is True
     assert readiness["ready_to_publish"] is False
+
+
+def test_meta_description_without_v2_score_stays_in_safety_hold():
+    readiness = classify_recommendation_readiness(
+        _action(
+            payload={
+                "proposed": (
+                    "Compare this Tdiscount product summary with clear specifications, model context, and category details "
+                    "before reviewing the page."
+                )
+            }
+        )
+    )
+
+    assert readiness["bucket"] == READINESS_SAFETY_CHECKS
+    assert readiness["reviewable"] is False
+    assert readiness["reason_codes"] == ["meta_description_quality_score_missing"]
+
+
+def test_meta_description_with_low_v2_score_stays_in_safety_hold():
+    readiness = classify_recommendation_readiness(
+        _action(
+            payload={
+                "proposed": (
+                    "Compare this Tdiscount product summary with clear specifications, model context, and category details "
+                    "before reviewing the page."
+                ),
+                "candidate_score": 0.5,
+            }
+        )
+    )
+
+    assert readiness["bucket"] == READINESS_SAFETY_CHECKS
+    assert readiness["reviewable"] is False
+    assert readiness["reason_codes"] == ["meta_description_quality_score_low"]
 
 
 def test_approved_safe_action_can_publish_but_still_requires_preview():
@@ -59,8 +98,19 @@ def test_proposed_content_recommendation_is_manual_work_not_approval_queue():
     )
 
     assert readiness["bucket"] == READINESS_MANUAL_WORK
-    assert readiness["reviewable"] is True
+    assert readiness["reviewable"] is False
     assert readiness["ready_to_publish"] is False
+
+
+def test_proposed_weak_text_is_safety_hold_not_approval_queue():
+    readiness = classify_recommendation_readiness(
+        _action(status="PROPOSED", payload={"proposed": "short"})
+    )
+
+    assert readiness["bucket"] == READINESS_SAFETY_CHECKS
+    assert readiness["reviewable"] is False
+    assert readiness["ready_to_publish"] is False
+    assert readiness["reason_codes"] == ["meta_description_too_short"]
 
 
 def test_approved_weak_text_is_not_publishable():
@@ -68,9 +118,67 @@ def test_approved_weak_text_is_not_publishable():
         _action(status="APPROVED", payload={"proposed": "short"})
     )
 
-    assert readiness["bucket"] == READINESS_NEEDS_SETUP
+    assert readiness["bucket"] == READINESS_SAFETY_CHECKS
+    assert readiness["safety_blocked"] is True
     assert readiness["ready_to_publish"] is False
-    assert readiness["reason_codes"] == ["weak_proposed_text"]
+    assert readiness["reason_codes"] == ["meta_description_too_short"]
+
+
+def test_approved_generic_meta_description_is_not_publishable():
+    readiness = classify_recommendation_readiness(
+        _action(
+            status="APPROVED",
+            payload={
+                "proposed": (
+                    "Comparez ce produit chez Tdiscount avec les informations importantes, les details cles et les "
+                    "repaires utiles avant votre choix."
+                )
+            },
+        )
+    )
+
+    assert readiness["bucket"] == READINESS_SAFETY_CHECKS
+    assert readiness["safety_blocked"] is True
+    assert readiness["ready_to_publish"] is False
+    assert readiness["reason_codes"] == ["meta_description_generic"]
+
+
+def test_template_meta_description_is_safety_hold_not_reviewable():
+    readiness = classify_recommendation_readiness(
+        _action(
+            status="PROPOSED",
+            payload={
+                "proposed": (
+                    "Retrouvez Appareil Photo Reflex Canon EOS 4000D chez Tdiscount avec les details essentiels "
+                    "pour comparer et acheter plus sereinement."
+                )
+            },
+        )
+    )
+
+    assert readiness["bucket"] == READINESS_SAFETY_CHECKS
+    assert readiness["reviewable"] is False
+    assert readiness["ready_to_publish"] is False
+    assert readiness["reason_codes"] == ["meta_description_generic"]
+
+
+def test_generic_category_meta_description_is_safety_hold_not_reviewable():
+    readiness = classify_recommendation_readiness(
+        _action(
+            status="PROPOSED",
+            payload={
+                "proposed": (
+                    "Comparez les offres de Accessoires decoratif chez Tdiscount et identifiez rapidement les produits "
+                    "qui correspondent a votre recherche."
+                )
+            },
+        )
+    )
+
+    assert readiness["bucket"] == READINESS_SAFETY_CHECKS
+    assert readiness["reviewable"] is False
+    assert readiness["ready_to_publish"] is False
+    assert readiness["reason_codes"] == ["meta_description_generic"]
 
 
 def test_missing_safe_write_path_is_setup_not_publishable():

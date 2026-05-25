@@ -166,7 +166,7 @@ describe("DashboardActionsTab", () => {
     })
 
     expect(screen.queryByRole("button", { name: "2" })).not.toBeInTheDocument()
-    expect(await screen.findByText(/grouped by recommended outcome/i)).toBeInTheDocument()
+    expect(await screen.findByText(/grouped by similar work/i)).toBeInTheDocument()
   })
 
   it("labels approved actions truthfully instead of ready-to-publish", async () => {
@@ -201,7 +201,7 @@ describe("DashboardActionsTab", () => {
     render(<DashboardActionsTab projectId="project-1" refreshTrigger={0} />)
 
     expect(await screen.findByText("Work queue")).toBeInTheDocument()
-    await user.click(screen.getByRole("tab", { name: /ready for publish/i }))
+    await user.click(screen.getByRole("button", { name: /ready for publish/i }))
 
     await waitFor(() => {
       expect(fetchJSONMock).toHaveBeenLastCalledWith(
@@ -212,8 +212,8 @@ describe("DashboardActionsTab", () => {
         }),
       )
     })
-    expect(screen.getByText(/Separate recommendations that need review/i)).toBeInTheDocument()
-    expect(screen.getByRole("tab", { name: /wordpress setup/i })).toBeInTheDocument()
+    expect(screen.getByText(/Separate recommendations that need a decision/i)).toBeInTheDocument()
+    expect(screen.getByRole("button", { name: /wordpress setup/i })).toBeInTheDocument()
   })
 
   it("keeps concrete action labels visible in grouped rows", async () => {
@@ -324,6 +324,10 @@ describe("DashboardActionsTab", () => {
         onBatchReject={reject}
       />,
     )
+
+    expect(await screen.findByText("Open Needs review to approve")).toBeInTheDocument()
+    expect(screen.queryByRole("button", { name: /approve/i })).not.toBeInTheDocument()
+    await user.click(screen.getByRole("button", { name: /needs review/i }))
 
     await user.click(await screen.findByRole("button", { name: /approve/i }))
     expect(approve).not.toHaveBeenCalled()

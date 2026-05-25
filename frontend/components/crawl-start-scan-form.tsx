@@ -123,13 +123,13 @@ export function StartScanForm({
   }
 
   return (
-    <Card>
+    <Card className="min-w-0">
       <CardHeader className="pb-4">
         <CardTitle className="text-base font-semibold">Start Scan</CardTitle>
       </CardHeader>
       <CardContent className="space-y-6">
         
-        {/* ── 1. Les choix principaux (Cartes) ── */}
+        {/* Primary scan choices */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <button
             type="button"
@@ -172,7 +172,7 @@ export function StartScanForm({
           </button>
         </div>
 
-        {/* ── 2. Le bouton d'action primaire ── */}
+        {/* Primary action */}
         <div className="flex flex-col items-center gap-3 pt-2">
           <Button 
             size="lg" 
@@ -202,7 +202,7 @@ export function StartScanForm({
           )}
         </div>
 
-        {/* ── 3. Le mode Expert (Accordéon) ── */}
+        {/* Advanced settings */}
         <div className="pt-4 border-t border-border">
           <button
             type="button"
@@ -436,7 +436,7 @@ export function StartScanForm({
                     </Badge>
                   ))}
                   <Input
-                    className="w-28 h-7 text-xs"
+                    className="h-7 w-28 min-w-0 text-xs"
                     placeholder="Add param"
                     value={chipInput}
                     onChange={(e) => setChipInput(e.target.value)}
@@ -450,7 +450,7 @@ export function StartScanForm({
                 </div>
               </div>
               
-              <div className="lg:col-span-4 flex justify-end">
+              <div className="flex justify-end lg:col-span-4">
                 <Button variant="ghost" size="sm" onClick={handleReset} disabled={isSubmitting}>
                   <RotateCcw className="h-3 w-3 mr-2" />
                   Reset to defaults

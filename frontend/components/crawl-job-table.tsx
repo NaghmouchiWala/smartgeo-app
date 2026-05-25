@@ -34,12 +34,12 @@ function fmtDate(d: string | null) {
 
 export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: CrawlJobTableProps) {
   return (
-    <Card>
+    <Card className="min-w-0">
       <CardHeader>
         <CardTitle className="text-base font-semibold">Job Queue</CardTitle>
         <CardDescription>{jobs.length} crawl job{jobs.length !== 1 ? "s" : ""}</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="min-w-0">
         {loading ? (
           <div className="space-y-2">
             {[...Array(3)].map((_, i) => (
@@ -55,7 +55,74 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
             onAction={onStartScanClick}
           />
         ) : (
-          <div className="overflow-x-auto">
+          <>
+          <div className="space-y-3 md:hidden">
+            {jobs.map((job) => {
+              const handled = job.stats.fetched_ok ?? 0
+              const discovered = job.stats.discovered_total ?? 0
+              const maxUrls = job.config.max_urls_total
+              const isCancelling =
+                !!job.cancel_requested_at && (job.status === "RUNNING" || job.status === "QUEUED")
+              const displayStatus = isCancelling ? "CANCELLING" : job.status
+              const progressDenominator = discovered > 0 ? discovered : (maxUrls && maxUrls > 0 ? maxUrls : 0)
+              const hasProgress = (job.status === "RUNNING" || job.status === "QUEUED") && progressDenominator > 0
+              const progressPercent = hasProgress ? Math.min((handled / progressDenominator) * 100, 100) : 0
+
+              return (
+                <button
+                  key={job.id}
+                  type="button"
+                  onClick={() => onViewJob(job)}
+                  className="w-full rounded-lg border border-border bg-background p-4 text-left transition-colors hover:bg-muted/50"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-mono text-xs text-muted-foreground">{shortId(job.id)}</p>
+                      <p className="mt-1 text-sm font-semibold text-foreground">
+                        {job.strategy.replaceAll("_", " ")}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <StatusBadge status={displayStatus} showPing={!isCancelling} />
+                      {isCancelling ? (
+                        <p className="mt-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+                          Cancel requested
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-3 gap-2 text-sm">
+                    <CrawlJobMobileStat label="Handled" value={handled} />
+                    <CrawlJobMobileStat label="Failed" value={job.stats.failed ?? 0} />
+                    <CrawlJobMobileStat label="Actions" value={job.stats.actions_created ?? 0} />
+                  </div>
+
+                  <div className="mt-4 grid gap-2 text-xs text-muted-foreground">
+                    <div className="flex justify-between gap-3">
+                      <span>Created</span>
+                      <span className="text-right">{fmtDate(job.created_at)}</span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span>Finished</span>
+                      <span className="text-right">{fmtDate(job.finished_at)}</span>
+                    </div>
+                  </div>
+
+                  {hasProgress ? (
+                    <div className="mt-4">
+                      <Progress value={progressPercent} className="h-2" />
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        {handled.toLocaleString()} / {progressDenominator.toLocaleString()} URLs handled
+                      </p>
+                    </div>
+                  ) : null}
+                </button>
+              )
+            })}
+          </div>
+
+          <div className="hidden max-w-full overflow-x-auto md:block">
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border text-muted-foreground text-xs font-medium uppercase">
@@ -147,9 +214,19 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
               </tbody>
             </table>
           </div>
+          </>
         )}
       </CardContent>
     </Card>
+  )
+}
+
+function CrawlJobMobileStat({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="rounded-md border border-border bg-muted/30 px-3 py-2">
+      <p className="text-[11px] text-muted-foreground">{label}</p>
+      <p className="mt-1 font-data text-base font-semibold tabular-nums text-foreground">{value}</p>
+    </div>
   )
 }
 

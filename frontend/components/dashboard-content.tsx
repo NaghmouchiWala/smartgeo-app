@@ -366,8 +366,8 @@ export function DashboardContent() {
       {/* Main content */}
       <main className="flex-1 min-w-0 lg:ml-64 overflow-y-auto">
         {/* Top bar */}
-        <div className="fixed top-0 right-0 lg:left-64 left-0 h-16 bg-background/80 backdrop-blur-md border-b border-border z-30 flex items-center justify-between px-6">
-          <div className="flex items-center gap-4">
+        <div className="fixed top-0 right-0 left-0 z-30 flex min-h-24 flex-col items-stretch justify-center gap-2 border-b border-border bg-background/90 px-4 py-3 backdrop-blur-md sm:h-16 sm:min-h-16 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:left-64">
+          <div className="flex min-w-0 items-center gap-3">
             {/* Mobile hamburger */}
             <Button
               variant="ghost"
@@ -378,25 +378,26 @@ export function DashboardContent() {
               <Menu className="h-5 w-5" />
             </Button>
             
-            <div>
-              <h1 className="text-lg font-bold">{tabLabels[activeTab]?.label || activeTab}</h1>
-              <p className="text-xs text-muted-foreground">{tabLabels[activeTab]?.description}</p>
+            <div className="min-w-0">
+              <h1 className="truncate text-lg font-bold">{tabLabels[activeTab]?.label || activeTab}</h1>
+              <p className="line-clamp-1 text-xs text-muted-foreground">{tabLabels[activeTab]?.description}</p>
             </div>
           </div>
 
           {/* Right side buttons */}
-          <div className="flex items-center gap-3">
+          <div className="min-w-0 sm:flex sm:items-center sm:gap-3">
             <ProjectSwitcher
               projects={projects}
               value={activeProjectId}
               onChange={handleProjectSwitch}
               onAddWebsite={handleChangeWebsite}
+              className="w-full sm:w-auto"
             />
           </div>
         </div>
 
         {/* Tab content */}
-        <div className="mt-16 pb-8 w-full">
+        <div className="mt-28 w-full pb-8 sm:mt-16">
           {activeTab === "overview" && activeProjectId && (
             <DashboardOverviewTab 
               projectId={activeProjectId} 

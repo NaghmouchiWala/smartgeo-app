@@ -4,10 +4,11 @@ from typing import Any
 
 from app.services.apply_v0 import (
     APPLY_V0_SUPPORTED_ACTION_TYPES,
+    apply_v0_text_suggestion_block_reason,
     compute_apply_v0_alt_target_fingerprints_from_action,
     strong_apply_v0_alt_suggestion,
-    strong_apply_v0_text_suggestion,
 )
+from app.services.meta_description_quality_policy import META_DESCRIPTION_MIN_CANDIDATE_SCORE
 
 
 READINESS_ALL = "ALL"
@@ -33,6 +34,17 @@ _MANUAL_REVIEW_ACTION_TYPES = {
     "ADD_FAQ_SCHEMA",
     "ADD_H1",
     "SET_CANONICAL",
+}
+
+_DRAFT_QUALITY_BLOCK_REASONS = {
+    "weak_proposed_text",
+    "meta_description_generic",
+    "meta_description_unverified_claim",
+    "meta_description_entity_mismatch",
+    "meta_description_too_short",
+    "meta_description_title_like",
+    "meta_description_quality_score_low",
+    "meta_description_quality_score_missing",
 }
 
 
@@ -74,6 +86,24 @@ def _proposed_text(action: dict[str, Any]) -> str:
     return str(proposed or "").strip()
 
 
+def _candidate_score(payload: dict[str, Any]) -> float | None:
+    try:
+        return float(payload.get("candidate_score"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _meta_description_quality_block_reason(action_type: str, payload: dict[str, Any], status: str) -> str | None:
+    if action_type != "UPDATE_META_DESCRIPTION" or status != "PROPOSED":
+        return None
+    score = _candidate_score(payload)
+    if score is None:
+        return "meta_description_quality_score_missing"
+    if score < META_DESCRIPTION_MIN_CANDIDATE_SCORE:
+        return "meta_description_quality_score_low"
+    return None
+
+
 def _apply_v0_payload_block_reason(action: dict[str, Any]) -> str | None:
     action_type = str(action.get("type") or "")
     payload = _dict(action.get("payload"))
@@ -92,9 +122,7 @@ def _apply_v0_payload_block_reason(action: dict[str, Any]) -> str | None:
         if not compute_apply_v0_alt_target_fingerprints_from_action(action):
             return "alt_text_targets_missing"
         return None
-    if not strong_apply_v0_text_suggestion(_proposed_text(action), action_type=action_type):
-        return "weak_proposed_text"
-    return None
+    return apply_v0_text_suggestion_block_reason(_proposed_text(action), action_type=action_type)
 
 
 def _readiness(
@@ -106,6 +134,7 @@ def _readiness(
     reasons: list[str],
     action: dict[str, Any],
     ready_to_publish: bool = False,
+    reviewable: bool = False,
     needs_setup: bool = False,
     manual_work: bool = False,
     safety_blocked: bool = False,
@@ -116,7 +145,7 @@ def _readiness(
         "detail": detail,
         "next_step": next_step,
         "reason_codes": reasons,
-        "reviewable": str(action.get("status") or "PROPOSED") == "PROPOSED",
+        "reviewable": reviewable,
         "ready_to_publish": ready_to_publish,
         "needs_setup": needs_setup,
         "manual_work": manual_work,
@@ -136,6 +165,18 @@ def _setup_detail(reason: str) -> tuple[str, str]:
         return "The alt text suggestion is not specific enough to publish safely.", "Improve alt text"
     if reason == "weak_proposed_text":
         return "The proposed text is too weak for the controlled publish workflow.", "Improve draft"
+    if reason == "meta_description_generic":
+        return "The meta description is too generic for a safe publish test.", "Improve meta description"
+    if reason == "meta_description_unverified_claim":
+        return "The meta description mentions a claim SmartGEO cannot verify yet.", "Use verified facts only"
+    if reason == "meta_description_entity_mismatch":
+        return "The meta description does not match the page closely enough.", "Fix page-specific draft"
+    if reason in {"meta_description_too_short", "meta_description_title_like"}:
+        return "The meta description needs a clearer page-specific summary.", "Improve meta description"
+    if reason == "meta_description_quality_score_missing":
+        return "The meta description needs a quality score before review.", "Refresh draft"
+    if reason == "meta_description_quality_score_low":
+        return "The meta description is not specific enough for review yet.", "Improve meta description"
     return "WordPress is not ready to publish this change automatically yet.", "Resolve WordPress setup"
 
 
@@ -261,19 +302,43 @@ def classify_recommendation_readiness(action: dict[str, Any]) -> dict[str, Any]:
             manual_work=True,
         )
 
-    if status == "APPROVED" and safe_policy:
-        apply_v0_block_reason = _apply_v0_payload_block_reason(action)
-        if apply_v0_block_reason:
-            detail, next_step = _setup_detail(apply_v0_block_reason)
+    apply_v0_block_reason = _apply_v0_payload_block_reason(action)
+    if apply_v0_block_reason:
+        detail, next_step = _setup_detail(apply_v0_block_reason)
+        if apply_v0_block_reason in _DRAFT_QUALITY_BLOCK_REASONS:
             return _readiness(
-                bucket=READINESS_NEEDS_SETUP,
-                label="WordPress setup",
+                bucket=READINESS_SAFETY_CHECKS,
+                label="Needs better draft",
                 detail=detail,
                 next_step=next_step,
                 reasons=[apply_v0_block_reason],
                 action=action,
-                needs_setup=True,
+                safety_blocked=True,
             )
+        return _readiness(
+            bucket=READINESS_NEEDS_SETUP,
+            label="WordPress setup",
+            detail=detail,
+            next_step=next_step,
+            reasons=[apply_v0_block_reason],
+            action=action,
+            needs_setup=True,
+        )
+
+    meta_quality_block_reason = _meta_description_quality_block_reason(action_type, payload, status)
+    if meta_quality_block_reason:
+        detail, next_step = _setup_detail(meta_quality_block_reason)
+        return _readiness(
+            bucket=READINESS_SAFETY_CHECKS,
+            label="Needs better draft",
+            detail=detail,
+            next_step=next_step,
+            reasons=[meta_quality_block_reason],
+            action=action,
+            safety_blocked=True,
+        )
+
+    if status == "APPROVED" and safe_policy:
         return _readiness(
             bucket=READINESS_CAN_PUBLISH,
             label="Ready for Publish",
@@ -292,6 +357,7 @@ def classify_recommendation_readiness(action: dict[str, Any]) -> dict[str, Any]:
             next_step="Approve if correct",
             reasons=[],
             action=action,
+            reviewable=True,
         )
 
     return _readiness(

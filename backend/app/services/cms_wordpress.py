@@ -340,7 +340,7 @@ class WordPressClient:
                 "status": "publish",
                 "page": page,
                 "per_page": per_page,
-                "_fields": "id,slug,modified,modified_gmt,link,title",
+                "_fields": "id,slug,modified,modified_gmt,link,title,excerpt",
             },
         )
         total_pages = int(response.headers.get("X-WP-TotalPages", "1") or 1)
@@ -353,7 +353,7 @@ class WordPressClient:
                 "status": "publish",
                 "page": page,
                 "per_page": per_page,
-                "_fields": "id,slug,modified,modified_gmt,link,title",
+                "_fields": "id,slug,modified,modified_gmt,link,title,excerpt",
             },
         )
         total_pages = int(response.headers.get("X-WP-TotalPages", "1") or 1)
@@ -366,7 +366,10 @@ class WordPressClient:
                 "status": "publish",
                 "page": page,
                 "per_page": per_page,
-                "_fields": "id,slug,date_modified,date_modified_gmt,permalink,name,price,regular_price,sale_price,stock_status,images",
+                "_fields": (
+                    "id,slug,date_modified,date_modified_gmt,permalink,name,"
+                    "price,regular_price,sale_price,stock_status,images"
+                ),
             },
         )
         total_pages = int(response.headers.get("X-WP-TotalPages", "1") or 1)
@@ -397,7 +400,7 @@ class WordPressClient:
             {
                 "page": page,
                 "per_page": per_page,
-                "_fields": "id,slug,name,permalink,link",
+                "_fields": "id,slug,name,permalink,link,description",
             },
         )
         total_pages = int(response.headers.get("X-WP-TotalPages", "1") or 1)
@@ -534,6 +537,7 @@ class WordPressClient:
                 "url": str(resource.get("permalink") or resource.get("link") or ""),
                 "cms_offer": offer,
                 "cms_media": _extract_woocommerce_media(resource),
+                "cms_excerpt": str(resource.get("short_description") or ""),
             }
 
         if resource_type == "product_cat":
@@ -546,6 +550,7 @@ class WordPressClient:
                 "cms_title": str(resource.get("name") or resource.get("title") or ""),
                 "cms_updated_at": modified,
                 "url": str(resource.get("permalink") or resource.get("link") or ""),
+                "cms_excerpt": str(resource.get("description") or ""),
             }
 
         title = resource.get("title")
@@ -562,6 +567,7 @@ class WordPressClient:
             "cms_title": title_text,
             "cms_updated_at": modified,
             "url": str(resource.get("link") or ""),
+            "cms_excerpt": _rendered_text(resource.get("excerpt")),
         }
 
 
@@ -608,6 +614,12 @@ def _extract_woocommerce_media(resource: dict[str, Any]) -> list[dict[str, Any]]
             }
         )
     return media_items
+
+
+def _rendered_text(value: Any) -> str:
+    if isinstance(value, dict):
+        return str(value.get("rendered") or value.get("raw") or "")
+    return str(value or "")
 
 
 def _extract_woocommerce_offer(resource: dict[str, Any]) -> dict[str, Any]:

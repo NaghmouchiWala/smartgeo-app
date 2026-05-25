@@ -236,16 +236,16 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot }: Pr
               </div>
             </div>
 
-            <div className="grid gap-4 lg:grid-cols-[1.45fr,1fr,1fr]">
-              <div className="rounded-xl border border-border/60 bg-background/70 p-4">
+            <div className="grid min-w-0 gap-4 lg:grid-cols-[1.45fr,1fr,1fr]">
+              <div className="min-w-0 rounded-xl border border-border/60 bg-background/70 p-4">
                 <p className="text-sm font-medium text-foreground">Top search wins</p>
                 <div className="mt-3 space-y-3">
                   {topHits.length > 0 ? (
                     topHits.map((hit) => (
-                      <div key={`${hit.page_id}-${hit.query}`} className="flex items-start justify-between gap-4 rounded-lg border border-border/50 bg-background/80 px-3 py-2">
+                      <div key={`${hit.page_id}-${hit.query}`} className="flex min-w-0 items-start justify-between gap-3 rounded-lg border border-border/50 bg-background/80 px-3 py-2">
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-medium">{hit.query}</p>
-                          <p className="truncate text-xs text-muted-foreground">{hit.url.replace(/^https?:\/\//, "")}</p>
+                          <p className="line-clamp-2 text-sm font-medium sm:truncate">{hit.query}</p>
+                          <p className="break-all text-xs text-muted-foreground sm:truncate">{hit.url.replace(/^https?:\/\//, "")}</p>
                         </div>
                         <Badge variant="secondary" className="shrink-0 font-data">
                           #{hit.position}
@@ -258,7 +258,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot }: Pr
                 </div>
               </div>
 
-              <div className="rounded-xl border border-border/60 bg-background/70 p-4">
+              <div className="min-w-0 rounded-xl border border-border/60 bg-background/70 p-4">
                 <p className="text-sm font-medium text-foreground">Sites appearing on your topics</p>
                 <div className="mt-3 space-y-3">
                   {rankingDomains.length > 0 ? (
@@ -291,7 +291,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot }: Pr
                 </div>
               </div>
 
-              <div className="space-y-4">
+              <div className="min-w-0 space-y-4">
                 <div className="rounded-xl border border-border/60 bg-background/70 p-4">
                   <p className="text-sm font-medium text-foreground">Search result signals</p>
                   <div className="mt-3 space-y-3">

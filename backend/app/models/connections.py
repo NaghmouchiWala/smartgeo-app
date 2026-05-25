@@ -107,6 +107,7 @@ class CmsMappingItem(BaseModel):
     cms_title: str | None = None
     cms_updated_at: datetime | None = None
     cms_offer: dict[str, Any] = Field(default_factory=dict)
+    cms_excerpt: str | None = None
     sync_status: str
     updated_at: datetime | None = None
 

@@ -5,11 +5,21 @@ import pytest
 from app.services import geo_llm_actions
 
 
+class _FakeLLMClient:
+    provider = "ollama"
+    model = "qwen3:8b"
+
+    def __init__(self, response: str) -> None:
+        self.response = response
+
+    async def generate(self, prompt: str) -> str:
+        _ = prompt
+        return self.response
+
+
 @pytest.mark.anyio
 async def test_generate_faq_schema_recommendation_returns_manual_only_payload(monkeypatch):
-    async def _fake_generate(self, prompt: str) -> str:
-        _ = prompt
-        return """
+    response = """
         {
           "faq_candidates": [
             {
@@ -31,8 +41,8 @@ async def test_generate_faq_schema_recommendation_returns_manual_only_payload(mo
         }
         """
 
-    monkeypatch.setattr(geo_llm_actions, "_get_llm_config", lambda: ("http://ollama.local", "qwen3:8b"))
-    monkeypatch.setattr(geo_llm_actions._OllamaClient, "generate", _fake_generate)
+    monkeypatch.setattr(geo_llm_actions, "_get_llm_config", lambda: object())
+    monkeypatch.setattr(geo_llm_actions, "_get_llm_client", lambda: _FakeLLMClient(response))
 
     clean_text_excerpt = (
         "GEO optimization helps content surface more clearly in AI answers through stronger structure and citations. "
@@ -61,9 +71,7 @@ async def test_generate_faq_schema_recommendation_returns_manual_only_payload(mo
 
 @pytest.mark.anyio
 async def test_generate_faq_schema_recommendation_rejects_ungrounded_excerpt(monkeypatch):
-    async def _fake_generate(self, prompt: str) -> str:
-        _ = prompt
-        return """
+    response = """
         {
           "faq_candidates": [
             {
@@ -85,8 +93,8 @@ async def test_generate_faq_schema_recommendation_rejects_ungrounded_excerpt(mon
         }
         """
 
-    monkeypatch.setattr(geo_llm_actions, "_get_llm_config", lambda: ("http://ollama.local", "qwen3:8b"))
-    monkeypatch.setattr(geo_llm_actions._OllamaClient, "generate", _fake_generate)
+    monkeypatch.setattr(geo_llm_actions, "_get_llm_config", lambda: object())
+    monkeypatch.setattr(geo_llm_actions, "_get_llm_client", lambda: _FakeLLMClient(response))
 
     recommendation = await geo_llm_actions.generate_faq_schema_recommendation(
         title="GEO guide",
@@ -103,9 +111,7 @@ async def test_generate_faq_schema_recommendation_rejects_ungrounded_excerpt(mon
 
 @pytest.mark.anyio
 async def test_generate_faq_schema_recommendation_rejects_wrong_item_count(monkeypatch):
-    async def _fake_generate(self, prompt: str) -> str:
-        _ = prompt
-        return """
+    response = """
         {
           "faq_candidates": [
             {
@@ -117,8 +123,8 @@ async def test_generate_faq_schema_recommendation_rejects_wrong_item_count(monke
         }
         """
 
-    monkeypatch.setattr(geo_llm_actions, "_get_llm_config", lambda: ("http://ollama.local", "qwen3:8b"))
-    monkeypatch.setattr(geo_llm_actions._OllamaClient, "generate", _fake_generate)
+    monkeypatch.setattr(geo_llm_actions, "_get_llm_config", lambda: object())
+    monkeypatch.setattr(geo_llm_actions, "_get_llm_client", lambda: _FakeLLMClient(response))
 
     recommendation = await geo_llm_actions.generate_faq_schema_recommendation(
         title="GEO guide",

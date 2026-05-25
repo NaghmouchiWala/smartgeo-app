@@ -29,9 +29,9 @@ export function ProjectSwitcher({
   className?: string
 }) {
   return (
-    <div className={["flex items-center gap-2", className].filter(Boolean).join(" ")}>
+    <div className={["flex min-w-0 items-center gap-2", className].filter(Boolean).join(" ")}>
       <Select value={value ?? undefined} onValueChange={onChange}>
-        <SelectTrigger className="h-9 w-44 sm:w-56">
+        <SelectTrigger className="h-9 min-w-0 flex-1 sm:w-56 sm:flex-none">
           <SelectValue placeholder="Select website" />
         </SelectTrigger>
         <SelectContent>
@@ -42,7 +42,7 @@ export function ProjectSwitcher({
           ))}
         </SelectContent>
       </Select>
-      <Button variant="outline" size="sm" onClick={onAddWebsite} className="gap-1.5">
+      <Button variant="outline" size="sm" onClick={onAddWebsite} className="shrink-0 gap-1.5">
         <Plus className="h-3.5 w-3.5" />
         <span className="hidden sm:inline">Add Website</span>
         <span className="sm:hidden">Add</span>

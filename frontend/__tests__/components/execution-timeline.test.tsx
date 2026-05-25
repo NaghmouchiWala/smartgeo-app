@@ -115,6 +115,7 @@ describe("ExecutionTimeline", () => {
           page_id: "page-1",
           url: "https://example.com/page",
           action_type: "UPDATE_META_DESCRIPTION",
+          action_approved: true,
           status: "ROLLED_BACK",
           created_at: "2026-04-13T00:00:00Z",
           updated_at: "2026-04-13T00:01:00Z",

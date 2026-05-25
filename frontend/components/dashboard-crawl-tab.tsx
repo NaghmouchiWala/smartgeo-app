@@ -172,7 +172,7 @@ export function DashboardCrawlTab({ projectId, onDataChanged }: DashboardCrawlTa
   }, [projectId, previousCompletedJobId])
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="min-w-0 space-y-5 p-4 sm:space-y-6 sm:p-6">
       <div ref={formRef}>
         <StartScanForm
           onSubmit={handleCreateJob}

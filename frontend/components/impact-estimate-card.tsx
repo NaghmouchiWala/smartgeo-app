@@ -30,6 +30,47 @@ export function ImpactEstimateCard({ estimate, loading }: ImpactEstimateCardProp
   const isNeutral = estimate.estimated_traffic_change_pct === 0
   const confidenceLabel = `${estimate.confidence.slice(0, 1)}${estimate.confidence.slice(1).toLowerCase()}`
   const isLowConfidence = estimate.confidence === "LOW"
+  const hasPageBaseline = estimate.breakdown.some((item) => {
+    return item.current_impressions > 0 || item.current_position !== null
+  })
+
+  if (!hasPageBaseline) {
+    return (
+      <Card className="border-blue-200 bg-blue-50/60 dark:border-blue-900 dark:bg-blue-950/20">
+        <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
+          <CardTitle className="text-sm font-medium flex items-center gap-2">
+            <Eye className="h-4 w-4 text-blue-600" />
+            Impact tracking
+          </CardTitle>
+          <Badge variant="secondary">Baseline pending</Badge>
+        </CardHeader>
+        <CardContent>
+          <div className="grid grid-cols-2 gap-4 mt-2 md:grid-cols-4">
+            <div className="flex flex-col">
+              <span className="text-xs text-muted-foreground">Actions</span>
+              <span className="text-2xl font-bold">{estimate.total_actions}</span>
+            </div>
+            <div className="flex flex-col">
+              <span className="text-xs text-muted-foreground">Pages affected</span>
+              <span className="text-2xl font-bold">{estimate.pages_affected}</span>
+            </div>
+            <div className="flex flex-col">
+              <span className="text-xs text-muted-foreground">Measurement</span>
+              <span className="text-sm font-medium text-foreground">After publish</span>
+            </div>
+            <div className="flex flex-col">
+              <span className="text-xs text-muted-foreground">Baseline</span>
+              <span className="text-sm font-medium text-foreground">No page Search Console data yet</span>
+            </div>
+          </div>
+          <div className="mt-4 flex items-start gap-2 rounded-md border bg-background/60 p-2 text-xs text-muted-foreground">
+            <AlertCircle className="h-4 w-4 shrink-0 text-blue-500" />
+            <p>SmartGEO can preview these changes now; impact measurement starts once Search Console has page data.</p>
+          </div>
+        </CardContent>
+      </Card>
+    )
+  }
 
   return (
     <Card className="border-primary/20 bg-primary/5">

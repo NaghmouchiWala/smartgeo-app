@@ -398,6 +398,7 @@ def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
     now = datetime.now(timezone.utc)
     job_id = str(ObjectId())
     page_id = str(ObjectId())
+    weak_draft_page_id = str(ObjectId())
     unmapped_page_id = str(ObjectId())
     schema_page_id = str(ObjectId())
     db["crawl_jobs"].insert_one(
@@ -433,6 +434,17 @@ def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
             "updated_at": now,
         }
     )
+    db["cms_page_mappings"].insert_one(
+        {
+            "_id": ObjectId(),
+            "project_id": project_id,
+            "page_id": weak_draft_page_id,
+            "url": "https://example.com/blog/weak-draft-page",
+            "cms_resource_type": "post",
+            "cms_resource_id": "102",
+            "updated_at": now,
+        }
+    )
     db["google_connections"].insert_one(
         {
             "_id": ObjectId(),
@@ -457,11 +469,28 @@ def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
                 "status": "PROPOSED",
                 "payload": {
                     "current": "",
-                    "proposed": "A concise private page search summary with useful details for customers choosing this service.",
+                    "proposed": "Comparez Casque Micro Logitech USB Noir sur Example : sensibilite casque et reponse en frequence indiquees sur la fiche. Rayon : casque micro.",
+                    "candidate_score": 0.93,
                 },
                 "quality_gate": {"visible": True, "publish_eligible": True, "payload_safe": True},
                 "business_context": {"outcome": "seo_clicks"},
                 "priority_score": 88,
+            },
+            {
+                "_id": ObjectId(),
+                "project_id": project_id,
+                "source_job_id": job_id,
+                "page_id": weak_draft_page_id,
+                "page_type": "article",
+                "type": "UPDATE_META_DESCRIPTION",
+                "status": "PROPOSED",
+                "payload": {
+                    "current": "",
+                    "proposed": "Consultez Casque Micro Logitech USB Noir sur Example : sensibilite casque et reponse en frequence indiquees sur la fiche. Rayon : casque micro.",
+                },
+                "quality_gate": {"visible": True, "publish_eligible": True, "payload_safe": True},
+                "business_context": {"outcome": "seo_clicks"},
+                "priority_score": 70,
             },
             {
                 "_id": ObjectId(),
@@ -509,7 +538,7 @@ def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
     assert res.status_code == 200, res.text
     payload = res.json()
     assert payload["read_only"] is True
-    assert payload["totals"]["supported_action_types_checked"] == 2
+    assert payload["totals"]["supported_action_types_checked"] == 3
     assert payload["totals"]["outside_apply_v0_scope"] == 1
     assert payload["totals"]["ready_for_review"] == 1
     assert payload["totals"]["ready_for_dry_run"] == 0
@@ -525,6 +554,10 @@ def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
     assert payload["first_batch"][0]["manual_approval_required"] is True
     assert any(item["key"] == "needs_approval" for item in payload["distribution"]["approval_states"])
     assert any(item["key"] == "not_apply_v0_candidate" for item in payload["distribution"]["excluded_reasons"])
+    assert any(
+        item["key"] == "meta_description_quality_score_missing"
+        for item in payload["distribution"]["excluded_reasons"]
+    )
     assert any(item["key"] == "outside_v0_scope" for item in payload["distribution"]["excluded_reason_groups"])
     assert any(item["key"] == "wordpress_setup" for item in payload["distribution"]["supported_excluded_reason_groups"])
     assert payload["diagnostic"]["has_previewable_candidates"] is True
@@ -532,7 +565,7 @@ def test_apply_v0_candidates_endpoint_is_read_only_and_sanitized(client):
     assert payload["diagnostic"]["publishability_separation"]["product_schema_in_apply_v0"] is False
     assert payload["diagnostic"]["publishability_separation"]["dry_run_approval_changes_cms"] is False
     assert payload["meta_description_path"]["scope"] == "UPDATE_META_DESCRIPTION only"
-    assert payload["meta_description_path"]["safe_write_target"] == 1
+    assert payload["meta_description_path"]["safe_write_target"] == 2
     assert payload["meta_description_path"]["needs_companion_seo_target"] == 0
     assert payload["meta_description_path"]["companion"]["seo_write_available"] is False
     serialized = str(payload)

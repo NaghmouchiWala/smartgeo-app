@@ -77,6 +77,9 @@ export interface ActionFaqCandidate {
 export interface ActionPayload {
   current?: string
   proposed?: string
+  candidate_score?: number
+  generation_mode?: string
+  generation_source?: string
   manual_only?: boolean
   support_mode?: "manual_only" | "auto_supported"
   count?: number

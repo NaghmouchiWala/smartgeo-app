@@ -35,6 +35,7 @@ from app.services.cms_connections import (
 )
 from app.services.cms_factory import build_cms_client, build_cms_client_from_credentials
 from app.services.cms_preview import generate_preview
+from app.services.cms_visible_descriptions import clean_cms_visible_description
 from app.services.cms_write_policy import resolve_action_write_policy
 from app.services.cms_wordpress import WordPressClient, WordPressComClient, is_wordpress_com_host
 from app.services.fact_bank import build_fact_bank
@@ -203,28 +204,34 @@ def _attach_store_currency(resource: dict[str, Any], currency: str | None) -> di
     return enriched
 
 
-def _cms_offer_feature_updates(mapping_fields: dict[str, Any]) -> dict[str, Any]:
+def _clean_cms_excerpt(value: Any) -> str:
+    return clean_cms_visible_description(value)
+
+
+def _cms_mapping_feature_updates(mapping_fields: dict[str, Any]) -> dict[str, Any]:
     offer = mapping_fields.get("cms_offer") if isinstance(mapping_fields.get("cms_offer"), dict) else {}
     updates: dict[str, Any] = {}
-    if not offer:
-        return updates
-    price = str(offer.get("price") or "").strip()
-    currency = str(offer.get("currency") or "").strip().upper()
-    availability = str(offer.get("availability") or "").strip()
-    if price:
-        updates["price_value"] = price
-        updates["price"] = price
-    if currency:
-        updates["price_currency"] = currency
-        updates["currency"] = currency
-    if availability:
-        updates["availability"] = availability
-    updates["cms_offer"] = offer
+    if offer:
+        price = str(offer.get("price") or "").strip()
+        currency = str(offer.get("currency") or "").strip().upper()
+        availability = str(offer.get("availability") or "").strip()
+        if price:
+            updates["price_value"] = price
+            updates["price"] = price
+        if currency:
+            updates["price_currency"] = currency
+            updates["currency"] = currency
+        if availability:
+            updates["availability"] = availability
+        updates["cms_offer"] = offer
+    excerpt = _clean_cms_excerpt(mapping_fields.get("cms_excerpt"))
+    if excerpt:
+        updates["cms_visible_description"] = excerpt
     return updates
 
 
-def _update_page_features_with_cms_offer(*, project_id: str, page_id: str, mapping_fields: dict[str, Any]) -> None:
-    updates = _cms_offer_feature_updates(mapping_fields)
+def _update_page_features_with_cms_data(*, project_id: str, page_id: str, mapping_fields: dict[str, Any]) -> None:
+    updates = _cms_mapping_feature_updates(mapping_fields)
     if not updates:
         return
     db = get_db()
@@ -232,7 +239,7 @@ def _update_page_features_with_cms_offer(*, project_id: str, page_id: str, mappi
     merged = dict(current)
     merged.update(updates)
     updates["fact_bank"] = build_fact_bank(merged)
-    updates["cms_offer_updated_at"] = datetime.now(timezone.utc)
+    updates["cms_data_updated_at"] = datetime.now(timezone.utc)
     updates["project_id"] = project_id
     updates["page_id"] = page_id
     db["page_features"].update_one(
@@ -686,7 +693,7 @@ async def cms_sync(
                 sync_status="SYNCED",
             )
             await asyncio.to_thread(
-                _update_page_features_with_cms_offer,
+                _update_page_features_with_cms_data,
                 project_id=project_id,
                 page_id=page_id,
                 mapping_fields=mapping_fields,

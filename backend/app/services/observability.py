@@ -13,13 +13,14 @@ from app.services.actions import SCAN_SCOPE_LATEST_COMPLETED, STATUS_APPROVED, _
 from app.services.apply_v0 import (
     APPLY_V0_SUPPORTED_ACTION_TYPES,
     APPLY_V0_TAXONOMY_META_BLOCK_REASON,
+    apply_v0_text_suggestion_block_reason,
     approved_apply_v0_action_ids,
     strong_apply_v0_alt_suggestion,
-    strong_apply_v0_text_suggestion,
 )
 from app.services.cms_connections import get_cms_connection
 from app.services.cms_companion import is_wordpress_companion_taxonomy_seo_compatible
 from app.services.cms_write_policy import resolve_action_write_policy
+from app.services.meta_description_quality_policy import META_DESCRIPTION_MIN_CANDIDATE_SCORE
 from app.services.mongo import get_db
 from app.services.utils import parse_datetime_optional, utc_now, validate_object_id
 from app.services.worker_heartbeat import get_worker_heartbeats
@@ -64,6 +65,13 @@ BLOCK_REASONS = {
     "write_policy_not_safe",
     "alt_text_targets_missing",
     "weak_proposed_text",
+    "meta_description_generic",
+    "meta_description_unverified_claim",
+    "meta_description_entity_mismatch",
+    "meta_description_too_short",
+    "meta_description_title_like",
+    "meta_description_quality_score_missing",
+    "meta_description_quality_score_low",
     "category_meta_public_verification_pending",
 }
 
@@ -107,6 +115,13 @@ BLOCK_REASON_LABELS = {
     "write_policy_not_safe": "Write target is not safe for this test",
     "alt_text_targets_missing": "Image target is not ready",
     "weak_proposed_text": "Suggested text needs review",
+    "meta_description_generic": "Meta description is too generic",
+    "meta_description_unverified_claim": "Meta description uses a claim SmartGEO cannot verify",
+    "meta_description_entity_mismatch": "Meta description does not match the page",
+    "meta_description_too_short": "Meta description needs more useful detail",
+    "meta_description_title_like": "Meta description looks like a title",
+    "meta_description_quality_score_missing": "Meta description needs a quality score before review",
+    "meta_description_quality_score_low": "Meta description is not specific enough for review yet",
     "category_meta_public_verification_pending": "Category meta needs live result verification",
 }
 
@@ -687,6 +702,13 @@ def _apply_v0_reason_group(reason: str | None) -> str:
         "alt_text_suggestion_missing",
         "media_target_not_resolved",
         "weak_proposed_text",
+        "meta_description_generic",
+        "meta_description_unverified_claim",
+        "meta_description_entity_mismatch",
+        "meta_description_too_short",
+        "meta_description_title_like",
+        "meta_description_quality_score_missing",
+        "meta_description_quality_score_low",
     }:
         return "draft_or_target_quality"
     if code in {
@@ -1694,7 +1716,7 @@ def _apply_v0_meta_description_path_summary(
         proposed = payload.get("proposed")
         if proposed is None:
             proposed = payload.get("value")
-        if strong_apply_v0_text_suggestion(proposed, action_type="UPDATE_META_DESCRIPTION"):
+        if apply_v0_text_suggestion_block_reason(proposed, action_type="UPDATE_META_DESCRIPTION") is None:
             draft_quality["ready_length"] += 1
         else:
             draft_quality["needs_better_draft"] += 1
@@ -1804,8 +1826,16 @@ def _apply_v0_block_reason(
         proposed = payload.get("proposed")
         if proposed is None:
             proposed = payload.get("value")
-        if not strong_apply_v0_text_suggestion(proposed, action_type=action_type):
-            return "weak_proposed_text"
+        text_block_reason = apply_v0_text_suggestion_block_reason(proposed, action_type=action_type)
+        if text_block_reason:
+            return text_block_reason
+        if action_type == "UPDATE_META_DESCRIPTION":
+            try:
+                candidate_score = float(payload.get("candidate_score"))
+            except (TypeError, ValueError):
+                return "meta_description_quality_score_missing"
+            if candidate_score < META_DESCRIPTION_MIN_CANDIDATE_SCORE:
+                return "meta_description_quality_score_low"
     if action_type == "ADD_ALT_TEXT":
         targets = payload.get("targets")
         if str(payload.get("support_mode") or "").strip().lower() != "auto_supported":

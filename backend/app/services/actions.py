@@ -64,6 +64,38 @@ _AI_READINESS_ACTIONS = [
     "IMPROVE_ENTITY_COVERAGE",
     "ADD_ENTITY_DEFINITIONS",
 ]
+
+
+def _with_current_display_summaries(action: dict[str, Any]) -> dict[str, Any]:
+    """Return a copy with volatile display summaries aligned to the current payload."""
+    action_type = str(action.get("type") or "")
+    if action_type not in {"UPDATE_TITLE", "UPDATE_META_DESCRIPTION"}:
+        return action
+    payload = action.get("payload") if isinstance(action.get("payload"), dict) else {}
+    proposed = str(payload.get("proposed") or "").strip()
+    if not proposed:
+        return action
+
+    existing_summary = str(action.get("value_summary") or "").strip()
+    if "Proposed length:" in existing_summary:
+        base_summary = existing_summary.split("Proposed length:", 1)[0].strip()
+    else:
+        base_summary = "Improve the meta description so search snippets are clearer and more compelling."
+    if not base_summary:
+        base_summary = "Improve the meta description so search snippets are clearer and more compelling."
+
+    current = str(payload.get("current") or "").strip()
+    if current:
+        value_summary = f"{base_summary} Proposed length: {len(proposed)} chars ({len(proposed) - len(current):+d} vs current)."
+    else:
+        value_summary = f"{base_summary} Proposed length: {len(proposed)} chars."
+
+    if value_summary == existing_summary:
+        return action
+    updated = dict(action)
+    updated["value_summary"] = value_summary
+    return updated
+
 _TEMPLATE_GENERIC_SEGMENTS = {
     "categorie",
     "categorie-produit",
@@ -447,7 +479,10 @@ def upsert_action_proposals(
 
 def get_action(action_id: str, db: Optional[Database] = None) -> dict | None:
     oid = validate_object_id(action_id, "action_id")
-    return with_id(_col(db).find_one({"_id": oid}))
+    action = with_id(_col(db).find_one({"_id": oid}))
+    if not action:
+        return None
+    return _with_current_display_summaries(action)
 
 
 def count_actions(
@@ -1059,6 +1094,9 @@ def list_actions_with_priority(
         }
         doc["search_console_status"] = search_console_status
         doc["search_console_message"] = search_console_message
+        current_summary_doc = _with_current_display_summaries(doc)
+        if current_summary_doc is not doc:
+            doc["value_summary"] = current_summary_doc.get("value_summary")
         doc["execution_readiness"] = classify_recommendation_readiness(doc)
     scoring_ms = round((perf_counter() - score_started) * 1000, 2)
 
@@ -2184,12 +2222,12 @@ def enrich_actions_with_write_policy(
         return items
 
     if all("write_policy" in item and "needs_reaudit" in item and "execution_readiness" in item for item in items):
-        return items
+        return [_with_current_display_summaries(item) for item in items]
 
     if all("write_policy" in item and "needs_reaudit" in item for item in items):
         enriched: list[dict[str, Any]] = []
         for item in items:
-            enriched_item = dict(item)
+            enriched_item = _with_current_display_summaries(dict(item))
             enriched_item["execution_readiness"] = classify_recommendation_readiness(enriched_item)
             enriched.append(enriched_item)
         return enriched
@@ -2218,7 +2256,7 @@ def enrich_actions_with_write_policy(
             resource_type=resource_type,
             cms_connection=connection,
         )
-        enriched_item = dict(item)
+        enriched_item = _with_current_display_summaries(dict(item))
         enriched_item["write_policy"] = policy
         enriched_item["needs_reaudit"] = mark_action_needs_reaudit(enriched_item, current_engine_version=ENGINE_VERSION)
         enriched_item["execution_readiness"] = classify_recommendation_readiness(enriched_item)

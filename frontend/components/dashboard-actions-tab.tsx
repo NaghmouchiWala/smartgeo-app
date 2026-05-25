@@ -33,13 +33,14 @@ import { ArrowUpDown, Search, Zap, CheckCircle2, XCircle, LayoutGrid, List, Load
 import { AppEmptyState } from "@/components/empty-state"
 import { StatusBadge } from "@/components/ui/status-badge"
 import { RecommendationConfidenceBadge } from "@/components/write-policy-badge"
+import { proposedStatusLabelForReadiness, readinessTone } from "@/lib/recommendation-readiness-copy"
 
 type SortField = PrioritizedActionSortField
 type ViewMode = "list" | "grouped"
 
 const STATUS_TABS = [
   { value: "ALL", label: "All" },
-  { value: "PROPOSED", label: "To Review" },
+  { value: "PROPOSED", label: "Unreviewed" },
   { value: "APPROVED", label: "Approved" },
   { value: "REJECTED", label: "Rejected" },
   { value: "APPLIED", label: "Published" },
@@ -129,15 +130,6 @@ function priorityColor(score: number) {
   if (score >= 85) return "bg-red-500/15 text-red-700 border-red-200"
   if (score >= 65) return "bg-amber-500/15 text-amber-700 border-amber-200"
   return "bg-blue-500/10 text-blue-700 border-blue-200"
-}
-
-function readinessTone(bucket?: RecommendationReadinessBucket) {
-  if (bucket === "CAN_PUBLISH") return "border-emerald-200 bg-emerald-50 text-emerald-700"
-  if (bucket === "NEEDS_APPROVAL") return "border-blue-200 bg-blue-50 text-blue-700"
-  if (bucket === "NEEDS_SETUP") return "border-amber-200 bg-amber-50 text-amber-800"
-  if (bucket === "MANUAL_WORK") return "border-slate-200 bg-slate-50 text-slate-700"
-  if (bucket === "SAFETY_CHECKS") return "border-red-200 bg-red-50 text-red-700"
-  return "border-border bg-background text-muted-foreground"
 }
 
 function customerValueSummary(action: DashboardAction, actionLabel: string) {
@@ -499,20 +491,22 @@ export function DashboardActionsTab({
 
   return (
     <>
-    <div className="space-y-6 p-6">
+    <div className="space-y-5 p-4 sm:space-y-6 sm:p-6">
       <Tabs value={statusFilter} onValueChange={(value) => setStatusFilter(value as StatusFilter)}>
-        <TabsList>
-          {STATUS_TABS.map((tab) => (
-            <TabsTrigger key={tab.value} value={tab.value} className="gap-1.5">
-              {tab.label}
-              {!loading && statusCounts[tab.value] !== undefined ? (
-                <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold">
-                  {statusCounts[tab.value] || 0}
-                </span>
-              ) : null}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+        <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+          <TabsList className="w-max">
+            {STATUS_TABS.map((tab) => (
+              <TabsTrigger key={tab.value} value={tab.value} className="gap-1.5 whitespace-nowrap">
+                {tab.label}
+                {!loading && statusCounts[tab.value] !== undefined ? (
+                  <span className="ml-1 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-semibold">
+                    {statusCounts[tab.value] || 0}
+                  </span>
+                ) : null}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
       </Tabs>
 
       <div className="rounded-lg border border-border bg-background p-3">
@@ -524,13 +518,12 @@ export function DashboardActionsTab({
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Execution readiness">
+        <div className="flex flex-wrap gap-2" aria-label="Execution readiness filters">
           {READINESS_TABS.map((tab) => (
             <button
               key={tab.value}
               type="button"
-              role="tab"
-              aria-selected={readinessFilter === tab.value}
+              aria-pressed={readinessFilter === tab.value}
               onClick={() => setReadinessFilter(tab.value)}
               className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
                 readinessFilter === tab.value
@@ -558,7 +551,7 @@ export function DashboardActionsTab({
 
         <div className="flex gap-2">
           <Select value={sortField} onValueChange={(value) => setSortField(value as SortField)}>
-            <SelectTrigger className="w-40">
+            <SelectTrigger className="w-full min-w-0 sm:w-40">
               <SelectValue placeholder="Sort by" />
             </SelectTrigger>
             <SelectContent>
@@ -610,7 +603,7 @@ export function DashboardActionsTab({
       ) : null}
 
       {/* Bulk-review safety banner */}
-      {proposedCount > 0 && onBatchApprove && viewMode === "grouped" && (
+      {readinessFilter === "NEEDS_APPROVAL" && proposedCount > 0 && onBatchApprove && viewMode === "grouped" && (
         <div className="flex items-center justify-between rounded-lg border border-primary/20 bg-primary/5 px-4 py-3">
           <p className="text-sm text-foreground">
             <span className="font-data tabular-nums font-semibold">{proposedCount}</span>{" "}
@@ -682,7 +675,8 @@ export function DashboardActionsTab({
                 const notReviewableInGroup = notReviewableCount(group)
                 const reviewableTypes = bulkReviewableTypeEntries(group)
                 const displayTypes = displayActionTypeEntries(group)
-                const canApproveGroup = canBulkReviewGroup(group)
+                const canReviewHere = readinessFilter === "NEEDS_APPROVAL"
+                const canApproveGroup = canReviewHere && canBulkReviewGroup(group)
                 const actionTypeSummary = actionTypeCountLabel(displayTypes)
                 const manualReviewSummary =
                   proposedInGroup === 0 && notReviewableInGroup > 0
@@ -710,8 +704,8 @@ export function DashboardActionsTab({
                 return (
                   <div key={type} className="rounded-lg border border-border overflow-hidden">
                     {/* Group header */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/30 px-4 py-3">
-                      <div className="flex items-center gap-3">
+                    <div className="flex flex-col gap-3 bg-muted/30 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
                           <Badge variant="outline" className="text-xs font-medium">
                             {groupDisplayLabel(group)}
                           </Badge>
@@ -724,8 +718,8 @@ export function DashboardActionsTab({
                         ) : null}
                       </div>
 
-                      <div className="flex items-center gap-2">
-                        {proposedInGroup > 0 && onBatchApprove ? (
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 sm:justify-end">
+                        {proposedInGroup > 0 && onBatchApprove && canReviewHere ? (
                           <>
                             <span className="text-xs text-muted-foreground">
                               {proposedInGroup} to review
@@ -772,6 +766,16 @@ export function DashboardActionsTab({
                               </Button>
                             )}
                           </>
+                        ) : proposedInGroup > 0 ? (
+                          <div className="flex max-w-xl flex-wrap items-center justify-end gap-2 text-right">
+                            <span className="text-xs text-muted-foreground">
+                              {proposedInGroup} to review
+                              {notReviewableInGroup > 0 ? ` - ${notReviewableInGroup} not Publish-ready` : ""}
+                            </span>
+                            <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-blue-700">
+                              Open Needs review to approve
+                            </span>
+                          </div>
                         ) : manualReviewSummary ? (
                           <div className="flex max-w-xl flex-wrap items-center justify-end gap-2 text-right">
                             <span
@@ -898,6 +902,10 @@ function ActionRow({
   const noSearchConsoleData = Boolean(business?.no_gsc_mode)
   const actionLabel = formatActionType(action.type)
   const readiness = action.execution_readiness
+  const showExecutionBadges = !readiness?.safety_blocked
+  const statusBadgeLabel = proposedStatusLabelForReadiness(action.status, readiness?.bucket, readiness?.label)
+  const showStatusBadge =
+    action.status !== "PROPOSED" || !readiness?.bucket || readiness.bucket === "NEEDS_APPROVAL"
   const specificSummary = customerValueSummary(action, actionLabel)
   const contextTitle = business?.title && business.title !== actionLabel ? business.title : null
   const supportingReason =
@@ -925,12 +933,12 @@ function ActionRow({
   return (
     <button
       onClick={() => onActionClick?.(action)}
-      className={`flex w-full items-center gap-4 text-left transition-all hover:bg-muted/50 ${
+      className={`flex w-full items-start gap-3 text-left transition-all hover:bg-muted/50 sm:items-center sm:gap-4 ${
         compact ? "px-4 py-3" : "rounded-lg border border-border p-4 hover:border-border/80"
       }`}
     >
       <div
-        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border font-data text-sm font-bold tabular-nums ${priorityColor(businessScore)}`}
+        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border font-data text-sm font-bold tabular-nums sm:h-10 sm:w-10 ${priorityColor(businessScore)}`}
       >
         {businessScore.toFixed(0)}
       </div>
@@ -945,7 +953,7 @@ function ActionRow({
               GEO
             </Badge>
           ) : null}
-          <StatusBadge status={action.status} className="shrink-0" />
+          {showStatusBadge ? <StatusBadge status={action.status} className="shrink-0" label={statusBadgeLabel} /> : null}
           <RecommendationConfidenceBadge confidence={action.recommendation_confidence} />
           {action.page_type ? (
             <Badge variant="outline" className="shrink-0 text-[10px] uppercase tracking-wide">
@@ -966,7 +974,7 @@ function ActionRow({
               {readiness.label}
             </Badge>
           ) : null}
-          {confidence ? (
+          {showExecutionBadges && confidence ? (
             <Badge
               variant="outline"
               className={`shrink-0 text-[10px] uppercase tracking-wide ${confidenceColor(action.confidence_level)}`}
@@ -975,14 +983,14 @@ function ActionRow({
               {confidence}
             </Badge>
           ) : null}
-          {risk ? (
+          {showExecutionBadges && risk ? (
             <Badge variant="outline" className={`shrink-0 text-[10px] uppercase tracking-wide ${riskColor(risk)}`}>
               {risk} risk
             </Badge>
           ) : null}
         </div>
         <p className="mb-0.5 line-clamp-1 text-sm font-semibold text-foreground">{actionLabel}</p>
-        <p className="truncate font-mono text-sm text-muted-foreground">{action.url.replace(/^https?:\/\//, "")}</p>
+        <p className="break-all font-mono text-xs text-muted-foreground sm:truncate sm:text-sm">{action.url.replace(/^https?:\/\//, "")}</p>
         {supportingReason ? (
           <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">
             {supportingReason}

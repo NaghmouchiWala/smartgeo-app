@@ -1,18 +1,18 @@
 from __future__ import annotations
 
-import json
-import os
 import re
 from typing import Any
 
-import httpx
-
+from app.services.llm_provider import (
+    extract_json_object as _extract_json_object,
+    get_llm_client as _get_llm_client,
+    get_llm_config as _get_llm_config,
+)
 from app.services.utils import get_logger
 
 
 logger = get_logger(__name__)
 
-_OLLAMA_TIMEOUT_SECONDS = 45.0
 _MAX_FAQ_ITEMS = 5
 _MIN_FAQ_ITEMS = 3
 _FAQ_MAX_CONTEXT_CHARS = 4_000
@@ -41,39 +41,6 @@ def _language_hint(raw_language: str) -> str:
     if lowered.startswith("en"):
         return "English"
     return "the page language"
-
-
-def _get_llm_config() -> tuple[str, str] | None:
-    provider = os.getenv("LLM_PROVIDER", "none").strip().lower()
-    if provider != "ollama":
-        return None
-    return (
-        os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").strip(),
-        os.getenv("OLLAMA_MODEL", "qwen3:8b").strip(),
-    )
-
-
-def _strip_markdown_fences(text: str) -> str:
-    stripped = text.strip()
-    if stripped.startswith("```"):
-        stripped = re.sub(r"^```(?:json)?\s*", "", stripped)
-        stripped = re.sub(r"\s*```$", "", stripped)
-    return stripped.strip()
-
-
-def _extract_json_object(text: str) -> dict[str, Any]:
-    cleaned = _strip_markdown_fences(text)
-    try:
-        data = json.loads(cleaned)
-    except json.JSONDecodeError:
-        start = cleaned.find("{")
-        end = cleaned.rfind("}")
-        if start < 0 or end <= start:
-            raise
-        data = json.loads(cleaned[start : end + 1])
-    if not isinstance(data, dict):
-        raise ValueError("FAQ generation response must be a JSON object")
-    return data
 
 
 def _looks_weak_answer(answer: str) -> bool:
@@ -180,27 +147,6 @@ def _build_faq_prompt(
     )
 
 
-class _OllamaClient:
-    def __init__(self, *, base_url: str, model: str) -> None:
-        self.base_url = base_url.rstrip("/")
-        self.model = model
-
-    async def generate(self, prompt: str) -> str:
-        async with httpx.AsyncClient(timeout=_OLLAMA_TIMEOUT_SECONDS) as client:
-            response = await client.post(
-                f"{self.base_url}/api/generate",
-                json={
-                    "model": self.model,
-                    "prompt": prompt,
-                    "stream": False,
-                    "options": {"num_predict": 900},
-                },
-            )
-            response.raise_for_status()
-            payload = response.json()
-            return str(payload.get("response") or payload.get("thinking") or "").strip()
-
-
 async def generate_faq_schema_recommendation(
     *,
     title: str,
@@ -220,8 +166,10 @@ async def generate_faq_schema_recommendation(
     if not normalized_excerpt:
         return None
 
-    base_url, model = llm_config
-    client = _OllamaClient(base_url=base_url, model=model)
+    client = _get_llm_client()
+    if client is None:
+        logger.info("FAQ schema generation skipped because configured LLM provider is unavailable")
+        return None
     prompt = _build_faq_prompt(
         title=title,
         h1=h1,
@@ -251,8 +199,8 @@ async def generate_faq_schema_recommendation(
         "jsonld": _build_faq_jsonld(validated_candidates),
     }
     debug_context = {
-        "generation_provider": "ollama",
-        "generation_model": model,
+        "generation_provider": client.provider,
+        "generation_model": client.model,
         "intent": intent,
         "clean_text_excerpt_length": len(normalized_excerpt),
         "topics_used": topics[:8],

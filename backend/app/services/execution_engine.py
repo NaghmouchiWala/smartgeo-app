@@ -15,8 +15,8 @@ from app.services.actions import STATUS_APPROVED
 from app.services.apply_v0 import (
     APPLY_V0_MAX_DRY_RUN_BATCH,
     APPLY_V0_SUPPORTED_ACTION_TYPES,
+    apply_v0_text_suggestion_block_reason,
     strong_apply_v0_alt_suggestion,
-    strong_apply_v0_text_suggestion,
     validate_apply_v0_dry_run_approval,
 )
 from app.services.audit_engine import ENGINE_VERSION
@@ -1250,14 +1250,15 @@ class ExecutionEngine:
                         }
                     )
                     continue
-                if not strong_apply_v0_text_suggestion(proposed_value, action_type=action_type):
+                text_block_reason = apply_v0_text_suggestion_block_reason(proposed_value, action_type=action_type)
+                if text_block_reason:
                     results.append(
                         {
                             "action_id": str(action["id"]),
                             "status": STATUS_SKIPPED_UNSUPPORTED,
                             "field": field or "",
                             "error": "The suggested text needs review before preview.",
-                            "block_reason": "weak_proposed_text",
+                            "block_reason": text_block_reason,
                         }
                     )
                     continue
@@ -1618,13 +1619,14 @@ class ExecutionEngine:
                 )
                 continue
 
-            if not strong_apply_v0_text_suggestion(proposed_value, action_type=action_type):
+            text_block_reason = apply_v0_text_suggestion_block_reason(proposed_value, action_type=action_type)
+            if text_block_reason:
                 results.append(
                     {
                         "action_id": action_id_str,
                         "status": STATUS_SKIPPED_UNSUPPORTED,
                         "error": "The suggested meta description needs review before publishing.",
-                        "block_reason": "weak_proposed_text",
+                        "block_reason": text_block_reason,
                     }
                 )
                 continue
