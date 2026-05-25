@@ -66,14 +66,14 @@ jobs:
             --exclude='frontend/__tests__' \
             --exclude='frontend/tsconfig.tsbuildinfo' \
             --exclude='*.log' \
-            -czf smartgeo-deploy.tar.gz .
+            -czf "$RUNNER_TEMP/smartgeo-deploy.tar.gz" .
 
       - name: Upload archive to VPS
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
-          scp -i ~/.ssh/smartgeo_vps smartgeo-deploy.tar.gz "$VPS_USER@$VPS_HOST:/tmp/smartgeo-deploy.tar.gz"
+          scp -i ~/.ssh/smartgeo_vps "$RUNNER_TEMP/smartgeo-deploy.tar.gz" "$VPS_USER@$VPS_HOST:/tmp/smartgeo-deploy.tar.gz"
 
       - name: Deploy on VPS
         env:
