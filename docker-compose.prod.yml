@@ -1,32 +1,96 @@
 services:
-  mongo:
-    image: mongo:7
-    container_name: seo_mongo
+  caddy:
+    image: caddy:2-alpine
+    container_name: smartgeo_caddy
+    restart: unless-stopped
+    depends_on:
+      - frontend
+      - backend
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:-admin@geo4seo.com}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - public
+      - internal
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL}
+        NEXT_PUBLIC_AUTH_ENFORCE_EMAIL_VERIFICATION: ${NEXT_PUBLIC_AUTH_ENFORCE_EMAIL_VERIFICATION:-1}
+        NEXT_PUBLIC_GOOGLE_OAUTH_CLIENT_ID: ${NEXT_PUBLIC_GOOGLE_OAUTH_CLIENT_ID}
+        NEXT_PUBLIC_LANDING_ONLY: ${NEXT_PUBLIC_LANDING_ONLY:-false}
+        NEXT_PUBLIC_SENTRY_DSN: ${NEXT_PUBLIC_SENTRY_DSN}
+        NEXT_PUBLIC_SENTRY_ENVIRONMENT: ${NEXT_PUBLIC_SENTRY_ENVIRONMENT:-production}
+        NEXT_PUBLIC_SENTRY_RELEASE: ${NEXT_PUBLIC_SENTRY_RELEASE}
+        NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE: ${NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE:-0.05}
+        NEXT_PUBLIC_SENTRY_REPLAYS_SESSION_SAMPLE_RATE: ${NEXT_PUBLIC_SENTRY_REPLAYS_SESSION_SAMPLE_RATE:-0}
+        NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE: ${NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE:-1.0}
+        SENTRY_ORG: ${SENTRY_ORG}
+        SENTRY_FRONTEND_PROJECT: ${SENTRY_FRONTEND_PROJECT}
+        SENTRY_UPLOAD_SOURCE_MAPS: ${SENTRY_UPLOAD_SOURCE_MAPS:-0}
+    container_name: smartgeo_frontend
     restart: unless-stopped
     environment:
-      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-root}
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:-rootpassword}
-      REPLSET_NAME: rs0
-    entrypoint: ["/bin/bash", "/docker/mongo-entrypoint.sh"]
-    healthcheck:
-      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    volumes:
-      - mongo_data:/data/db
-      - mongo_keyfile:/data/keyfile
-      - ./docker/mongo-entrypoint.sh:/docker/mongo-entrypoint.sh:ro
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+      SMTP_HOST: ${SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_SECURE: ${SMTP_SECURE:-true}
+      SMTP_USER: ${SMTP_USER}
+      SMTP_PASSWORD: ${SMTP_PASSWORD}
+      CONTACT_TO_EMAIL: ${CONTACT_TO_EMAIL}
+      CONTACT_FROM_EMAIL: ${CONTACT_FROM_EMAIL}
+      CONTACT_TRUST_PROXY_HEADERS: ${CONTACT_TRUST_PROXY_HEADERS:-false}
+      SENTRY_ENVIRONMENT: production
+      SENTRY_RELEASE: ${SENTRY_RELEASE}
+      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-0.05}
+    expose:
+      - "3000"
+    networks:
+      - internal
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: smartgeo_backend
+    restart: unless-stopped
+    env_file:
+      - backend/.env.prod
+    environment:
+      PORT: 8080
+      REDIS_URL: redis://redis:6379/0
+      FRONTEND_BASE_URL: https://geo4seo.com
+      ALLOWED_ORIGINS: https://geo4seo.com,https://www.geo4seo.com
+      GOOGLE_REDIRECT_URI: https://api.geo4seo.com/auth/google/callback
+      TRUST_PROXY_HEADERS: "true"
+      TRUSTED_PROXY_IPS: 172.16.0.0/12
+    depends_on:
+      redis:
+        condition: service_healthy
+    expose:
+      - "8080"
     networks:
       - internal
 
   redis:
     image: redis:7-alpine
-    container_name: seo_redis
+    container_name: smartgeo_redis
     restart: unless-stopped
+    command: redis-server --appendonly yes
     volumes:
       - redis_data:/data
-    command: redis-server --appendonly yes
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -36,10 +100,11 @@ services:
       - internal
 
 volumes:
-  mongo_data:
+  caddy_data:
+  caddy_config:
   redis_data:
-  mongo_keyfile:
 
 networks:
+  public:
   internal:
     internal: true

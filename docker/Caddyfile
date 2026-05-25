@@ -1,0 +1,15 @@
+{
+	email {$ACME_EMAIL}
+}
+
+geo4seo.com, www.geo4seo.com {
+	encode zstd gzip
+
+	reverse_proxy frontend:3000
+}
+
+api.geo4seo.com {
+	encode zstd gzip
+
+	reverse_proxy backend:8080
+}

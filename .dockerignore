@@ -17,10 +17,13 @@ backend/.venv
 frontend/node_modules
 frontend/.next
 frontend/artifacts
+frontend/.env*
+backend/.env*
+.env
+.env.*
 
 docs
 wordpress-companion
-frontend
 test_data
 
 backend/tests

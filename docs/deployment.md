@@ -24,6 +24,23 @@ This guide covers the deployment profiles currently supported by the repository.
 - MongoDB and Redis can start on the VPS for a small first launch, but backups must be configured before real customer data
 - process management should use a service manager such as systemd, Docker Compose or PM2 depending on the final packaging choice
 
+For the first `geo4seo.com` launch, use the Docker Compose profile in
+`docker-compose.prod.yml`:
+
+- Caddy is the only public entrypoint on ports 80/443.
+- The frontend runs internally on port 3000 and serves `geo4seo.com`.
+- The backend runs internally on port 8080 and serves `api.geo4seo.com`.
+- Redis runs as an internal container.
+- MongoDB stays external on Mongo Atlas through `MONGO_URI`.
+- Azure/OpenAI, SMTP, Sentry and Google APIs stay external managed services.
+
+Run from the repository root on the VPS after copying the production env files:
+
+```bash
+docker compose --env-file frontend/.env.production -f docker-compose.prod.yml config
+docker compose --env-file frontend/.env.production -f docker-compose.prod.yml up -d --build
+```
+
 ### Fly.io backend profile
 
 - frontend remains on Vercel
