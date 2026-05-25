@@ -36,8 +36,9 @@ jobs:
           test -n "$VPS_SSH_KEY"
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/smartgeo_vps
+          printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > ~/.ssh/smartgeo_vps
           chmod 600 ~/.ssh/smartgeo_vps
+          ssh-keygen -y -f ~/.ssh/smartgeo_vps >/dev/null
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
 
       - name: Create deployment archive
