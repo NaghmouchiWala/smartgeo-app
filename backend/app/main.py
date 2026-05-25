@@ -41,6 +41,7 @@ from app.services.schedule_runner import start_schedule_runner, stop_schedule_ru
 from app.services.measurement_worker import start_measurement_worker, stop_measurement_worker
 from app.services.indexes import ensure_indexes
 from app.services.mongo import close_client, get_primary_status, ping
+from app.services.sentry import init_sentry, sentry_debug_route_enabled
 from app.services.utils import get_logger
 
 
@@ -48,6 +49,7 @@ ENV_PATH = Path(__file__).resolve().parents[1] / ".env"
 load_dotenv(dotenv_path=ENV_PATH)
 
 logger = get_logger(__name__)
+SENTRY_ENABLED = init_sentry()
 
 
 _crawl_worker_thread: Optional[threading.Thread] = None
@@ -200,6 +202,13 @@ app.include_router(google_auth_router)
 app.include_router(cms_router)
 app.include_router(executions_router)
 app.include_router(collector_router)
+
+
+if sentry_debug_route_enabled():
+    @app.get("/sentry-debug")
+    async def trigger_sentry_error():
+        division_by_zero = 1 / 0
+        return {"result": division_by_zero}
 
 
 @app.exception_handler(StarletteHTTPException)

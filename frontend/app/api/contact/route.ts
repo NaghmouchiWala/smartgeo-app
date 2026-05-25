@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import nodemailer from "nodemailer"
 import { z } from "zod"
 
 const requestSchema = z.object({
@@ -10,11 +11,17 @@ const requestSchema = z.object({
   companySize: z.string().max(50).optional().or(z.literal("")),
   phone: z.string().max(50).optional().or(z.literal("")),
   useCase: z.string().max(2000).optional().or(z.literal("")),
-  lead_type: z.string().max(50),
-  source: z.string().max(100),
+  lead_type: z.enum(["sales", "demo"]),
+  source: z.enum(["pricing_contact_sales", "hero_demo"]),
+  faxNumber: z.string().max(200).optional().or(z.literal("")),
 })
 
-const RESEND_API_URL = "https://api.resend.com/emails"
+const CONTACT_RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000
+const CONTACT_RATE_LIMIT_MAX = 8
+const CONTACT_MAX_BODY_BYTES = 16 * 1024
+const contactRateLimit = new Map<string, { count: number; resetAt: number }>()
+
+export const runtime = "nodejs"
 
 function escapeHtml(value: string) {
   return value
@@ -32,20 +39,22 @@ function buildEmailHtml(payload: z.infer<typeof requestSchema>) {
   const website = escapeHtml(payload.website)
   const companySize = escapeHtml(payload.companySize || "-")
   const phone = escapeHtml(payload.phone || "-")
-  const source = escapeHtml(payload.source)
+  const requestType = escapeHtml(formatLeadType(payload.lead_type))
+  const source = escapeHtml(formatSource(payload.source))
   const useCase = escapeHtml(payload.useCase || "-")
 
   return `
   <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #111827;">
-    <h2 style="margin-bottom: 12px;">New ${payload.lead_type} request</h2>
+    <h2 style="margin-bottom: 12px;">New ${requestType} request</h2>
     <table style="border-collapse: collapse; width: 100%;">
+      <tr><td style="padding: 6px 0; font-weight: 600;">Request type</td><td>${requestType}</td></tr>
       <tr><td style="padding: 6px 0; font-weight: 600;">Name</td><td>${fullName}</td></tr>
       <tr><td style="padding: 6px 0; font-weight: 600;">Email</td><td>${email}</td></tr>
       <tr><td style="padding: 6px 0; font-weight: 600;">Company</td><td>${company}</td></tr>
       <tr><td style="padding: 6px 0; font-weight: 600;">Website</td><td>${website}</td></tr>
       <tr><td style="padding: 6px 0; font-weight: 600;">Company size</td><td>${companySize}</td></tr>
       <tr><td style="padding: 6px 0; font-weight: 600;">Phone</td><td>${phone}</td></tr>
-      <tr><td style="padding: 6px 0; font-weight: 600;">Source</td><td>${source}</td></tr>
+      <tr><td style="padding: 6px 0; font-weight: 600;">Submitted from</td><td>${source}</td></tr>
     </table>
     <hr style="margin: 16px 0; border: none; border-top: 1px solid #e5e7eb;" />
     <p style="font-weight: 600; margin-bottom: 6px;">Use case / goals</p>
@@ -53,30 +62,151 @@ function buildEmailHtml(payload: z.infer<typeof requestSchema>) {
   </div>`
 }
 
+function formatLeadType(value: string) {
+  if (value === "sales") return "sales"
+  if (value === "demo") return "demo"
+  return value.replaceAll("_", " ")
+}
+
+function formatSource(value: string) {
+  const labels: Record<string, string> = {
+    hero_demo: "Website - Request a Demo",
+    pricing_contact_sales: "Pricing page - Contact Sales",
+  }
+
+  return labels[value] || value.replaceAll("_", " ")
+}
+
 function buildEmailText(payload: z.infer<typeof requestSchema>) {
+  const requestType = formatLeadType(payload.lead_type)
+
   return [
-    `New ${payload.lead_type} request`,
+    `New ${requestType} request`,
     "",
+    `Request type: ${requestType}`,
     `Name: ${payload.firstName} ${payload.lastName}`,
     `Email: ${payload.workEmail}`,
     `Company: ${payload.companyName}`,
     `Website: ${payload.website}`,
     `Company size: ${payload.companySize || "-"}`,
     `Phone: ${payload.phone || "-"}`,
-    `Source: ${payload.source}`,
+    `Submitted from: ${formatSource(payload.source)}`,
     "",
     "Use case / goals:",
     payload.useCase || "-",
   ].join("\n")
 }
 
+function getClientIp(req: Request) {
+  if ((process.env.CONTACT_TRUST_PROXY_HEADERS || "false").toLowerCase() !== "true") {
+    return "proxy-untrusted"
+  }
+
+  const headers = req.headers
+  const forwardedFor = headers.get("x-forwarded-for")?.split(",")[0]?.trim()
+  const realIp = headers.get("x-real-ip")?.trim()
+  const cfIp = headers.get("cf-connecting-ip")?.trim()
+
+  return forwardedFor || realIp || cfIp || "unknown"
+}
+
+function rateLimitKey(value: string) {
+  return value.trim().toLowerCase() || "unknown"
+}
+
+function isRateLimited(key: string) {
+  const now = Date.now()
+
+  for (const [key, value] of contactRateLimit.entries()) {
+    if (value.resetAt <= now) {
+      contactRateLimit.delete(key)
+    }
+  }
+
+  const normalizedKey = rateLimitKey(key)
+  const current = contactRateLimit.get(normalizedKey)
+
+  if (!current) {
+    contactRateLimit.set(normalizedKey, {
+      count: 1,
+      resetAt: now + CONTACT_RATE_LIMIT_WINDOW_MS,
+    })
+    return false
+  }
+
+  if (current.count >= CONTACT_RATE_LIMIT_MAX) {
+    return true
+  }
+
+  current.count += 1
+  return false
+}
+
+type EmailMessage = {
+  from: string
+  to: string
+  replyTo: string
+  subject: string
+  html: string
+  text: string
+}
+
+function getSmtpConfig() {
+  const host = process.env.SMTP_HOST
+  const user = process.env.SMTP_USER
+  const pass = process.env.SMTP_PASSWORD
+
+  if (!host || !user || !pass) {
+    return null
+  }
+
+  const port = Number.parseInt(process.env.SMTP_PORT || "465", 10)
+  const secure = (process.env.SMTP_SECURE || "true").toLowerCase() !== "false"
+
+  return {
+    host,
+    port: Number.isFinite(port) ? port : 465,
+    secure,
+    auth: { user, pass },
+  }
+}
+
+async function sendWithSmtp(message: EmailMessage) {
+  const smtpConfig = getSmtpConfig()
+
+  if (!smtpConfig) {
+    return false
+  }
+
+  const transporter = nodemailer.createTransport(smtpConfig)
+
+  await transporter.sendMail({
+    from: message.from,
+    to: message.to,
+    replyTo: message.replyTo,
+    subject: message.subject,
+    html: message.html,
+    text: message.text,
+  })
+
+  return true
+}
+
 export async function POST(req: Request) {
   try {
-    const resendApiKey = process.env.RESEND_API_KEY
-    const toEmail = process.env.CONTACT_TO_EMAIL
-    const fromEmail = process.env.CONTACT_FROM_EMAIL || "onboarding@resend.dev"
+    const contentLength = Number.parseInt(req.headers.get("content-length") || "0", 10)
+    if (Number.isFinite(contentLength) && contentLength > CONTACT_MAX_BODY_BYTES) {
+      return NextResponse.json(
+        { error: "Contact form payload is too large." },
+        { status: 413 },
+      )
+    }
 
-    if (!resendApiKey || !toEmail) {
+    const smtpUser = process.env.SMTP_USER
+    const toEmail = process.env.CONTACT_TO_EMAIL || smtpUser
+    const fromEmail = process.env.CONTACT_FROM_EMAIL || smtpUser
+
+    if (!toEmail || !fromEmail) {
       return NextResponse.json(
         { error: "Contact email is not configured." },
         { status: 500 },
@@ -85,29 +215,37 @@ export async function POST(req: Request) {
 
     const json = await req.json()
     const payload = requestSchema.parse(json)
-    const subject = `[SmartGEO] ${payload.lead_type.toUpperCase()} - ${payload.companyName}`
 
-    const resendResponse = await fetch(RESEND_API_URL, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${resendApiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: fromEmail,
-        to: [toEmail],
-        reply_to: payload.workEmail,
-        subject,
-        html: buildEmailHtml(payload),
-        text: buildEmailText(payload),
-      }),
-    })
+    if (payload.faxNumber?.trim()) {
+      return NextResponse.json({ ok: true }, { status: 200 })
+    }
 
-    if (!resendResponse.ok) {
-      const errorBody = await resendResponse.text()
+    const clientIp = getClientIp(req)
+    if (
+      (clientIp !== "proxy-untrusted" && isRateLimited(`ip:${clientIp}`)) ||
+      isRateLimited(`email:${payload.workEmail}`)
+    ) {
       return NextResponse.json(
-        { error: `Email provider error: ${errorBody}` },
-        { status: 502 },
+        { error: "Too many contact requests. Please try again later." },
+        { status: 429 },
+      )
+    }
+
+    const subject = `[SmartGEO] ${payload.lead_type.toUpperCase()} - ${payload.companyName}`
+    const message = {
+      from: fromEmail,
+      to: toEmail,
+      replyTo: payload.workEmail,
+      subject,
+      html: buildEmailHtml(payload),
+      text: buildEmailText(payload),
+    }
+
+    const sentWithSmtp = await sendWithSmtp(message)
+    if (!sentWithSmtp) {
+      return NextResponse.json(
+        { error: "Contact email is not configured." },
+        { status: 500 },
       )
     }
 
@@ -120,9 +258,11 @@ export async function POST(req: Request) {
       )
     }
 
+    console.error("Contact form delivery failed", error)
+
     return NextResponse.json(
-      { error: "Unexpected server error." },
-      { status: 500 },
+      { error: "Unable to send your request right now. Please try again." },
+      { status: 502 },
     )
   }
 }

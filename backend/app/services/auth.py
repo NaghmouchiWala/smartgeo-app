@@ -18,6 +18,7 @@ from pymongo.collection import Collection
 from pymongo.database import Database
 
 from app.services.env import is_prod_env
+from app.services.email_service import mask_email_for_logs
 from app.services.log_context import set_user_id
 from app.services.mongo import get_db
 from app.services.utils import get_logger, utc_now
@@ -151,7 +152,7 @@ def create_user(
         doc["google_sub"] = google_sub
     result = _users_col(db).insert_one(doc)
     doc["_id"] = result.inserted_id
-    logger.info("Created user: %s", email_clean)
+    logger.info("Created user: %s", mask_email_for_logs(email_clean))
     return _serialize_user(doc)
 
 

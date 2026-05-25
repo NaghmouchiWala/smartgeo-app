@@ -173,7 +173,7 @@ export function TrustedBrandsGrid({ locale }: TrustedBrandsGridProps) {
   const sectionCopy = copy[locale]
 
   return (
-    <section className="relative w-full" style={SECTION_STYLE}>
+    <section className="relative w-full overflow-hidden" style={SECTION_STYLE}>
       <div className="pointer-events-none absolute inset-x-0 top-0 h-10 bg-linear-to-b from-slate-100/40 via-white/50 to-transparent" />
       <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-linear-to-r from-transparent via-slate-300/30 to-transparent" />
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-linear-to-b from-transparent via-white/35 to-slate-50/45" />
@@ -199,7 +199,7 @@ export function TrustedBrandsGrid({ locale }: TrustedBrandsGridProps) {
         </p>
       </div>
 
-      <div className="relative border-t border-slate-200/75">
+      <div className="relative max-w-full overflow-hidden border-t border-slate-200/75">
         <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-24 bg-linear-to-r from-white via-white/90 to-transparent" />
         <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-24 bg-linear-to-l from-white via-white/90 to-transparent" />
 

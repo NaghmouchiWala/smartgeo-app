@@ -36,7 +36,7 @@ from app.services.auth import (
     reset_password_with_code,
     verify_email_code,
 )
-from app.services.email_service import send_password_reset_code, send_verification_code
+from app.services.email_service import mask_email_for_logs, send_password_reset_code, send_verification_code
 from app.services.utils import get_logger
 
 
@@ -109,7 +109,7 @@ async def signup(req: SignupRequest, request: Request):
         _schedule_email(send_verification_code(user["email"], code, user["name"]))
 
     token = create_access_token(user["id"])
-    logger.info("User signed up: %s", user["email"])
+    logger.info("User signed up: %s", mask_email_for_logs(user["email"]))
     return AuthResponse(access_token=token, user=UserResponse(**user))
 
 
@@ -126,7 +126,7 @@ async def login(req: LoginRequest, request: Request):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
 
     token = create_access_token(user["id"])
-    logger.info("User logged in: %s", user["email"])
+    logger.info("User logged in: %s", mask_email_for_logs(user["email"]))
     return AuthResponse(access_token=token, user=UserResponse(**user))
 
 

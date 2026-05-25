@@ -43,7 +43,7 @@ export function HeroSection({ locale }: HeroSectionProps) {
             <h1 className="mb-5 text-4xl leading-[1.12] font-bold tracking-tight text-foreground sm:text-5xl lg:text-[3.6rem] xl:text-[4rem]">
               {copy.hero.title}
               <br />
-              <span className="mt-3 inline-flex w-fit max-w-[92vw] items-center justify-center rounded-2xl bg-amber-200/80 px-5 py-2 text-[clamp(2.15rem,4.35vw,4.05rem)] leading-[1.05] whitespace-nowrap sm:px-6">
+              <span className="mt-3 inline-block max-w-full rounded-2xl bg-amber-200/80 px-4 py-2 text-[clamp(1.8rem,7vw,4.05rem)] leading-[1.08] text-balance sm:px-6 sm:text-[clamp(2.15rem,4.35vw,4.05rem)]">
                 {copy.hero.highlight}
               </span>
             </h1>

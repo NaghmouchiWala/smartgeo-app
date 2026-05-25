@@ -43,6 +43,7 @@ export function ContactForm({ mode, locale }: ContactFormProps) {
         companySize: z.string().optional(),
         phone: z.string().optional(),
         useCase: z.string().optional(),
+        faxNumber: z.string().optional(),
       }),
     [copy.errors]
   )
@@ -55,6 +56,7 @@ export function ContactForm({ mode, locale }: ContactFormProps) {
       companySize: "",
       phone: "",
       useCase: "",
+      faxNumber: "",
     },
   })
 
@@ -70,8 +72,8 @@ export function ContactForm({ mode, locale }: ContactFormProps) {
     const payload = {
       ...data,
       phone: phoneValue || "",
-      lead_type: mode === "sales" ? "enterprise" : "demo",
-      source: mode === "sales" ? "pricing_enterprise" : "hero_demo",
+      lead_type: mode === "sales" ? "sales" : "demo",
+      source: mode === "sales" ? "pricing_contact_sales" : "hero_demo",
     }
 
     try {
@@ -133,6 +135,11 @@ export function ContactForm({ mode, locale }: ContactFormProps) {
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
           {submitError && <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{submitError}</div>}
 
+          <div aria-hidden="true" className="pointer-events-none absolute -left-[10000px] top-auto h-px w-px overflow-hidden">
+            <Label htmlFor="faxNumber">Fax number</Label>
+            <Input id="faxNumber" tabIndex={-1} autoComplete="off" {...register("faxNumber")} />
+          </div>
+
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="firstName">{copy.labels.firstName} <span className="text-destructive">*</span></Label>
@@ -182,7 +189,7 @@ export function ContactForm({ mode, locale }: ContactFormProps) {
               <Label htmlFor="phone">{copy.labels.phone}</Label>
               <PhoneInput
                 international
-                defaultCountry="TN"
+                defaultCountry="FR"
                 value={phoneValue}
                 onChange={(val) => {
                   setPhoneValue(val ?? "")

@@ -18,7 +18,7 @@ type MarketingHomeProps = {
 
 export function MarketingHome({ locale }: MarketingHomeProps) {
   return (
-    <main className="min-h-screen bg-background">
+    <main className="min-h-screen overflow-x-hidden bg-background">
       <HtmlLang lang={locale} />
       <Header locale={locale} />
       <HeroSection locale={locale} />

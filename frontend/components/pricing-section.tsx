@@ -19,11 +19,14 @@ export function PricingSection({ locale }: PricingSectionProps) {
         <div className="text-center mb-12">
           <h2 className="text-3xl sm:text-4xl font-bold text-foreground mb-4">{copy.pricing.heading}</h2>
           <p className="text-lg text-muted-foreground max-w-2xl mx-auto">{copy.pricing.subheading}</p>
+          <p className="mt-4 inline-flex rounded-full border border-primary/20 bg-primary/5 px-4 py-2 text-sm font-medium text-primary">
+            {copy.pricing.annualDiscount}
+          </p>
         </div>
 
-        <div className="grid md:grid-cols-3 gap-8 mb-8">
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 mb-8">
           {copy.pricing.plans.map((plan) => (
-            <Card key={plan.name} className={`p-6 relative ${plan.highlighted ? "border-primary ring-1 ring-primary/20" : "border-border"}`}>
+            <Card key={plan.name} className={`p-5 relative flex h-full flex-col ${plan.highlighted ? "border-primary ring-1 ring-primary/20" : "border-border"}`}>
               {plan.highlighted && <Badge className="absolute -top-3 left-1/2 -translate-x-1/2">{copy.pricing.mostPopular}</Badge>}
 
               <div className="mb-6">
@@ -31,12 +34,21 @@ export function PricingSection({ locale }: PricingSectionProps) {
                 <p className="text-sm text-muted-foreground mb-4">{plan.description}</p>
                 <div className="flex items-baseline gap-1">
                   <span className="text-4xl font-bold text-foreground">{plan.price}</span>
-                  {!plan.custom && <span className="text-muted-foreground">{copy.pricing.perMonth}</span>}
+                  {!plan.custom && plan.price !== "€0" && plan.price !== "0 €" && (
+                    <span className="text-muted-foreground">{copy.pricing.perMonth}</span>
+                  )}
                 </div>
-                {!plan.custom && <p className="text-xs text-muted-foreground mt-1">{copy.pricing.startingFrom}</p>}
+                {!plan.custom && (
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {"priceNote" in plan ? plan.priceNote : copy.pricing.startingFrom}
+                  </p>
+                )}
+                {"annualPrice" in plan && plan.annualPrice && (
+                  <p className="text-xs font-medium text-primary mt-2">{plan.annualPrice}</p>
+                )}
               </div>
 
-              <ul className="space-y-3 mb-6">
+              <ul className="space-y-3 mb-6 flex-1">
                 {plan.features.map((feature) => (
                   <li key={feature} className="flex items-start gap-2">
                     <CheckCircle className="w-4 h-4 text-accent mt-0.5 shrink-0" />
