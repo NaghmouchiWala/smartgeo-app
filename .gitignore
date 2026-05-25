@@ -56,6 +56,12 @@ Thumbs.db
 # Test data & local artifacts
 # ======================
 test_data/
+Test_data/
+tmp/
+output/
+.codex-run/
+.pytest_cache/
+backend/.pytest_cache/
 frontend/artifacts/
 .playwright-cli/
 .playwright-mcp/

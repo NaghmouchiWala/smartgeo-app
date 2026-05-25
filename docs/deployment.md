@@ -17,6 +17,13 @@ This guide covers the deployment profiles currently supported by the repository.
 - managed MongoDB
 - managed Redis
 
+### First VPS production
+
+- backend and frontend can run on a VPS behind a reverse proxy such as Nginx or Caddy
+- HTTPS should be enabled before exposing auth or CMS connection flows
+- MongoDB and Redis can start on the VPS for a small first launch, but backups must be configured before real customer data
+- process management should use a service manager such as systemd, Docker Compose or PM2 depending on the final packaging choice
+
 ### Fly.io backend profile
 
 - frontend remains on Vercel
@@ -88,6 +95,18 @@ Strongly recommended:
 - `REDIS_URL`
 - `ALLOWED_ORIGINS`
 - `TOKEN_ENCRYPTION_KEY`
+- `SENTRY_DSN`
+- `SENTRY_AUTH_TOKEN` only in CI or the production build environment if source map upload is enabled
+- `SENTRY_ENVIRONMENT`
+- `SENTRY_TRACES_SAMPLE_RATE`
+- `SENTRY_PROFILES_SAMPLE_RATE`
+- `SMTP_HOST`
+- `SMTP_PORT`
+- `SMTP_USERNAME`
+- `SMTP_PASSWORD`
+- `SMTP_FROM_EMAIL`
+- `CONTACT_TO_EMAIL`
+- `CONTACT_TRUST_PROXY_HEADERS`
 
 Auth and email:
 
@@ -136,12 +155,25 @@ Common variables:
 - `NEXT_PUBLIC_GOOGLE_OAUTH_CLIENT_ID`
 - `NEXT_PUBLIC_AUTH_ENFORCE_EMAIL_VERIFICATION`
 - `NEXT_PUBLIC_LANDING_ONLY`
+- `NEXT_PUBLIC_SENTRY_DSN`
+- `NEXT_PUBLIC_SENTRY_ENVIRONMENT`
+- `NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE`
+- `NEXT_PUBLIC_SENTRY_REPLAYS_SESSION_SAMPLE_RATE`
+- `NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE`
+
+Build-only Sentry variables:
+
+- `SENTRY_ORG`
+- `SENTRY_FRONTEND_PROJECT`
+- `SENTRY_AUTH_TOKEN`
+- `SENTRY_UPLOAD_SOURCE_MAPS`
 
 Contact form variables, if enabled:
 
 - `RESEND_API_KEY`
 - `CONTACT_TO_EMAIL`
 - `CONTACT_FROM_EMAIL`
+- `CONTACT_TRUST_PROXY_HEADERS`
 
 ## Production Defaults
 
@@ -149,11 +181,17 @@ For a small early-production backend:
 
 ```env
 ENV=production
+SENTRY_ENVIRONMENT=production
+SENTRY_SEND_DEFAULT_PII=false
+SENTRY_ENABLE_LOGS=false
+SENTRY_TRACES_SAMPLE_RATE=0.05
+SENTRY_PROFILES_SAMPLE_RATE=0
+SENTRY_DEBUG_ROUTE_ENABLED=0
 WEB_CONCURRENCY=1
 CRAWL_WORKER_ENABLED=1
-LLM_PROVIDER=none
+LLM_PROVIDER=azure_openai
 EMBEDDING_PROVIDER=none
-AUTH_ENFORCE_EMAIL_VERIFICATION=0
+AUTH_ENFORCE_EMAIL_VERIFICATION=1
 CRAWL_FETCH_TIMEOUT_SECONDS=12
 CRAWL_ROBOTS_TIMEOUT_SECONDS=3
 CRAWL_POLITENESS_DELAY_MS=250
@@ -163,7 +201,44 @@ MAX_PROMPT_TEST_PAGES=20
 CMS_WP_RATE_LIMIT_RPM=30
 ```
 
-This profile favors uptime and predictable memory use. Full local development can enable Playwright, spaCy, Ollama and embeddings; small hosted deployments should enable them only when the host has enough memory and cold-start budget.
+This profile favors uptime and predictable memory use. Azure/OpenAI can be enabled for bounded draft refresh jobs, while local Ollama should remain a development fallback unless explicitly enabled. Full local development can enable Playwright, spaCy, Ollama and embeddings; small hosted deployments should enable heavier workers only when the host has enough memory and cold-start budget.
+
+Sentry should be enabled in production by setting `SENTRY_DSN` in the server secret manager. Keep `SENTRY_SEND_DEFAULT_PII=false` and `SENTRY_ENABLE_LOGS=false` at launch because the app handles users, CMS connections and customer URLs. Enable log forwarding only after log redaction has been audited. The debug endpoint must stay disabled unless testing a private deployment:
+
+```env
+SENTRY_DSN=https://...
+SENTRY_DEBUG_ROUTE_ENABLED=0
+```
+
+Frontend Sentry is configured through `@sentry/nextjs` with browser error monitoring,
+navigation tracing and replay-on-error. Normal session replay is disabled by default
+for the first launch:
+
+```env
+NEXT_PUBLIC_SENTRY_DSN=https://...
+NEXT_PUBLIC_SENTRY_ENVIRONMENT=production
+NEXT_PUBLIC_SENTRY_TRACES_SAMPLE_RATE=0.05
+NEXT_PUBLIC_SENTRY_REPLAYS_SESSION_SAMPLE_RATE=0
+NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE=1.0
+SENTRY_ORG=wassim-fj
+SENTRY_FRONTEND_PROJECT=javascript-nextjs
+SENTRY_UPLOAD_SOURCE_MAPS=0
+```
+
+Set `SENTRY_UPLOAD_SOURCE_MAPS=1` only in a trusted production/CI build environment
+that also has `SENTRY_AUTH_TOKEN`. Keep it disabled for local builds to avoid
+accidental uploads from a developer machine.
+
+If the contact form is served behind a reverse proxy that overwrites forwarded
+IP headers, set `CONTACT_TRUST_PROXY_HEADERS=true`. Keep it false when the app
+is directly reachable; proxy-level rate limiting is still recommended for launch.
+
+For local development, email verification can stay disabled to avoid blocking repeated test accounts:
+
+```env
+AUTH_ENFORCE_EMAIL_VERIFICATION=0
+NEXT_PUBLIC_AUTH_ENFORCE_EMAIL_VERIFICATION=0
+```
 
 ## Startup Behavior
 
@@ -222,15 +297,20 @@ Use platform secret managers for Render, Fly.io, Vercel, MongoDB Atlas and Redis
 After deployment:
 
 1. `GET /health`
-2. signup or login
-3. project creation
-4. onboarding quick scan
-5. deep crawl creation and status polling
-6. dashboard load for selected project
-7. Recommendations grouped by business outcome
-8. GSC connect if enabled
-9. CMS connect -> sync -> mapping -> preview on a supported provider
-10. dry-run -> apply or schedule -> rollback on a supported CMS/action path
+2. signup with production email verification enabled
+3. login after verification
+4. password reset request and reset confirmation
+5. contact sales form delivery
+6. project creation
+7. onboarding quick scan
+8. deep crawl creation and status polling
+9. dashboard load for selected project
+10. Recommendations grouped by execution readiness
+11. GSC connect if enabled
+12. WordPress Companion connect -> sync -> mapping -> preview on a supported provider
+13. publish one approved meta description only after final preview
+14. verify public HTML after publish
+15. rollback the same change and verify public HTML again
 
 ## Known Caveats
 
@@ -239,12 +319,16 @@ After deployment:
 - Shopify and PrestaShop integrations exist but are not universal write paths for every action
 - GEO recommendations are conservative and should not promise AI placement
 - API, crawl worker, scheduler, GSC sync and measurement still run in one backend process in the default profile
+- Product Schema is review-only and must not be presented as publish-ready
+- first-launch pricing is contact-led; self-serve payment is not ready yet
+- meta description generation is bounded and review-gated; it is not bulk autopublish
 
 ## Related Docs
 
 - `README.md`
 - `docs/architecture.md`
 - `docs/recommendation-engine.md`
+- `docs/CURRENT_STATE.md`
 - `docs/qa-validation.md`
 - `docs/fly-backend-deployment.md`
 - `docs/production-early-and-scale.md`

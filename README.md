@@ -35,9 +35,12 @@ SmartGEO currently supports:
 - GSC connection and metrics ingestion for measured SEO opportunities
 - GEO/AI visibility analysis and conservative GEO recommendations
 - CMS connections for WordPress, Shopify and PrestaShop
-- dry-run, apply, schedule, rollback and execution timeline for supported CMS paths
+- WordPress Companion support for controlled SEO meta description writes on supported SEO plugins
+- dry-run, final preview, apply, schedule, rollback and execution timeline for supported CMS paths
+- execution-readiness queues that separate reviewable, publishable, setup-needed, manual-only and safety-held recommendations
 - crawl-quality diagnostics for blocked, WAF-protected or unreliable sites
 - demo data seeding for product walkthroughs
+- contact-led pricing and sales form delivery for first launch
 
 ## Recommendation Philosophy
 
@@ -57,13 +60,15 @@ Important safeguards:
 - unreliable snapshots do not produce publishable SEO/GEO actions
 - page-level content recommendations are suppressed when a crawl produces a site-wide crawl/access blocker
 - structured-data payloads must be based on visible or trusted data
+- Product Schema remains review-only until a dedicated schema write path exists
 - title/meta suggestions must preserve important product/category tokens
 - no numeric click uplift is shown without GSC data
 - robots/WAF and AI crawler policy recommendations are always manual-only
 - old actions are invalidated through `ENGINE_VERSION` when the engine contract changes
 - `AUTO_PUBLISH_ELIGIBLE` is only eligibility; project autopilot settings and publish safety gates still control execution
+- approval is not publishing; approved changes still require final preview and safety checks
 
-For details, see `docs/recommendation-engine.md`.
+For details, see `docs/recommendation-engine.md` and `docs/CURRENT_STATE.md`.
 
 ## Architecture Overview
 

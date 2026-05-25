@@ -1,5 +1,26 @@
 # Next Steps
 
+## Current Launch Focus - 2026-05-25
+
+The next phase is production launch readiness, not further Tdiscount-specific tuning.
+
+Immediate focus:
+
+- cleanly commit the current product slices;
+- prepare VPS/domain deployment;
+- configure production authentication, email, CORS, secrets and logs;
+- smoke test the full public journey;
+- keep Publish narrow and controlled.
+
+Current product state is summarized in `docs/CURRENT_STATE.md`.
+
+Launch constraints:
+
+- keep broad autopublish disabled;
+- keep Product Schema review-only;
+- keep meta description publish limited to manually approved, previewed WordPress Companion changes;
+- keep paid plans contact-led until subscription billing and limits are finalized.
+
 This document tracks the current product and engineering follow-ups after the recommendation-quality and crawl-discovery work.
 
 ## Current Baseline
