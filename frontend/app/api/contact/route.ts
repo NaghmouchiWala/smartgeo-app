@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import * as Sentry from "@sentry/nextjs"
 import nodemailer from "nodemailer"
 import { z } from "zod"
 
@@ -114,6 +115,14 @@ function rateLimitKey(value: string) {
   return value.trim().toLowerCase() || "unknown"
 }
 
+function safeWebsiteHost(value: string) {
+  try {
+    return new URL(value).host.toLowerCase()
+  } catch {
+    return "invalid"
+  }
+}
+
 function isRateLimited(key: string) {
   const now = Date.now()
 
@@ -193,6 +202,8 @@ async function sendWithSmtp(message: EmailMessage) {
 }
 
 export async function POST(req: Request) {
+  const startedAt = Date.now()
+
   try {
     const contentLength = Number.parseInt(req.headers.get("content-length") || "0", 10)
     if (Number.isFinite(contentLength) && contentLength > CONTACT_MAX_BODY_BYTES) {
@@ -217,6 +228,10 @@ export async function POST(req: Request) {
     const payload = requestSchema.parse(json)
 
     if (payload.faxNumber?.trim()) {
+      Sentry.logger.info("Contact request ignored by honeypot", {
+        source: payload.source,
+        lead_type: payload.lead_type,
+      })
       return NextResponse.json({ ok: true }, { status: 200 })
     }
 
@@ -225,6 +240,12 @@ export async function POST(req: Request) {
       (clientIp !== "proxy-untrusted" && isRateLimited(`ip:${clientIp}`)) ||
       isRateLimited(`email:${payload.workEmail}`)
     ) {
+      Sentry.logger.warn("Contact request rate limited", {
+        source: payload.source,
+        lead_type: payload.lead_type,
+        website_host: safeWebsiteHost(payload.website),
+        duration_ms: Date.now() - startedAt,
+      })
       return NextResponse.json(
         { error: "Too many contact requests. Please try again later." },
         { status: 429 },
@@ -243,22 +264,46 @@ export async function POST(req: Request) {
 
     const sentWithSmtp = await sendWithSmtp(message)
     if (!sentWithSmtp) {
+      Sentry.logger.error("Contact request email not configured", {
+        source: payload.source,
+        lead_type: payload.lead_type,
+        website_host: safeWebsiteHost(payload.website),
+        duration_ms: Date.now() - startedAt,
+      })
       return NextResponse.json(
         { error: "Contact email is not configured." },
         { status: 500 },
       )
     }
 
+    Sentry.logger.info("Contact request delivered", {
+      source: payload.source,
+      lead_type: payload.lead_type,
+      website_host: safeWebsiteHost(payload.website),
+      company_size_present: Boolean(payload.companySize),
+      phone_present: Boolean(payload.phone),
+      use_case_present: Boolean(payload.useCase),
+      duration_ms: Date.now() - startedAt,
+    })
+
     return NextResponse.json({ ok: true }, { status: 200 })
   } catch (error) {
     if (error instanceof z.ZodError) {
+      Sentry.logger.warn("Contact request validation failed", {
+        issue_count: error.issues.length,
+        duration_ms: Date.now() - startedAt,
+      })
       return NextResponse.json(
         { error: "Invalid contact form payload." },
         { status: 400 },
       )
     }
 
-    console.error("Contact form delivery failed", error)
+    Sentry.captureException(error)
+    Sentry.logger.error("Contact request delivery failed", {
+      error_name: error instanceof Error ? error.name : "unknown",
+      duration_ms: Date.now() - startedAt,
+    })
 
     return NextResponse.json(
       { error: "Unable to send your request right now. Please try again." },
