@@ -19,7 +19,7 @@ if str(BACKEND_ROOT) not in sys.path:
 
 TEST_ENV = {
     "ENV": "development",
-    "JWT_SECRET_KEY": "test-secret",
+    "JWT_SECRET_KEY": "test-secret-for-jwt-hs256-local-tests",
     "MONGO_URI": "mongodb://root:rootpassword@localhost:27017/?authSource=admin&replicaSet=rs0",
     "MONGO_DB": f"smartgeo_test_{uuid.uuid4().hex}",
     "ALLOWED_ORIGINS": "http://localhost:3000,http://127.0.0.1:3000",

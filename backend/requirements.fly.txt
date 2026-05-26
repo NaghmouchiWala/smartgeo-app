@@ -1,19 +1,19 @@
-fastapi==0.128.0
+fastapi==0.136.3
 uvicorn==0.40.0
 sentry-sdk[fastapi]>=2.35.0,<3
 
 pydantic==2.12.5
 pymongo==4.16.0
-python-dotenv==1.2.1
+python-dotenv==1.2.2
 
 beautifulsoup4==4.12.3
-lxml==5.2.2
+lxml==6.1.0
 
 # HTTP client + HTTP/2 anti-detection
 httpx[http2]==0.28.1
 
 # Hybrid crawl: TLS impersonation fallback (bypass Cloudflare/WAF)
-curl_cffi==0.14.0
+curl_cffi==0.15.0
 
 # Hybrid crawl: JS rendering fallback for SPA/thin HTML pages.
 # The Dockerfile installs the Chromium browser runtime.
@@ -28,7 +28,7 @@ google-api-python-client==2.164.0
 
 # Auth
 passlib[bcrypt]==1.7.4
-python-jose[cryptography]==3.3.0
+PyJWT==2.13.0
 email-validator==2.3.0
 bcrypt==4.0.1
 

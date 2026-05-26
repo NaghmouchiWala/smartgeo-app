@@ -36,7 +36,7 @@ jobs:
           ENV: test
           MONGO_URI: mongodb://localhost:27017
           MONGO_DB: smartgeo_test
-          JWT_SECRET_KEY: ci-jwt-secret-not-for-prod
+          JWT_SECRET_KEY: ci-jwt-secret-for-hs256-tests-not-for-prod
           TOKEN_ENCRYPTION_KEY: 3kEmW0wuvs1eFGOB-2f5xGgM1C5o6nCBJ_Wk3Zr34AA=
           REDIS_URL: redis://localhost:6379/0
           AUTH_ENFORCE_EMAIL_VERIFICATION: "0"
@@ -108,7 +108,7 @@ jobs:
           ENV=production
           MONGO_URI=mongodb://localhost:27017/seo_optimizer_prod
           MONGO_DB=seo_optimizer_prod
-          JWT_SECRET_KEY=ci-jwt-secret-not-for-prod
+          JWT_SECRET_KEY=ci-jwt-secret-for-hs256-tests-not-for-prod
           TOKEN_ENCRYPTION_KEY=3kEmW0wuvs1eFGOB-2f5xGgM1C5o6nCBJ_Wk3Zr34AA=
           FRONTEND_BASE_URL=https://geo4seo.com
           ALLOWED_ORIGINS=https://geo4seo.com,https://www.geo4seo.com

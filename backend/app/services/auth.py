@@ -12,7 +12,8 @@ from bson import ObjectId
 from bson.errors import InvalidId
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError, jwt
+import jwt
+from jwt import InvalidTokenError as JWTError
 from passlib.context import CryptContext
 from pymongo.collection import Collection
 from pymongo.database import Database

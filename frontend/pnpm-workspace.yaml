@@ -4,7 +4,19 @@ allowBuilds:
   sharp: true
   unrs-resolver: true
 
+minimumReleaseAgeExclude:
+  # Security patch for CVE-2025-5889. Keep the release-age policy active for
+  # everything else, but allow this fixed transitive package immediately.
+  - brace-expansion@2.1.1
+
 overrides:
   lodash: 4.18.1
   picomatch: 4.0.4
   postcss: 8.5.15
+  ajv: 6.15.0
+  flatted: 3.4.2
+  minimatch@<3.1.4: 3.1.4
+  minimatch@>=9.0.0 <9.0.9: 9.0.9
+  brace-expansion@<1.1.13: 1.1.13
+  brace-expansion@>=2.0.0 <2.1.1: 2.1.1
+  ws: 8.21.0
