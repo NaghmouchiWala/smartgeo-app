@@ -122,6 +122,7 @@ describe("DashboardActionsTab", () => {
           sort_by: "priority_score",
           sort_dir: "desc",
         }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
       )
     })
 
@@ -133,6 +134,7 @@ describe("DashboardActionsTab", () => {
         expect.objectContaining({
           offset: 50,
         }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
       )
     })
 
@@ -148,6 +150,7 @@ describe("DashboardActionsTab", () => {
           offset: 0,
           search: "battery",
         }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
       )
     })
   })
@@ -162,6 +165,7 @@ describe("DashboardActionsTab", () => {
             items_per_group: 50,
             group_by: "business_outcome",
           }),
+          expect.objectContaining({ signal: expect.any(AbortSignal) }),
       )
     })
 
@@ -188,6 +192,7 @@ describe("DashboardActionsTab", () => {
         expect.objectContaining({
           status: "APPROVED",
         }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
       )
       expect(screen.getByRole("tab", { name: /approved/i })).toHaveAttribute("data-state", "active")
       expect(screen.getByText("Publish").closest("div")).toHaveTextContent(
@@ -210,6 +215,7 @@ describe("DashboardActionsTab", () => {
           status: "ALL",
           readiness: "CAN_PUBLISH",
         }),
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
       )
     })
     expect(screen.getByText(/Separate recommendations that need a decision/i)).toBeInTheDocument()

@@ -1356,21 +1356,38 @@ def build_prioritized_action_groups_payload(
         return value, float(group.get("total") or 0)
 
     if normalized_readiness:
-        filtered_items, filtered_total, listing_context = list_actions_with_priority(
+        readiness_cursor = (
+            _col(db)
+            .find(q)
+            .sort("updated_at", DESCENDING if normalized_sort_dir == "desc" else ASCENDING)
+            .limit(_READINESS_FILTER_WINDOW_MAX + 1)
+        )
+        readiness_candidates = [
+            normalized
+            for doc in readiness_cursor
+            if (normalized := with_id(doc)) is not None
+        ]
+        readiness_window_truncated = len(readiness_candidates) > _READINESS_FILTER_WINDOW_MAX
+        if readiness_window_truncated:
+            readiness_candidates = readiness_candidates[:_READINESS_FILTER_WINDOW_MAX]
+        enriched_candidates = enrich_actions_with_write_policy(
             project_id=project_id,
-            status=normalized_status,
-            limit=_READINESS_FILTER_WINDOW_MAX,
-            offset=0,
-            search=search,
-            action_type=action_type,
-            business_outcome=None,
-            template_group_key=None,
-            sort_by=normalized_sort_by,
-            sort_dir=normalized_sort_dir,
-            scan_scope=normalized_scan_scope,
-            readiness=normalized_readiness,
+            items=readiness_candidates,
             db=db,
         )
+        filtered_items = [
+            item
+            for item in enriched_candidates
+            if readiness_matches(item, normalized_readiness)
+        ]
+        filtered_total = len(filtered_items)
+        listing_context = {
+            "scan_scope": normalized_scan_scope,
+            "latest_completed_job_id": latest_completed_job.get("id") if latest_completed_job else None,
+            "latest_completed_job_finished_at": latest_completed_job.get("finished_at") if latest_completed_job else None,
+            "readiness_window_limit": _READINESS_FILTER_WINDOW_MAX,
+            "readiness_window_truncated": readiness_window_truncated,
+        }
         preview_by_group: dict[str, list[dict[str, Any]]] = {}
         totals_by_group: dict[str, int] = {}
         action_types_by_group: dict[str, list[str]] = {}

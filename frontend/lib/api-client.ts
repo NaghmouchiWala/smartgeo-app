@@ -11,6 +11,7 @@ export interface FetchOptions {
   headers?: Record<string, string>
   body?: unknown
   timeoutMs?: number
+  signal?: AbortSignal
   autoLogoutOn401?: boolean
 }
 
@@ -109,7 +110,9 @@ export async function fetchJSON<T>(
   const performRequest = async (): Promise<ApiResponse<T>> => {
     const timeoutMs = options?.timeoutMs ?? 30_000
     const controller = new AbortController()
+    const abortFromCaller = () => controller.abort()
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
+    options?.signal?.addEventListener('abort', abortFromCaller, { once: true })
 
     try {
       // Build headers with Authorization if token exists
@@ -173,6 +176,7 @@ export async function fetchJSON<T>(
       }
     } finally {
       clearTimeout(timeoutId)
+      options?.signal?.removeEventListener('abort', abortFromCaller)
     }
   }
 

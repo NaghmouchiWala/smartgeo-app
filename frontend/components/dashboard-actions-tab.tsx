@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
@@ -323,6 +323,7 @@ export function DashboardActionsTab({
   const [scanScope] = useState<PrioritizedActionScanScope>("latest_completed")
   const [latestCompletedJobId, setLatestCompletedJobId] = useState<string | null>(null)
   const [actionGroups, setActionGroups] = useState<PrioritizedActionGroup[]>([])
+  const requestSeqRef = useRef(0)
 
   useEffect(() => {
     const timeout = window.setTimeout(() => {
@@ -336,6 +337,10 @@ export function DashboardActionsTab({
   }, [statusFilter, readinessFilter, debouncedSearchQuery, sortField, sortAsc, viewMode])
 
   useEffect(() => {
+    const requestId = requestSeqRef.current + 1
+    requestSeqRef.current = requestId
+    const controller = new AbortController()
+    const isCurrentRequest = () => requestSeqRef.current === requestId && !controller.signal.aborted
     const loadActions = async () => {
       try {
         setLoading(true)
@@ -354,14 +359,15 @@ export function DashboardActionsTab({
             ...requestParams,
             limit,
             offset,
-          })
+          }, { signal: controller.signal })
 
         if (viewMode === "grouped") {
           const groupedRes = await fetchJSON<PrioritizedActionGroupsResponse>(`/projects/${projectId}/actions/prioritized/groups`, {
             ...requestParams,
             items_per_group: GROUPED_ITEMS_PER_GROUP,
             group_by: "business_outcome",
-          })
+          }, { signal: controller.signal })
+          if (!isCurrentRequest()) return
           if (groupedRes.error) {
             throw new Error(groupedRes.error)
           }
@@ -374,6 +380,7 @@ export function DashboardActionsTab({
           }
         } else {
           const res: ApiResponse<PrioritizedActionsResponse> = await fetchPage(PAGE_SIZE, (currentPage - 1) * PAGE_SIZE)
+          if (!isCurrentRequest()) return
           if (res.error) {
             throw new Error(res.error)
           }
@@ -387,13 +394,19 @@ export function DashboardActionsTab({
           }
         }
       } catch (err) {
+        if (!isCurrentRequest()) return
         setError(err instanceof Error ? err.message : "Failed to load actions")
       } finally {
-        setLoading(false)
+        if (isCurrentRequest()) {
+          setLoading(false)
+        }
       }
     }
 
     void loadActions()
+    return () => {
+      controller.abort()
+    }
   }, [projectId, statusFilter, readinessFilter, refreshTrigger, currentPage, debouncedSearchQuery, sortField, sortAsc, scanScope, viewMode])
 
   const activeStatusLabel = useMemo(
