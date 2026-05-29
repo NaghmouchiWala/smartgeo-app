@@ -47,6 +47,7 @@ services:
         SENTRY_ORG: ${SENTRY_ORG}
         SENTRY_FRONTEND_PROJECT: ${SENTRY_FRONTEND_PROJECT}
         SENTRY_UPLOAD_SOURCE_MAPS: ${SENTRY_UPLOAD_SOURCE_MAPS:-0}
+        SENTRY_AUTH_TOKEN: ${SENTRY_AUTH_TOKEN:-}
     container_name: smartgeo_frontend
     restart: unless-stopped
     env_file:
@@ -56,6 +57,7 @@ services:
       PORT: 3000
       HOSTNAME: 0.0.0.0
       SENTRY_ENVIRONMENT: production
+      SENTRY_RELEASE: ${NEXT_PUBLIC_SENTRY_RELEASE}
     expose:
       - "3000"
     healthcheck:

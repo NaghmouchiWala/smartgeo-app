@@ -12,6 +12,8 @@ Use this before opening `geo4seo.com` to real users. The goal is a controlled fi
 - Redis is internal only and not exposed publicly.
 - CORS only allows `https://geo4seo.com` and `https://www.geo4seo.com`.
 - Sentry backend and frontend projects receive a test event with the production release value.
+- GitHub Actions sets `SENTRY_RELEASE` / `NEXT_PUBLIC_SENTRY_RELEASE` to the deployed commit SHA.
+- Frontend source-map upload is either intentionally disabled, or enabled only with `SENTRY_UPLOAD_SOURCE_MAPS=1` plus the GitHub `Production` secret `SENTRY_AUTH_TOKEN`.
 - Uptime monitors cover `https://geo4seo.com` and `https://api.geo4seo.com/health`.
 - Docker logs are bounded and readable with `docker compose logs`.
 - Email verification, forgot password, contact sales and request demo send real emails.
@@ -30,8 +32,17 @@ Use this before opening `geo4seo.com` to real users. The goal is a controlled fi
 - `SENTRY_RELEASE` set to the deployed commit or release tag.
 - Backend traces sampled conservatively, for example `SENTRY_TRACES_SAMPLE_RATE=0.05`.
 - Sentry debug routes disabled in production.
+- Structured Sentry logs enabled with redaction; no raw passwords, OAuth tokens, CMS keys or email bodies in log attributes.
 - Uptime monitor checks the frontend and backend health URLs every 1-5 minutes.
 - Alert thresholds exist for API 5xx, frontend crashes, disk over 80%, memory over 85%, and container restart loops.
+
+Recommended first Sentry rules:
+
+- Backend issue alert for new high-priority or error-level issues in `python-fastapi`.
+- Frontend issue alert for new high-priority or error-level issues in `javascript-nextjs`.
+- Backend error spike alert when error count is greater than 0 over a short launch window.
+- Frontend error spike alert when error count is greater than 0 over a short launch window.
+- Keep replay sampling at error-only for launch: `NEXT_PUBLIC_SENTRY_REPLAYS_SESSION_SAMPLE_RATE=0` and `NEXT_PUBLIC_SENTRY_REPLAYS_ON_ERROR_SAMPLE_RATE=1.0`.
 
 ## Security And Abuse Limits
 

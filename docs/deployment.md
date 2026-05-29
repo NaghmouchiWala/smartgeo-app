@@ -145,7 +145,6 @@ Strongly recommended:
 - `ALLOWED_ORIGINS`
 - `TOKEN_ENCRYPTION_KEY`
 - `SENTRY_DSN`
-- `SENTRY_AUTH_TOKEN` only in CI or the production build environment if source map upload is enabled
 - `SENTRY_ENVIRONMENT`
 - `SENTRY_TRACES_SAMPLE_RATE`
 - `SENTRY_PROFILES_SAMPLE_RATE`
@@ -216,8 +215,12 @@ Build-only Sentry variables:
 
 - `SENTRY_ORG`
 - `SENTRY_FRONTEND_PROJECT`
-- `SENTRY_AUTH_TOKEN`
 - `SENTRY_UPLOAD_SOURCE_MAPS`
+
+CI/deploy-only Sentry secret:
+
+- `SENTRY_AUTH_TOKEN` in the GitHub `Production` environment only when source
+  map upload is enabled. Do not store it in `frontend/.env.production`.
 
 Contact form variables, if enabled:
 
@@ -238,7 +241,7 @@ For a small early-production backend:
 ENV=production
 SENTRY_ENVIRONMENT=production
 SENTRY_SEND_DEFAULT_PII=false
-SENTRY_ENABLE_LOGS=false
+SENTRY_ENABLE_LOGS=true
 SENTRY_TRACES_SAMPLE_RATE=0.05
 SENTRY_PROFILES_SAMPLE_RATE=0
 SENTRY_DEBUG_ROUTE_ENABLED=0
@@ -258,10 +261,11 @@ CMS_WP_RATE_LIMIT_RPM=30
 
 This profile favors uptime and predictable memory use. Azure/OpenAI can be enabled for bounded draft refresh jobs, while local Ollama should remain a development fallback unless explicitly enabled. The VPS backend image includes Playwright Chromium because browser rendering is part of crawl quality, and spaCy FR/EN models because NLP signals feed page classification, recommendations and meta-description fact packs. Full local development can also enable local Ollama and embeddings; small hosted deployments should enable those heavier extras only when the host has enough memory and cold-start budget.
 
-Sentry should be enabled in production by setting `SENTRY_DSN` in the server secret manager. Keep `SENTRY_SEND_DEFAULT_PII=false` and `SENTRY_ENABLE_LOGS=false` at launch because the app handles users, CMS connections and customer URLs. Enable log forwarding only after log redaction has been audited. The debug endpoint must stay disabled unless testing a private deployment:
+Sentry should be enabled in production by setting `SENTRY_DSN` in the server secret manager. Keep `SENTRY_SEND_DEFAULT_PII=false`. Structured logs can stay enabled because the Sentry log filter strips sensitive attribute names and production debug logs are dropped. The debug endpoint must stay disabled unless testing a private deployment:
 
 ```env
 SENTRY_DSN=https://...
+SENTRY_ENABLE_LOGS=true
 SENTRY_DEBUG_ROUTE_ENABLED=0
 ```
 
@@ -280,9 +284,11 @@ SENTRY_FRONTEND_PROJECT=javascript-nextjs
 SENTRY_UPLOAD_SOURCE_MAPS=0
 ```
 
-Set `SENTRY_UPLOAD_SOURCE_MAPS=1` only in a trusted production/CI build environment
-that also has `SENTRY_AUTH_TOKEN`. Keep it disabled for local builds to avoid
-accidental uploads from a developer machine.
+The deployment workflow injects the current Git commit into `SENTRY_RELEASE` and
+`NEXT_PUBLIC_SENTRY_RELEASE` on the VPS before rebuilding. Set
+`SENTRY_UPLOAD_SOURCE_MAPS=1` only for production deploys after adding
+`SENTRY_AUTH_TOKEN` as a GitHub `Production` environment secret. Keep it disabled
+for local builds to avoid accidental uploads from a developer machine.
 
 If the contact form is served behind a reverse proxy that overwrites forwarded
 IP headers, set `CONTACT_TRUST_PROXY_HEADERS=true`. Keep it false when the app

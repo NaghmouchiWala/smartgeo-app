@@ -81,8 +81,10 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_DEPLOY_PATH: ${{ vars.VPS_DEPLOY_PATH || '/opt/smartgeo' }}
+          SENTRY_RELEASE: ${{ github.sha }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: |
-          ssh -i ~/.ssh/smartgeo_vps "$VPS_USER@$VPS_HOST" "VPS_DEPLOY_PATH='$VPS_DEPLOY_PATH' bash -s" <<'REMOTE'
+          ssh -i ~/.ssh/smartgeo_vps "$VPS_USER@$VPS_HOST" "VPS_DEPLOY_PATH='$VPS_DEPLOY_PATH' SENTRY_RELEASE='$SENTRY_RELEASE' SENTRY_AUTH_TOKEN='$SENTRY_AUTH_TOKEN' bash -s" <<'REMOTE'
           set -eu
           deploy_path="${VPS_DEPLOY_PATH:-/opt/smartgeo}"
           cd "$deploy_path"
@@ -113,6 +115,38 @@ jobs:
             fi
           done
           rm -rf "$tmp_env_dir"
+
+          release="${SENTRY_RELEASE:?missing SENTRY_RELEASE}"
+          if grep -q '^SENTRY_RELEASE=' backend/.env.prod; then
+            sed -i "s|^SENTRY_RELEASE=.*|SENTRY_RELEASE=$release|" backend/.env.prod
+          else
+            printf '\nSENTRY_RELEASE=%s\n' "$release" >> backend/.env.prod
+          fi
+          if grep -q '^NEXT_PUBLIC_SENTRY_RELEASE=' .env.deploy; then
+            sed -i "s|^NEXT_PUBLIC_SENTRY_RELEASE=.*|NEXT_PUBLIC_SENTRY_RELEASE=$release|" .env.deploy
+          else
+            printf '\nNEXT_PUBLIC_SENTRY_RELEASE=%s\n' "$release" >> .env.deploy
+          fi
+          if grep -q '^SENTRY_RELEASE=' frontend/.env.production; then
+            sed -i "s|^SENTRY_RELEASE=.*|SENTRY_RELEASE=$release|" frontend/.env.production
+          else
+            printf '\nSENTRY_RELEASE=%s\n' "$release" >> frontend/.env.production
+          fi
+          if grep -q '^NEXT_PUBLIC_SENTRY_RELEASE=' frontend/.env.production; then
+            sed -i "s|^NEXT_PUBLIC_SENTRY_RELEASE=.*|NEXT_PUBLIC_SENTRY_RELEASE=$release|" frontend/.env.production
+          else
+            printf '\nNEXT_PUBLIC_SENTRY_RELEASE=%s\n' "$release" >> frontend/.env.production
+          fi
+          if grep -q '^SENTRY_AUTH_TOKEN=' .env.deploy; then
+            sed -i '/^SENTRY_AUTH_TOKEN=/d' .env.deploy
+          fi
+          if [ -n "${SENTRY_AUTH_TOKEN:-}" ]; then
+            export SENTRY_AUTH_TOKEN
+          fi
+          if grep -q '^SENTRY_UPLOAD_SOURCE_MAPS=1' .env.deploy && [ -z "${SENTRY_AUTH_TOKEN:-}" ]; then
+            echo "SENTRY_UPLOAD_SOURCE_MAPS=1 requires SENTRY_AUTH_TOKEN as a GitHub production secret." >&2
+            exit 1
+          fi
 
           docker compose --env-file .env.deploy -f docker-compose.prod.yml config --quiet
           docker compose --env-file .env.deploy -f docker-compose.prod.yml build backend frontend
