@@ -1239,6 +1239,37 @@ def _load_priority_score_candidates(
     return actions
 
 
+def _load_group_preview_items(
+    *,
+    query: dict[str, Any],
+    project_id: str,
+    limit: int,
+    sort_by: str,
+    sort_dir: str,
+    db: Optional[Database] = None,
+) -> list[dict[str, Any]]:
+    """Load lightweight grouped previews without recomputing priority scores."""
+    if limit <= 0:
+        return []
+
+    direction = DESCENDING if sort_dir == "desc" else ASCENDING
+    if sort_by == "updated_at":
+        sort_spec = [("updated_at", direction)]
+    elif sort_by == "business_value_score":
+        sort_spec = [("business_value_score", direction), ("updated_at", DESCENDING)]
+    elif sort_by == "clicks":
+        sort_spec = [("updated_at", DESCENDING)]
+    else:
+        sort_spec = [("business_value_score", direction), ("priority_score", direction), ("updated_at", DESCENDING)]
+
+    docs = [
+        normalized
+        for doc in _col(db).find(query).sort(sort_spec).limit(limit)
+        if (normalized := with_id(doc)) is not None
+    ]
+    return enrich_actions_with_write_policy(project_id=project_id, items=docs, db=db)
+
+
 def build_prioritized_actions_payload(
     *,
     project_id: str,
@@ -1499,18 +1530,12 @@ def build_prioritized_action_groups_payload(
         _PRIORITY_SCORE_WINDOW_MAX,
         max(preview_limit, preview_limit * max(len(type_rows), 1)),
     )
-    preview_candidates, _preview_total, _preview_context = list_actions_with_priority(
+    preview_candidates = _load_group_preview_items(
+        query=q,
         project_id=project_id,
-        status=normalized_status,
         limit=preview_candidate_limit,
-        offset=0,
-        search=search,
-        action_type=action_type,
-        business_outcome=None,
-        template_group_key=None,
         sort_by=normalized_sort_by,
         sort_dir=normalized_sort_dir,
-        scan_scope=normalized_scan_scope,
         db=db,
     )
     preview_by_group: dict[str, list[dict[str, Any]]] = {}
@@ -1531,20 +1556,21 @@ def build_prioritized_action_groups_payload(
         items = preview_by_group.get(group_key, [])
         if not items and int(row.get("total") or 0) > 0:
             # Rare fallback: a low-priority group may not appear in the global
-            # preview window. Keep one bounded per-group query only for that
-            # missing group instead of doing N scoring passes by default.
-            items, _group_total, _context = list_actions_with_priority(
+            # preview window. Keep one bounded per-group query without doing
+            # an expensive dynamic scoring pass for dashboard previews.
+            fallback_q = copy.deepcopy(q)
+            if normalized_group_by == "business_outcome":
+                _merge_business_outcome_filter(fallback_q, group_key)
+            elif normalized_group_by == "template":
+                _merge_template_group_filter(fallback_q, group_key)
+            else:
+                fallback_q["type"] = group_key
+            items = _load_group_preview_items(
+                query=fallback_q,
                 project_id=project_id,
-                status=normalized_status,
                 limit=preview_limit,
-                offset=0,
-                search=search,
-                action_type=group_key if normalized_group_by == "type" else action_type,
-                business_outcome=group_key if normalized_group_by == "business_outcome" else None,
-                template_group_key=group_key if normalized_group_by == "template" else None,
                 sort_by=normalized_sort_by,
                 sort_dir=normalized_sort_dir,
-                scan_scope=normalized_scan_scope,
                 db=db,
             )
 
