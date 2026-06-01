@@ -908,7 +908,8 @@ function ActionRow({
   compact?: boolean
 }) {
   const business = action.business_context
-  const businessScore = action.business_value_score ?? business?.impact?.score_0_100 ?? action.priority_score
+  const rawBusinessScore = action.business_value_score ?? business?.impact?.score_0_100 ?? action.priority_score
+  const businessScore = typeof rawBusinessScore === "number" && Number.isFinite(rawBusinessScore) ? rawBusinessScore : 0
   const confidence = confidenceLabel(action.confidence_level)
   const risk = action.risk_level || business?.safety?.risk_level
   const kpi = business?.follow_up?.metric_to_monitor || business?.impact?.kpi
@@ -1043,7 +1044,11 @@ function ActionRow({
             <p className="text-[10px] uppercase text-muted-foreground">Impr.</p>
           </div>
           <div className="w-16 text-right">
-            <p className="font-data font-semibold tabular-nums">{action.gsc_metrics?.position?.toFixed(1) || "--"}</p>
+            <p className="font-data font-semibold tabular-nums">
+              {typeof action.gsc_metrics?.position === "number" && Number.isFinite(action.gsc_metrics.position)
+                ? action.gsc_metrics.position.toFixed(1)
+                : "--"}
+            </p>
             <p className="text-[10px] uppercase text-muted-foreground">Pos.</p>
           </div>
         </div>

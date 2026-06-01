@@ -9,6 +9,7 @@ import './globals.css'
 const geist = Geist({ subsets: ["latin"], variable: "--font-geist" });
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
 const firaCode = Fira_Code({ subsets: ["latin"], variable: "--font-fira" });
+const enableVercelAnalytics = process.env.NEXT_PUBLIC_ENABLE_VERCEL_ANALYTICS === "true"
 
 export const metadata: Metadata = {
   title: "SmartGEO - Turn SEO Insights Into Revenue",
@@ -43,8 +44,12 @@ export default function RootLayout({
       <body className={`${geist.variable} ${geistMono.variable} ${firaCode.variable} font-sans antialiased`}>
         {children}
         <Toaster />
-        <Analytics />
-        <SpeedInsights />
+        {enableVercelAnalytics ? (
+          <>
+            <Analytics />
+            <SpeedInsights />
+          </>
+        ) : null}
       </body>
     </html>
   )
