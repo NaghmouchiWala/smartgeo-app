@@ -1,7 +1,9 @@
 {
-  "name": "my-v0-project",
+  "name": "smartgeo-frontend",
   "version": "0.1.0",
   "private": true,
+  "author": "Mohamed Wassim Azaiez / Galylio",
+  "license": "UNLICENSED",
   "scripts": {
     "build": "next build",
     "dev": "next dev",

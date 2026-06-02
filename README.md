@@ -288,6 +288,27 @@ Current practical shapes:
 Production secrets are kept on the VPS and in external platform secret managers.
 Do not commit `.env`, `.env.production`, `.env.prod` or real credentials.
 
+## Ownership And Licensing
+
+SmartGEO / geo4seo is a proprietary product by Galylio.
+
+- Author: Mohamed Wassim Azaiez
+- Company: Galylio
+- Copyright: (c) 2026 Galylio. All rights reserved.
+
+The root `LICENSE` and `NOTICE.md` files define the repository-level ownership
+position. The SaaS backend, frontend, infrastructure, recommendation engine,
+execution engine, product logic and documentation are proprietary unless a file
+explicitly states otherwise.
+
+The WordPress Companion under `wordpress-companion/` is a separate
+GPL-2.0-or-later component for WordPress compatibility. That GPL license applies
+only to the companion plugin files and does not change the proprietary status of
+the rest of the SmartGEO platform.
+
+Security reporting is documented in `SECURITY.md`. Internal legal/product notes
+are in `docs/LEGAL_NOTES.md`.
+
 ## Documentation Map
 
 - `docs/architecture.md`: system map and data flow
@@ -297,6 +318,7 @@ Do not commit `.env`, `.env.production`, `.env.prod` or real credentials.
 - `docs/prod-launch-checklist.md`: launch readiness checklist
 - `docs/production-early-and-scale.md`: scale plan and operational maturity
 - `docs/data_retention.md`: data retention and storage guidance
+- `docs/LEGAL_NOTES.md`: ownership, product-claim and legal-readiness notes
 - `docs/NEXT_STEPS.md`: current follow-ups
 - `docs/internal/qa-validation.md`: internal QA protocol and historical QA baseline
 - `docs/archive/fly-backend-deployment.md`: archived Fly.io profile

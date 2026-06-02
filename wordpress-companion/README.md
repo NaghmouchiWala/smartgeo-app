@@ -101,6 +101,19 @@ Incorrect:
 - Installing the Companion makes every recommendation auto-publishable.
 - FAQ schema guarantees rich results.
 
+## License And Ownership
+
+SmartGEO Companion is licensed under GPL-2.0-or-later.
+
+- Author: Galylio
+- Product owner: Galylio
+- Original author: Mohamed Wassim Azaiez
+- Copyright: (c) 2026 Galylio / Mohamed Wassim Azaiez
+
+This license applies to the WordPress companion plugin component in this
+directory. The SmartGEO / geo4seo SaaS platform outside this directory remains
+proprietary unless a file explicitly says otherwise.
+
 ## Future Extension Points
 
 Possible future Companion-backed capabilities:

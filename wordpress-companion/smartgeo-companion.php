@@ -3,9 +3,13 @@
  * Plugin Name: SmartGEO Companion
  * Description: Companion plugin for SmartGEO. Supports approved FAQ blocks and SEO-only meta description fields for supported WordPress SEO plugins.
  * Version: 0.3.2
- * Author: SmartGEO
+ * Author: Galylio
+ * Author URI: https://geo4seo.com
  * License: GPL-2.0-or-later
+ * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain: smartgeo-companion
+ *
+ * Copyright (c) 2026 Galylio / Mohamed Wassim Azaiez.
  */
 
 if (!defined('ABSPATH')) {

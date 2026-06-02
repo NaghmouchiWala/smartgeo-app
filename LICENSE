@@ -1,0 +1,31 @@
+SmartGEO Proprietary License
+
+Copyright (c) 2026 Galylio. All rights reserved.
+
+Author: Mohamed Wassim Azaiez
+Company: Galylio
+Product: SmartGEO / geo4seo
+
+This repository and its source code are proprietary and confidential unless a
+file or directory states otherwise. You may not copy, modify, distribute,
+sublicense, publish, host, or use this software for commercial or production
+purposes without prior written permission from Galylio.
+
+This license does not replace or restrict third-party dependency licenses.
+Third-party packages remain governed by their own license terms.
+
+Exception:
+
+The WordPress companion plugin under `wordpress-companion/` is licensed
+separately under GPL-2.0-or-later, as stated in its plugin header and README.
+That exception applies only to the WordPress companion plugin files and does
+not make the SmartGEO SaaS backend, frontend, infrastructure, documentation, or
+business logic open source.
+
+No warranty:
+
+This software is provided "as is", without warranty of any kind, express or
+implied, including but not limited to the warranties of merchantability, fitness
+for a particular purpose, and noninfringement. In no event shall Galylio,
+Mohamed Wassim Azaiez, or contributors be liable for any claim, damages, or
+other liability arising from the software or its use.
