@@ -1,221 +1,219 @@
 # Early Production and Scale Plan
 
-This document describes the current early-production profile and the path to a more robust SaaS runtime.
+This document describes the current first-production runtime and the path from a
+controlled launch to a more resilient SaaS architecture.
 
 ## Current Production Shape
 
-The practical production shape today is:
+SmartGEO currently runs as a small self-hosted production stack:
 
-- frontend on Vercel
-- backend on Render, Fly.io, Railway or a VM
-- MongoDB as a managed service
-- Redis as a managed service
-- API, crawl worker, scheduler, GSC sync worker and measurement worker started from the same backend process
+- Caddy reverse proxy on the VPS for HTTPS and routing;
+- Next.js frontend container serving `geo4seo.com`;
+- FastAPI backend container serving `api.geo4seo.com`;
+- Redis as an internal Docker container;
+- MongoDB on Mongo Atlas;
+- Azure/OpenAI, Google APIs, SMTP and Sentry as managed external services.
 
-This is acceptable for controlled pilots and demos. It is not the final scale architecture.
+Only Caddy is public. MongoDB, Redis, backend and any future local model service
+must remain private.
+
+The backend process currently starts the API, crawl worker, scheduler, GSC sync
+worker and measurement worker together. This keeps launch operations simple and
+is acceptable while traffic and crawl concurrency are controlled.
 
 ## What Is Implemented
 
 Backend:
 
-- FastAPI API
-- JWT auth and project isolation
-- onboarding quick scan
-- crawl jobs with queue, worker, cancellation and URL/error views
-- layered fetching with `httpx`, `curl_cffi` and Playwright fallback
-- snapshot-quality evaluation
-- page-type inference
-- audit and recommendation generation
-- business-context recommendation enrichment
-- GSC OAuth and sync
-- automatic GSC sync worker with locks, jitter and backoff
-- CMS connections for WordPress, Shopify and PrestaShop
-- dry-run, apply, schedule, rollback and timeline
-- measurement jobs for post-publish verdicts
-- confidence signals for template/action/CMS-level automation eligibility
-- Redis-backed rate limiting and crawl circuit breaker
+- FastAPI API;
+- JWT auth, email verification, password reset and Google ID-token login;
+- project isolation and onboarding quick scan;
+- crawl jobs with queueing, cancellation and URL/error views;
+- layered fetching with `httpx`, `curl_cffi` and Playwright fallback;
+- snapshot quality, page-type inference and audit generation;
+- recommendation generation with business context, readiness buckets and safety
+  gates;
+- GSC OAuth, sync worker and page-level metric ingestion;
+- CMS connections for WordPress, Shopify and PrestaShop;
+- WordPress Companion support for safe meta-description write paths;
+- dry-run, final preview, apply, schedule, rollback and execution timeline;
+- post-publish measurement jobs;
+- Redis-backed rate limiting and crawl circuit-breaker state;
+- Sentry backend errors, logs, tracing and release attribution.
 
 Frontend:
 
-- landing, auth, onboarding and dashboard
-- project switcher
-- Summary, Recommendations, Performance, AI Visibility, Site Issues, Pages, Site Scan, Connections and Publish tabs
-- grouped business recommendations
-- crawl job drawer and URL/error views
-- CMS connection and preview flows
-- execution dialogs and timeline views
+- public landing, auth, onboarding, contact and dashboard;
+- project switcher;
+- Summary, Recommendations, Performance, AI Visibility, Site Issues, Pages,
+  Site Scan, Connections and Publish tabs;
+- recommendation grouping, search, pagination and review actions;
+- CMS connection and preview flows;
+- Sentry browser errors, tracing and replay-on-error.
 
-External:
+External tools:
 
-- browser collector extension
-- WordPress Companion for supported FAQ rendering and JSON-LD injection
+- WordPress Companion for supported WordPress-side rendering/write support;
+- browser collector extension for pages that need authenticated or real-browser
+  capture.
 
-## Early Production Limits
+## Launch Limits
 
 Current limits to communicate accurately:
 
-- WordPress is the strongest CMS execution path.
-- CMS write support is action-specific and provider-specific.
-- Some GEO/content recommendations remain review/manual workflows.
-- Protected sites can return WAF, captcha or error snapshots.
-- Low-memory hosts can struggle when crawl, parsing, embeddings and prompt testing overlap.
-- Without GSC, SmartGEO should not present numeric click uplift or revenue estimates.
+- WordPress is the most mature execution path.
+- CMS writes are action-specific, provider-specific and gate-controlled.
+- Product Schema, alt text and broad content changes are not autopublish.
+- Protected sites can still return WAF, captcha or access-denied snapshots.
+- Without GSC, SmartGEO should not present numeric click uplift or revenue
+  estimates.
 - Frontend auth is still localStorage-based.
+- Backend workers are not yet separated from the API process.
 
-## Recommended Stable Preset
+## Conservative Runtime Defaults
 
-Use a conservative environment first:
+Recommended early-production posture:
 
 ```env
 ENV=production
 WEB_CONCURRENCY=1
 CRAWL_WORKER_ENABLED=1
-LLM_PROVIDER=none
+GSC_SYNC_WORKER_ENABLED=1
+MEASUREMENT_WORKER_ENABLED=1
+AUTH_ENFORCE_EMAIL_VERIFICATION=1
+LLM_PROVIDER=azure_openai
 EMBEDDING_PROVIDER=none
-AUTH_ENFORCE_EMAIL_VERIFICATION=0
 CRAWL_FETCH_TIMEOUT_SECONDS=12
 CRAWL_ROBOTS_TIMEOUT_SECONDS=3
 CRAWL_POLITENESS_DELAY_MS=250
 CRAWL_HTTP_MAX_CONNECTIONS=20
 CRAWL_HTTP_MAX_KEEPALIVE_CONNECTIONS=8
-CRAWL_HTTP_RETRY_STATUSES=403,429,503
 MAX_PROMPT_TEST_PAGES=20
 CMS_WP_RATE_LIMIT_RPM=30
-GSC_SYNC_WORKER_ENABLED=1
-MEASUREMENT_WORKER_ENABLED=1
+SENTRY_TRACES_SAMPLE_RATE=0.05
+SENTRY_PROFILES_SAMPLE_RATE=0
 ```
 
-Purpose:
-
-- stable API
-- predictable memory use
-- crawl worker remains responsive
-- demo and QA flows remain available
+This favors uptime, bounded crawl load and predictable LLM cost. Increase limits
+only after measuring real usage.
 
 ## Recommendation Quality in Production
 
-The production recommendation posture should stay conservative:
+The production recommendation posture stays conservative:
 
-- unreliable crawl snapshots become diagnostics, not content changes
-- GSC powers measured CTR opportunities
-- no-GSC mode stays qualitative
-- structured data must match visible/trusted data
-- title/meta suggestions must preserve important page tokens
-- AI/GEO recommendations must avoid guaranteed-result language
-- robots/WAF/AI bot policy remains manual-only
+- unreliable snapshots produce diagnostics, not content changes;
+- GSC powers measured impact when available;
+- no-GSC mode stays qualitative;
+- structured data must match visible or trusted data;
+- title and meta suggestions must preserve important page tokens;
+- AI/GEO recommendations must avoid guaranteed-result language;
+- robots, WAF and AI bot policy recommendations remain manual-only.
 
 See `docs/recommendation-engine.md`.
 
 ## Scale Roadmap
 
-### Phase A: Runtime separation
+### Phase A: Runtime Separation
 
 Split the backend into:
 
-1. API process
-2. crawl worker process
-3. schedule runner process
-4. GSC sync worker process
-5. measurement worker process
+1. API process;
+2. crawl worker;
+3. schedule runner;
+4. GSC sync worker;
+5. measurement worker.
 
-Benefits:
+This isolates API availability from crawl spikes and lets worker memory scale
+independently.
 
-- API availability is not tied to crawl spikes
-- worker memory can be scaled independently
-- scheduler failures are isolated
-- GSC and measurement failures do not affect crawl or API health
+### Phase B: Queue and Workload Controls
 
-### Phase B: Observability
+Add stronger operational controls:
+
+- queue depth metrics;
+- per-project crawl limits;
+- per-host concurrency controls;
+- LLM call budgets by run and customer tier;
+- worker heartbeat dashboards;
+- backpressure when Redis or Mongo is degraded.
+
+### Phase C: Observability and Alerting
 
 Track:
 
-- API latency
-- memory and CPU
-- queue depth
-- crawl duration
-- fetch backend distribution
-- unreliable/error snapshot ratio
-- suppressed recommendation reasons
-- execution failures
-- scheduled job backlog
+- API latency and 5xx rate;
+- frontend crash rate;
+- container restart loops;
+- memory, CPU and disk;
+- crawl duration and failure reasons;
+- recommendation suppression reasons;
+- publish preview/apply/rollback failures;
+- Azure/OpenAI and Mongo Atlas usage.
 
-### Phase C: Crawl throughput
+### Phase D: Dashboard Performance
 
-Improve:
+Continue reducing expensive dashboard recomputation:
 
-- per-host concurrency controls
-- crawl budget by customer tier
-- retry policy by error class
-- protected-host diagnostics
-- sitemap/media noise reporting
-- URL normalization and duplicate detection
+- avoid dynamic scoring for grouped previews;
+- cache stable summary slices where safe;
+- paginate large groups;
+- keep expensive diagnostic detail in drawers or on-demand endpoints.
 
-### Phase D: Measured business value
+### Phase E: CMS Execution Coverage
 
-Strengthen:
+Expand execution only with explicit capability reporting:
 
-- GSC opportunity engines
-- internal linking graph quality
-- template-level grouping
-- before/after baselines
-- post-publish KPI monitoring
+- WordPress and WooCommerce paths first;
+- Shopify and PrestaShop paths where resource mapping is reliable;
+- Companion-backed WordPress extensions when public rendering is verified.
 
-### Phase E: CMS execution coverage
+Do not imply universal auto-apply until provider, action and resource support is
+proven.
 
-Expand only with explicit capability reporting:
-
-- WordPress and WooCommerce paths
-- Shopify native paths
-- PrestaShop native paths
-- Companion-backed WordPress extensions where appropriate
-
-Do not imply universal CMS auto-apply until provider/action/resource support is proven.
-
-### Phase F: Auth hardening
+### Phase F: Auth Hardening
 
 Move toward:
 
-- secure HTTP-only session cookies
-- stronger session revocation
-- production-grade account recovery
-- stricter OAuth state handling
-- tenant-level audit logs
-
-Auth hardening is outside the current recommendation-quality scope, but it remains important before broad public launch.
+- secure HTTP-only session cookies;
+- session revocation;
+- tenant-level audit logs;
+- stricter OAuth state handling;
+- account deletion/export workflows.
 
 ## Pre-Scale Checklist
 
-Before increasing traffic:
+Before increasing access:
 
-1. health check remains stable under crawl load
-2. onboarding works for multiple domains
-3. deep crawls complete without host restarts
-4. crawl diagnostics are clear for blocked hosts
-5. GSC sync works end to end
-6. CMS connect -> sync -> mappings -> preview works on a supported provider
-7. dry-run -> apply/schedule -> rollback works on a supported action path
-8. logs show no repeated retry storms
-9. Redis is available and rate limiting is active
-10. MongoDB tier supports expected connection and write volume
+1. public health checks remain stable under crawl load;
+2. onboarding works for multiple domains;
+3. dashboard loads large projects without client crashes;
+4. deep crawls complete without host restarts;
+5. GSC sync works end to end;
+6. CMS connect -> sync -> mapping -> preview works on a supported provider;
+7. dry-run -> publish -> rollback works on a supported meta-description action;
+8. Sentry shows no repeated frontend/backend crash loops;
+9. Redis rate limiting is active;
+10. Mongo Atlas backup and restore procedure is known.
 
 ## Risks to Monitor
 
-- OOM during concurrent crawl and NLP work
-- protected hosts producing high WAF/captcha rates
-- stale actions from older engine versions
-- dashboard counts drifting from latest completed scan semantics
-- CMS capability overstatement
-- frontend/backend contract drift
-- production secrets leaking into git
+- crawl/NLP memory pressure;
+- protected hosts producing high WAF/captcha rates;
+- stale actions from older engine contracts;
+- dashboard counts drifting from latest completed scan semantics;
+- CMS capability overstatement;
+- frontend/backend contract drift;
+- production secrets leaking into logs or Git;
+- LLM cost spikes from unbounded runs.
 
 ## Current Best Positioning
 
 SmartGEO is an early-production SEO/GEO operations platform with:
 
-- reliable crawl and audit foundations
-- conservative recommendation safety gates
-- business-context recommendations
-- strong WordPress execution path
-- growing multi-CMS support
+- reliable crawl and audit foundations;
+- conservative recommendation safety gates;
+- business-context recommendations;
+- measured Search Console opportunities where data exists;
+- a controlled WordPress execution path.
 
 It is not yet a uniform auto-apply platform for every CMS and every action type.

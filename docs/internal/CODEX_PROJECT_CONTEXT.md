@@ -30,7 +30,7 @@ Read these first when context is needed:
 - `docs/architecture.md`
 - `docs/recommendation-engine.md`
 - `docs/NEXT_STEPS.md`
-- `docs/qa-validation.md`
+- `docs/internal/qa-validation.md`
 - `backend/app/main.py`
 - `frontend/components/dashboard-content.tsx`
 

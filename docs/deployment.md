@@ -15,12 +15,11 @@ commands.
 - backend on the host with Uvicorn
 - frontend on the host with Next.js dev server
 
-### Early hosted production
+### Archived hosted alternatives
 
-- frontend on Vercel or equivalent
-- backend on Render, Fly.io, Railway or a VM
-- managed MongoDB
-- managed Redis
+Older hosted alternatives used Vercel, Render, Fly.io or Railway. They are not
+the current production profile. Keep them as reference only when evaluating a
+future migration or preview environment.
 
 ### First VPS production
 
@@ -71,7 +70,9 @@ Do put public build-time frontend values such as
 - backend runs as a Fly.io container
 - managed MongoDB and Redis remain external
 
-See `docs/fly-backend-deployment.md`.
+This profile is archived because the current first-production deployment is the
+VPS Docker Compose profile. See `docs/archive/fly-backend-deployment.md` if the
+Fly.io path is needed again.
 
 ## Repository Files
 
@@ -390,6 +391,6 @@ After deployment:
 - `docs/architecture.md`
 - `docs/recommendation-engine.md`
 - `docs/CURRENT_STATE.md`
-- `docs/qa-validation.md`
-- `docs/fly-backend-deployment.md`
+- `docs/internal/qa-validation.md`
+- `docs/archive/fly-backend-deployment.md`
 - `docs/production-early-and-scale.md`

@@ -1,5 +1,9 @@
 # Fly.io Backend Deployment
 
+Archived note: this was an earlier backend-only deployment profile. The current
+first-production profile is the VPS Docker Compose stack documented in
+`docs/deployment.md` and `docs/prod-runbook.md`.
+
 This profile deploys only the FastAPI backend to Fly.io. The frontend remains on Vercel.
 
 ## Architecture

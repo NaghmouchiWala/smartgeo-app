@@ -1,6 +1,6 @@
 # Frontend Implementation Summary
 
-Updated for the current repository state in April 2026.
+Updated for the current repository state in June 2026.
 
 ## Overview
 
@@ -41,7 +41,9 @@ These helpers live in:
 
 - `frontend/lib/auth.ts`
 
-This works well for local development and early product iteration, but it is not yet the final hardened production session model.
+This works for controlled launch and private QA, but it is not the final
+hardened production session model. Before broad public access, move toward
+secure HTTP-only sessions, stronger revocation and tenant-level audit logs.
 
 ## API layer
 
@@ -69,6 +71,9 @@ Domain-specific API helpers:
 
 - signup calls `/auth/signup`
 - login calls `/auth/login`
+- email verification can be enforced by environment
+- password reset is available
+- Google login is available when the production OAuth client is configured
 - onboarding creates a project with `/projects`
 - onboarding triggers quick scan with `/projects/{project_id}/quick-scan`
 - onboarding polls `/projects/{project_id}/onboarding-status`
@@ -226,6 +231,8 @@ This keeps the code easy to follow, but it also means:
 - some dashboard values are still partly derived on the client
 - not every CMS/action combination is executable yet
 - WordPress remains the most mature execution path
+- Vercel Analytics and Speed Insights are disabled by default in the self-hosted
+  production profile unless `NEXT_PUBLIC_ENABLE_VERCEL_ANALYTICS=true`
 
 ## Quality checks
 

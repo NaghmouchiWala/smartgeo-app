@@ -376,4 +376,4 @@ Observed expected behavior:
 - Books produces qualitative commerce snippet recommendations without fake ROI.
 - A 40-recommendation DOM sample on Books confirmed true missing meta descriptions and no numeric uplift without GSC.
 
-For the QA protocol, see `docs/qa-validation.md`.
+For the internal QA protocol, see `docs/internal/qa-validation.md`.

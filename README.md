@@ -14,8 +14,7 @@ seo-optimizer/
 |- wordpress-companion/     WordPress companion plugin for supported write paths
 |- extension/               Browser collector for hard-to-crawl pages
 |- docker-compose.yml       Local MongoDB and Redis
-|- docker-compose.prod.yml  Infra-only Docker profile
-|- fly.toml                 Fly.io backend profile
+|- docker-compose.prod.yml  First-production VPS profile
 `- README.md
 ```
 
@@ -275,27 +274,32 @@ python -m pytest tests/test_business_context.py tests/test_actions_service.py te
 Supported deployment profiles are documented in:
 
 - `docs/deployment.md`
-- `docs/fly-backend-deployment.md`
+- `docs/prod-runbook.md`
+- `docs/prod-launch-checklist.md`
 - `docs/production-early-and-scale.md`
 
 Current practical shapes:
 
 - local: backend and frontend on host, MongoDB/Redis through Docker Compose
-- early production: frontend on Vercel, backend on Render/Fly/Railway/VM, managed MongoDB/Redis
-- Fly backend profile: backend container on Fly.io, frontend remains on Vercel
+- first production: frontend, backend and Redis in Docker Compose on a VPS behind Caddy
+- external managed services: Mongo Atlas, Azure/OpenAI, Google APIs, SMTP and Sentry
+- archived alternatives: older Fly/Vercel notes live under `docs/archive/`
 
-Production secrets must be configured through the hosting platform. Do not commit `.env.production` or real credentials.
+Production secrets are kept on the VPS and in external platform secret managers.
+Do not commit `.env`, `.env.production`, `.env.prod` or real credentials.
 
 ## Documentation Map
 
 - `docs/architecture.md`: system map and data flow
 - `docs/recommendation-engine.md`: current recommendation quality contract
-- `docs/qa-validation.md`: live QA protocol and recent validation baseline
 - `docs/deployment.md`: local, hosted and container deployment notes
-- `docs/fly-backend-deployment.md`: Fly.io backend profile
+- `docs/prod-runbook.md`: production deploy, smoke test and rollback commands
+- `docs/prod-launch-checklist.md`: launch readiness checklist
 - `docs/production-early-and-scale.md`: scale plan and operational maturity
 - `docs/data_retention.md`: data retention and storage guidance
 - `docs/NEXT_STEPS.md`: current follow-ups
+- `docs/internal/qa-validation.md`: internal QA protocol and historical QA baseline
+- `docs/archive/fly-backend-deployment.md`: archived Fly.io profile
 
 ## Source of Truth
 
