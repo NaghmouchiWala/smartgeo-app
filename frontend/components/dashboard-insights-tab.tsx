@@ -149,10 +149,10 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
           title: "Reconnect Google Search Console to restore live performance data",
           description:
             "SmartGEO can already analyze pages and generate actions, but search performance stays incomplete until Search Console is connected again.",
-          accent: "from-amber-500/15 via-background to-background",
-          border: "border-amber-200/70",
-          badgeClassName: "border-amber-300/60 bg-amber-50 text-amber-800",
-          iconClassName: "bg-amber-500/12 text-amber-700 ring-amber-200/70",
+          accent: "from-[var(--warn-bg)] via-[var(--s-card)] to-[var(--s-card)]",
+          border: "border-[var(--warn-line)]",
+          badgeClassName: "tone-warn",
+          iconClassName: "bg-[var(--warn-bg)] text-[var(--warn)] ring-[var(--warn-line)]",
           Icon: ShieldAlert,
           cta: "Review connection",
         }
@@ -161,10 +161,10 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
           title: "Connect Google Search Console to unlock real search performance",
           description:
             "Bring in impressions, clicks, CTR, and top-performing pages so this dashboard shows actual search visibility instead of placeholders.",
-          accent: "from-blue-600/12 via-background to-background",
-          border: "border-blue-200/70",
-          badgeClassName: "border-blue-300/60 bg-blue-50 text-blue-800",
-          iconClassName: "bg-blue-600/12 text-blue-700 ring-blue-200/70",
+          accent: "from-[var(--info-bg)] via-[var(--s-card)] to-[var(--s-card)]",
+          border: "border-[var(--info-line)]",
+          badgeClassName: "tone-info",
+          iconClassName: "bg-[var(--info-bg)] text-[var(--info)] ring-[var(--info-line)]",
           Icon: SearchCheck,
           cta: "Connect Search Console",
         }
@@ -174,7 +174,7 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
 
     return (
       <div className="space-y-6 p-6">
-        <Card className={`overflow-hidden ${gscStateTone.border} shadow-sm`}>
+        <Card className={`overflow-hidden ${gscStateTone.border}`}>
           <CardContent className="p-0">
             <div className={`grid gap-0 lg:grid-cols-[minmax(0,1.4fr)_320px] bg-gradient-to-br ${gscStateTone.accent}`}>
               <div className="space-y-6 p-8 lg:p-10">
@@ -203,7 +203,7 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
                   <Button
                     size="lg"
                     variant="outline"
-                    className="gap-2 border-border/70 bg-background/70"
+                    className="gap-2 border-hair-2 bg-[rgb(var(--c-body)/0.6)]"
                     onClick={() => window.open("https://search.google.com/search-console", "_blank", "noopener,noreferrer")}
                   >
                     Open Search Console
@@ -212,38 +212,38 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
                 </div>
 
                 <div className="grid gap-3 pt-2 sm:grid-cols-3">
-                  <div className="rounded-2xl border border-border/60 bg-background/80 p-4 shadow-sm">
+                  <div className="rounded-2xl border border-hair bg-[rgb(var(--c-body)/0.8)] p-4">
                     <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Audience reach</p>
                     <p className="mt-2 text-sm text-foreground">Import real impressions across your indexed pages.</p>
                   </div>
-                  <div className="rounded-2xl border border-border/60 bg-background/80 p-4 shadow-sm">
+                  <div className="rounded-2xl border border-hair bg-[rgb(var(--c-body)/0.8)] p-4">
                     <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Click opportunities</p>
                     <p className="mt-2 text-sm text-foreground">Find pages with visibility but weak CTR before traffic is lost.</p>
                   </div>
-                  <div className="rounded-2xl border border-border/60 bg-background/80 p-4 shadow-sm">
+                  <div className="rounded-2xl border border-hair bg-[rgb(var(--c-body)/0.8)] p-4">
                     <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Page-level insights</p>
                     <p className="mt-2 text-sm text-foreground">See which URLs actually win search clicks and momentum.</p>
                   </div>
                 </div>
               </div>
 
-              <div className="border-t border-border/60 bg-background/85 p-8 lg:border-l lg:border-t-0 lg:p-10">
-                <div className="rounded-3xl border border-border/60 bg-card p-6 shadow-sm">
+              <div className="border-t border-hair bg-[rgb(var(--c-body)/0.85)] p-8 lg:border-l lg:border-t-0 lg:p-10">
+                <div className="rounded-3xl border border-hair bg-[var(--s-card)] p-6">
                   <div className={`inline-flex h-14 w-14 items-center justify-center rounded-2xl ring-1 ${gscStateTone.iconClassName}`}>
                     <Icon className="h-7 w-7" />
                   </div>
                   <h3 className="mt-5 text-lg font-semibold text-foreground">What unlocks once connected</h3>
                   <ul className="mt-4 space-y-3 text-sm text-muted-foreground">
                     <li className="flex items-start gap-3">
-                      <BadgeCheck className="mt-0.5 h-4 w-4 text-emerald-600" />
+                      <BadgeCheck className="mt-0.5 h-4 w-4 text-ok" />
                       Weekly traffic trends based on real Google Search Console data
                     </li>
                     <li className="flex items-start gap-3">
-                      <BadgeCheck className="mt-0.5 h-4 w-4 text-emerald-600" />
+                      <BadgeCheck className="mt-0.5 h-4 w-4 text-ok" />
                       Top pages ranked by impressions, clicks, and click-through rate
                     </li>
                     <li className="flex items-start gap-3">
-                      <BadgeCheck className="mt-0.5 h-4 w-4 text-emerald-600" />
+                      <BadgeCheck className="mt-0.5 h-4 w-4 text-ok" />
                       CTR opportunities prioritized from actual search demand
                     </li>
                   </ul>
@@ -273,10 +273,10 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium">Audience Reach</CardTitle>
-                <Eye className="h-4 w-4 text-chart-1" />
+                <Eye className="h-4 w-4 text-chrome-dim" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{totalImpressions.toLocaleString()}</div>
+                <div className="text-3xl font-bold font-data tabular">{totalImpressions.toLocaleString()}</div>
                 <p className="mt-1 text-xs text-muted-foreground">Total times your pages appeared</p>
               </CardContent>
             </Card>
@@ -284,10 +284,10 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium">Visits from Search</CardTitle>
-                <MousePointerClick className="h-4 w-4 text-chart-2" />
+                <MousePointerClick className="h-4 w-4 text-chrome-dim" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{totalClicks.toLocaleString()}</div>
+                <div className="text-3xl font-bold font-data tabular">{totalClicks.toLocaleString()}</div>
                 <p className="mt-1 text-xs text-muted-foreground">Estimated clicks from search</p>
               </CardContent>
             </Card>
@@ -295,10 +295,10 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium">Click Rate</CardTitle>
-                <TrendingUp className="h-4 w-4 text-chart-3" />
+                <TrendingUp className="h-4 w-4 text-chrome-dim" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{avgCtr}%</div>
+                <div className="text-3xl font-bold font-data tabular">{avgCtr}%</div>
                 <p className="mt-1 text-xs text-muted-foreground">How often impressions become visits</p>
               </CardContent>
             </Card>
@@ -306,10 +306,10 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium">Average Rank</CardTitle>
-                <Target className="h-4 w-4 text-chart-4" />
+                <Target className="h-4 w-4 text-chrome-dim" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{avgPosition}</div>
+                <div className="text-3xl font-bold font-data tabular">{avgPosition}</div>
                 <p className="mt-1 text-xs text-muted-foreground">Average position in search results</p>
               </CardContent>
             </Card>
@@ -335,14 +335,14 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
                       <stop offset="95%" stopColor="var(--chart-1)" stopOpacity={0} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
+                  <CartesianGrid strokeDasharray="3 3" className="stroke-[rgb(var(--c-fg)/0.07)]" />
                   <XAxis dataKey="week" tick={{ fontSize: 12 }} />
                   <YAxis tick={{ fontSize: 12 }} allowDecimals={false} />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: "var(--background)",
-                      borderColor: "var(--border)",
-                      borderRadius: "8px",
+                      backgroundColor: "var(--s-raised-hi)",
+                      borderColor: "var(--hair-2)",
+                      borderRadius: "var(--r-2)",
                       fontSize: "12px",
                     }}
                     labelStyle={{ fontWeight: 600 }}
@@ -366,20 +366,20 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
             ) : (
               <ResponsiveContainer width="100%" height={280}>
                 <BarChart data={topPages} layout="vertical" margin={{ left: 5, right: 20 }}>
-                  <CartesianGrid strokeDasharray="3 3" className="stroke-border" />
+                  <CartesianGrid strokeDasharray="3 3" className="stroke-[rgb(var(--c-fg)/0.07)]" />
                   <XAxis type="number" tick={{ fontSize: 11 }} allowDecimals={false} />
                   <YAxis type="category" dataKey="shortUrl" width={120} tick={{ fontSize: 11 }} />
                   <Tooltip
                     contentStyle={{
-                      backgroundColor: "var(--background)",
-                      borderColor: "var(--border)",
-                      borderRadius: "8px",
+                      backgroundColor: "var(--s-raised-hi)",
+                      borderColor: "var(--hair-2)",
+                      borderRadius: "var(--r-2)",
                       fontSize: "12px",
                     }}
                   />
                   <Legend />
                   <Bar dataKey="clicks" fill="var(--chart-1)" name="Clicks" radius={[0, 4, 4, 0]} />
-                  <Bar dataKey="impressions" fill="var(--chart-3)" name="Impressions" radius={[0, 4, 4, 0]} />
+                  <Bar dataKey="impressions" fill="var(--chart-2)" name="Impressions" radius={[0, 4, 4, 0]} />
                 </BarChart>
               </ResponsiveContainer>
             )}
@@ -400,14 +400,14 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
               ))}
             </div>
           ) : opportunities.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+            <div className="rounded-lg border border-dashed border-hair-2 bg-[var(--s-sunken)] p-8 text-center text-sm text-muted-foreground">
               No click opportunities found yet. Sync Search Console data to discover opportunities.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b border-border text-xs font-medium uppercase text-muted-foreground">
+                  <tr className="th-label border-b border-hair-2">
                     <th className="px-2 py-3 text-left">URL</th>
                     <th className="px-2 py-3 text-center">Impressions</th>
                     <th className="px-2 py-3 text-center">Clicks</th>
@@ -419,22 +419,22 @@ export function DashboardInsightsTab({ projectId }: { projectId: string }) {
                   {opportunities.map((page) => {
                     const ctrNum = Number(page.current_ctr || 0)
                     return (
-                      <tr key={`${page.url}-${page.current_ctr}`} className="border-b border-border transition-colors hover:bg-muted/30">
-                        <td className="max-w-xs truncate px-2 py-3 font-mono text-xs text-muted-foreground" title={page.url}>
+                      <tr key={`${page.url}-${page.current_ctr}`} className="border-b border-hair transition-colors duration-[240ms] ease-[var(--e-out-quart)] hover:bg-[rgb(var(--c-fg)/0.03)]">
+                        <td className="max-w-xs truncate px-2 py-3 font-data text-xs text-ink-3" title={page.url}>
                           {String(page.url || "").replace(/^https?:\/\//, "")}
                         </td>
-                        <td className="px-2 py-3 text-center font-semibold">{Number(page.impressions || 0).toLocaleString()}</td>
-                        <td className="px-2 py-3 text-center">{Number(page.current_clicks || 0).toLocaleString()}</td>
-                        <td className="px-2 py-3 text-center font-semibold">{ctrNum.toFixed(1)}%</td>
+                        <td className="px-2 py-3 text-center font-semibold tabular">{Number(page.impressions || 0).toLocaleString()}</td>
+                        <td className="px-2 py-3 text-center tabular">{Number(page.current_clicks || 0).toLocaleString()}</td>
+                        <td className="px-2 py-3 text-center font-semibold tabular">{ctrNum.toFixed(1)}%</td>
                         <td className="px-2 py-3 text-center">
                           <Badge
                             variant="outline"
                             className={`text-xs ${
                               ctrNum < 3
-                                ? "border-red-300 bg-red-50 text-red-700"
+                                ? "tone-bad"
                                 : ctrNum < 6
-                                  ? "border-amber-300 bg-amber-50 text-amber-700"
-                                  : "border-green-300 bg-green-50 text-green-700"
+                                  ? "tone-warn"
+                                  : "tone-ok"
                             }`}
                           >
                             {ctrNum < 3 ? "High" : ctrNum < 6 ? "Medium" : "Low"}

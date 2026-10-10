@@ -145,33 +145,33 @@ export function VerifyEmailPageContent({ locale }: VerifyEmailPageContentProps) 
   }
 
   return (
-    <div className="min-h-screen bg-linear-to-br from-primary/5 via-background to-accent/5 flex items-center justify-center px-4 py-12">
+    <div className="min-h-screen bg-[rgb(var(--c-body))] bg-[radial-gradient(120%_80%_at_50%_-12%,rgb(var(--c-chrome)/0.07),transparent_62%)] flex items-center justify-center px-4 py-12">
       <HtmlLang lang={locale} />
       <div className="w-full max-w-md">
-        <div className="flex items-center justify-center mb-8">
-          <Link href={getLocalizedPath(locale, "/")} className="flex items-center gap-2">
+        <div className="flex items-center justify-center mb-10">
+          <Link href={getLocalizedPath(locale, "/")} className="flex items-center gap-2 rounded-[var(--r-2)]">
             <BrandLogo iconClassName="h-12 w-[170px]" />
           </Link>
         </div>
 
-        <Card className="border-border/50 shadow-lg">
-          <CardHeader className="space-y-2">
+        <Card className="rounded-[var(--r-4)] border-[var(--hair)] bg-[rgb(var(--c-card)/0.72)] py-8 shadow-[0_32px_90px_-44px_rgb(0_0_0/0.95)] backdrop-blur-[14px]">
+          <CardHeader className="space-y-2 px-6 sm:px-8">
             <CardTitle className="text-2xl font-bold">{copy.title}</CardTitle>
             <CardDescription>{copy.subtitle}</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-6">
+          <CardContent className="space-y-6 px-6 sm:px-8">
             {error ? (
-              <div className="p-3 bg-destructive/10 text-destructive border border-destructive/20 rounded-lg text-sm">{error}</div>
+              <div className="p-3 bg-[var(--bad-bg)] text-[var(--bad)] border border-[var(--bad-line)] rounded-[var(--r-2)] text-sm">{error}</div>
             ) : null}
             {success ? (
-              <div className="rounded-lg border border-accent/20 bg-accent/10 p-4 text-sm text-foreground">
+              <div className="rounded-[var(--r-2)] border border-[var(--ok-line)] bg-[var(--ok-bg)] p-4 text-sm text-[var(--ink-1)]">
                 <p className="font-semibold">{copy.successTitle}</p>
-                <p className="text-muted-foreground">{copy.successSubtitle}</p>
+                <p className="text-[var(--ink-3)]">{copy.successSubtitle}</p>
               </div>
             ) : null}
 
             <div className="space-y-2">
-              <Label>{copy.codeLabel}</Label>
+              <Label className="text-[var(--ink-2)]">{copy.codeLabel}</Label>
               <div className="flex gap-2" onPaste={handlePaste}>
                 {digits.map((digit, index) => (
                   <Input
@@ -184,7 +184,7 @@ export function VerifyEmailPageContent({ locale }: VerifyEmailPageContentProps) 
                     value={digit}
                     onChange={(event) => handleDigitChange(index, event.target.value)}
                     onKeyDown={(event) => handleKeyDown(index, event)}
-                    className="h-12 text-center text-lg font-semibold"
+                    className="h-12 text-center text-lg font-semibold font-data tabular"
                   />
                 ))}
               </div>
@@ -192,7 +192,7 @@ export function VerifyEmailPageContent({ locale }: VerifyEmailPageContentProps) 
 
             <Button
               type="button"
-              className="w-full h-11 font-semibold text-base"
+              className="btn-solid w-full h-11 rounded-full font-semibold text-base"
               onClick={() => {
                 if (code.length !== CODE_LENGTH) {
                   setError(copy.errors.missingCode)
@@ -206,13 +206,13 @@ export function VerifyEmailPageContent({ locale }: VerifyEmailPageContentProps) 
             </Button>
 
             <div className="space-y-3 text-center">
-              <Button type="button" variant="ghost" onClick={handleResend} disabled={isResending || cooldown > 0}>
+              <Button type="button" variant="ghost" onClick={handleResend} disabled={isResending || cooldown > 0} className="text-[var(--ink-2)] hover:text-[var(--ink-1)]">
                 {isResending ? copy.resendLoading : copy.resendIdle}
               </Button>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-xs text-[var(--ink-3)]">
                 {cooldown > 0 ? copy.resendCooldown.replace("{seconds}", String(cooldown)) : "\u00a0"}
               </p>
-              <Button type="button" variant="link" onClick={handleUseDifferentEmail} className="h-auto p-0">
+              <Button type="button" variant="link" onClick={handleUseDifferentEmail} className="h-auto p-0 text-[var(--chrome)]">
                 {copy.changeEmail}
               </Button>
             </div>

@@ -27,13 +27,13 @@ export function AppEmptyState({
   actionVariant?: "default" | "outline" | "secondary" | "destructive" | "ghost" | "link"
 }) {
   return (
-    <Empty className="gap-4 border border-border/60 bg-muted/20">
+    <Empty className="gap-4 border border-hair bg-[rgb(var(--c-fg)/0.02)]">
       <EmptyHeader>
-        <EmptyMedia variant="icon">
+        <EmptyMedia variant="icon" className="rounded-full border-hair bg-[rgb(var(--c-fg)/0.05)] text-[var(--ink-3)]">
           <Icon className="h-5 w-5" />
         </EmptyMedia>
-        <EmptyTitle>{title}</EmptyTitle>
-        <EmptyDescription>{description}</EmptyDescription>
+        <EmptyTitle className="text-[var(--ink-1)]">{title}</EmptyTitle>
+        <EmptyDescription className="text-[var(--ink-3)]">{description}</EmptyDescription>
       </EmptyHeader>
       {actionLabel && onAction ? (
         <EmptyContent>

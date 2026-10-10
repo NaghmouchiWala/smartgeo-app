@@ -72,10 +72,10 @@ function confidenceLabel(value?: string) {
 }
 
 function confidenceColor(value?: string) {
-  if (value === "AUTO_PUBLISH_ELIGIBLE") return "border-emerald-200 bg-emerald-50 text-emerald-700"
-  if (value === "AUTO_DRAFT") return "border-blue-200 bg-blue-50 text-blue-700"
-  if (value === "DIAGNOSTIC") return "border-slate-200 bg-slate-50 text-slate-700"
-  return "border-amber-200 bg-amber-50 text-amber-700"
+  if (value === "AUTO_PUBLISH_ELIGIBLE") return "tone-ok"
+  if (value === "AUTO_DRAFT") return "tone-info"
+  if (value === "DIAGNOSTIC") return "tone-neutral"
+  return "tone-warn"
 }
 
 function isTechnicalCustomerLabel(value?: string | null) {
@@ -121,15 +121,15 @@ function groupDisplayLabel(group: PrioritizedActionGroup) {
 }
 
 function riskColor(value?: string) {
-  if (value === "high") return "border-red-200 bg-red-50 text-red-700"
-  if (value === "medium") return "border-amber-200 bg-amber-50 text-amber-700"
-  return "border-emerald-200 bg-emerald-50 text-emerald-700"
+  if (value === "high") return "tone-bad"
+  if (value === "medium") return "tone-warn"
+  return "tone-ok"
 }
 
 function priorityColor(score: number) {
-  if (score >= 85) return "bg-red-500/15 text-red-700 border-red-200"
-  if (score >= 65) return "bg-amber-500/15 text-amber-700 border-amber-200"
-  return "bg-blue-500/10 text-blue-700 border-blue-200"
+  if (score >= 85) return "tone-bad"
+  if (score >= 65) return "tone-warn"
+  return "tone-info"
 }
 
 function customerValueSummary(action: DashboardAction, actionLabel: string) {
@@ -206,7 +206,7 @@ function nonReviewableGroupSummary(readinessFilter: ReadinessFilter, count: numb
       label: "WordPress setup",
       title: `${count} item${count !== 1 ? "s" : ""} need WordPress setup`,
       detail: "These recommendations need a page match, media match, or supported WordPress target before they can move to Publish.",
-      tone: "border-amber-200 bg-amber-50 text-amber-800",
+      tone: "tone-warn",
     }
   }
   if (readinessFilter === "SAFETY_CHECKS") {
@@ -214,14 +214,14 @@ function nonReviewableGroupSummary(readinessFilter: ReadinessFilter, count: numb
       label: "Safety hold",
       title: `${count} item${count !== 1 ? "s" : ""} need safer evidence`,
       detail: "These recommendations should not be approved until the evidence or draft is safer.",
-      tone: "border-red-200 bg-red-50 text-red-700",
+      tone: "tone-bad",
     }
   }
   return {
     label: "Manual task",
     title: `${count} item${count !== 1 ? "s" : ""} need manual work`,
     detail: "These recommendations are useful, but they are not part of the automated Publish workflow yet.",
-    tone: "border-slate-200 bg-slate-50 text-slate-700",
+    tone: "tone-neutral",
   }
 }
 
@@ -485,8 +485,8 @@ export function DashboardActionsTab({
   if (error) {
     return (
       <div className="p-6">
-        <div className="rounded-lg border border-destructive/20 bg-destructive/10 p-8">
-          <p className="font-medium text-destructive">Error: {error}</p>
+        <div className="rounded-lg border border-[var(--bad-line)] bg-[var(--bad-bg)] p-8">
+          <p className="font-medium text-[var(--bad)]">Error: {error}</p>
         </div>
       </div>
     )
@@ -522,7 +522,7 @@ export function DashboardActionsTab({
         </div>
       </Tabs>
 
-      <div className="rounded-lg border border-border bg-background p-3">
+      <div className="rounded-lg border border-hair bg-card p-3">
         <div className="mb-3 flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-sm font-medium text-foreground">Work queue</p>
@@ -538,10 +538,10 @@ export function DashboardActionsTab({
               type="button"
               aria-pressed={readinessFilter === tab.value}
               onClick={() => setReadinessFilter(tab.value)}
-              className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors duration-[240ms] ease-[var(--e-out-quart)] ${
                 readinessFilter === tab.value
                   ? "border-primary bg-primary text-primary-foreground"
-                  : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground"
+                  : "border-hair-2 bg-[var(--s-raised)] text-muted-foreground hover:bg-[var(--s-raised-hi)] hover:text-foreground"
               }`}
               title={tab.description}
             >
@@ -606,7 +606,7 @@ export function DashboardActionsTab({
       </div>
 
       {statusFilter === "APPROVED" ? (
-        <div className="rounded-lg border border-blue-200 bg-blue-50/40 px-4 py-3 text-xs text-muted-foreground">
+        <div className="rounded-lg border border-[var(--info-line)] bg-[var(--info-bg)] px-4 py-3 text-xs text-ink-2">
           Approved means you accepted the recommendation. Use
           {" "}
           <span className="font-medium text-foreground">Publish</span>
@@ -646,7 +646,7 @@ export function DashboardActionsTab({
         </CardHeader>
         <CardContent>
           {viewMode === "grouped" && groupedActions.some((group) => group.items_truncated) ? (
-            <div className="mb-4 rounded-lg border border-blue-200 bg-blue-50/50 px-4 py-3 text-xs text-blue-900">
+            <div className="mb-4 rounded-lg border border-[var(--info-line)] bg-[var(--info-bg)] px-4 py-3 text-xs text-ink-2">
               Grouped view shows the top{" "}
               <span className="font-data tabular-nums">{GROUPED_ITEMS_PER_GROUP}</span>{" "}
               recommendations inside large groups. Switch to list view or refine filters to check every item.
@@ -715,9 +715,9 @@ export function DashboardActionsTab({
                 }
 
                 return (
-                  <div key={type} className="rounded-lg border border-border overflow-hidden">
+                  <div key={type} className="rounded-lg border border-hair overflow-hidden">
                     {/* Group header */}
-                    <div className="flex flex-col gap-3 bg-muted/30 px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                    <div className="flex flex-col gap-3 bg-fg-subtle px-4 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                       <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3">
                           <Badge variant="outline" className="text-xs font-medium">
                             {groupDisplayLabel(group)}
@@ -741,7 +741,7 @@ export function DashboardActionsTab({
                             <Button
                               variant="outline"
                               size="sm"
-                              className="h-7 gap-1 text-xs text-green-700 border-green-200 hover:bg-green-50 dark:text-green-400 dark:border-green-800 dark:hover:bg-green-950"
+                              className="h-7 gap-1 text-xs text-[var(--ok)] border-[var(--ok-line)] hover:border-[var(--ok-line)] hover:bg-[var(--ok-bg)] hover:text-[var(--ok)]"
                               disabled={isProcessing || !canApproveGroup}
                               onClick={() => requestBatchApproveGroup(group)}
                               title={
@@ -763,7 +763,7 @@ export function DashboardActionsTab({
                               <Button
                                 variant="outline"
                                 size="sm"
-                                className="h-7 gap-1 text-xs text-red-700 border-red-200 hover:bg-red-50 dark:text-red-400 dark:border-red-800 dark:hover:bg-red-950"
+                                className="h-7 gap-1 text-xs text-[var(--bad)] border-[var(--bad-line)] hover:border-[var(--bad-line)] hover:bg-[var(--bad-bg)] hover:text-[var(--bad)]"
                                 disabled={isProcessing || !canApproveGroup}
                                 onClick={() => requestBatchRejectGroup(group)}
                                 title={
@@ -785,7 +785,7 @@ export function DashboardActionsTab({
                               {proposedInGroup} to review
                               {notReviewableInGroup > 0 ? ` - ${notReviewableInGroup} not Publish-ready` : ""}
                             </span>
-                            <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-blue-700">
+                            <span className="tone-info rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide">
                               Open Needs review to approve
                             </span>
                           </div>
@@ -802,7 +802,7 @@ export function DashboardActionsTab({
                             </span>
                           </div>
                         ) : (
-                          <span className="rounded-full border border-border/70 bg-background/80 px-2.5 py-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                          <span className="tone-neutral rounded-full border px-2.5 py-1 text-[11px] font-medium uppercase tracking-wide">
                             No items pending review
                           </span>
                         )}
@@ -810,9 +810,9 @@ export function DashboardActionsTab({
                     </div>
 
                     {manualReviewSummary ? (
-                      <div className="border-t border-border bg-amber-50/40 px-4 py-3 text-xs text-amber-900">
-                        <p className="font-medium text-amber-950">{manualReviewSummary.title}</p>
-                        <p className="mt-1 text-amber-800">{manualReviewSummary.detail}</p>
+                      <div className="border-t border-hair bg-[var(--warn-bg)] px-4 py-3 text-xs text-ink-2">
+                        <p className="font-medium text-[var(--warn)]">{manualReviewSummary.title}</p>
+                        <p className="mt-1 text-ink-2">{manualReviewSummary.detail}</p>
                       </div>
                     ) : null}
 
@@ -827,7 +827,7 @@ export function DashboardActionsTab({
                     {hasMore && (
                       <button
                         onClick={toggleExpand}
-                        className="flex w-full items-center justify-center gap-2 border-t border-border bg-muted/20 px-4 py-2.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
+                        className="flex w-full items-center justify-center gap-2 border-t border-hair bg-fg-faint px-4 py-2.5 text-sm font-medium text-muted-foreground transition-colors duration-[240ms] ease-[var(--e-out-quart)] hover:bg-[rgb(var(--c-fg)/0.06)] hover:text-foreground"
                       >
                         {isExpanded ? (
                           <>
@@ -947,8 +947,8 @@ function ActionRow({
   return (
     <button
       onClick={() => onActionClick?.(action)}
-      className={`flex w-full items-start gap-3 text-left transition-all hover:bg-muted/50 sm:items-center sm:gap-4 ${
-        compact ? "px-4 py-3" : "rounded-lg border border-border p-4 hover:border-border/80"
+      className={`flex w-full items-start gap-3 text-left transition-all duration-[240ms] ease-[var(--e-out-quart)] hover:bg-[rgb(var(--c-fg)/0.04)] sm:items-center sm:gap-4 ${
+        compact ? "px-4 py-3" : "rounded-lg border border-hair p-4 hover:border-[var(--hair-2)]"
       }`}
     >
       <div
@@ -975,7 +975,7 @@ function ActionRow({
             </Badge>
           ) : null}
           {action.needs_reaudit ? (
-            <Badge variant="secondary" className="shrink-0 text-[10px] uppercase tracking-wide border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+            <Badge variant="secondary" className="shrink-0 text-[10px] uppercase tracking-wide tone-warn">
               Re-audit
             </Badge>
           ) : null}
@@ -1004,7 +1004,7 @@ function ActionRow({
           ) : null}
         </div>
         <p className="mb-0.5 line-clamp-1 text-sm font-semibold text-foreground">{actionLabel}</p>
-        <p className="break-all font-mono text-xs text-muted-foreground sm:truncate sm:text-sm">{action.url.replace(/^https?:\/\//, "")}</p>
+        <p className="break-all font-data text-xs text-muted-foreground sm:truncate sm:text-sm">{action.url.replace(/^https?:\/\//, "")}</p>
         {supportingReason ? (
           <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">
             {supportingReason}
@@ -1012,11 +1012,11 @@ function ActionRow({
         ) : null}
         <div className="mt-2 flex flex-wrap gap-2 text-[11px] text-muted-foreground">
           {hasGscMetrics ? (
-            <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-700">
+            <span className="rounded-full bg-[var(--ok-bg)] px-2 py-0.5 font-medium text-[var(--ok)]">
               Search Console baseline available
             </span>
           ) : searchConsoleMessage ? (
-            <span className="rounded-full bg-blue-50 px-2 py-0.5 font-medium text-blue-700">
+            <span className="rounded-full bg-[var(--info-bg)] px-2 py-0.5 font-medium text-[var(--info)]">
               {searchConsoleMessage}
             </span>
           ) : null}

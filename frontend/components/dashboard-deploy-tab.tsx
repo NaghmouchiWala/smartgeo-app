@@ -36,18 +36,18 @@ import {
 const PAGE_SIZE = 50
 
 const PLATFORM_META: Record<string, { label: string; icon: typeof ShoppingBag; color: string }> = {
-  wordpress: { label: "WordPress", icon: Globe, color: "bg-blue-600" },
-  shopify: { label: "Shopify", icon: ShoppingBag, color: "bg-green-600" },
-  woocommerce: { label: "WooCommerce", icon: Store, color: "bg-purple-600" },
-  prestashop: { label: "PrestaShop", icon: Package, color: "bg-blue-600" },
-  magento: { label: "Magento", icon: Layers, color: "bg-orange-600" },
+  wordpress: { label: "WordPress", icon: Globe, color: "bg-[rgb(var(--c-fg)/0.06)] border border-hair" },
+  shopify: { label: "Shopify", icon: ShoppingBag, color: "bg-[rgb(var(--c-fg)/0.06)] border border-hair" },
+  woocommerce: { label: "WooCommerce", icon: Store, color: "bg-[rgb(var(--c-fg)/0.06)] border border-hair" },
+  prestashop: { label: "PrestaShop", icon: Package, color: "bg-[rgb(var(--c-fg)/0.06)] border border-hair" },
+  magento: { label: "Magento", icon: Layers, color: "bg-[rgb(var(--c-fg)/0.06)] border border-hair" },
 }
 
 const MANUAL_PLATFORMS = [
-  { id: "shopify", label: "Shopify", icon: ShoppingBag, color: "bg-green-600" },
-  { id: "woocommerce", label: "WooCommerce", icon: Store, color: "bg-purple-600" },
-  { id: "prestashop", label: "PrestaShop", icon: Package, color: "bg-blue-600" },
-  { id: "magento", label: "Magento", icon: Layers, color: "bg-orange-600" },
+  { id: "shopify", label: "Shopify", icon: ShoppingBag, color: "bg-[rgb(var(--c-fg)/0.06)] border border-hair" },
+  { id: "woocommerce", label: "WooCommerce", icon: Store, color: "bg-[rgb(var(--c-fg)/0.06)] border border-hair" },
+  { id: "prestashop", label: "PrestaShop", icon: Package, color: "bg-[rgb(var(--c-fg)/0.06)] border border-hair" },
+  { id: "magento", label: "Magento", icon: Layers, color: "bg-[rgb(var(--c-fg)/0.06)] border border-hair" },
 ]
 
 const POTENTIALLY_DEPLOYABLE_ACTION_TYPES = new Set([
@@ -365,8 +365,8 @@ export function DashboardDeployTab({
   if (error) {
     return (
       <div className="p-6">
-        <div className="rounded-lg border border-destructive/20 bg-destructive/10 p-8">
-          <p className="font-medium text-destructive">Error: {error}</p>
+        <div className="rounded-[var(--r-3)] border border-[var(--bad-line)] bg-[var(--bad-bg)] p-8">
+          <p className="font-medium text-bad">Error: {error}</p>
         </div>
       </div>
     )
@@ -387,10 +387,10 @@ export function DashboardDeployTab({
               </CardContent>
             </Card>
           ) : isCmsConnected ? (
-            <Card className="border-green-200 dark:border-green-900">
+            <Card className="dash-card border-[var(--ok-line)]">
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
-                  <Plug className="h-4 w-4 text-green-600" />
+                  <Plug className="h-4 w-4 text-ok" />
                   CMS connected
                 </CardTitle>
               </CardHeader>
@@ -400,7 +400,7 @@ export function DashboardDeployTab({
                     const meta = PLATFORM_META[cmsStatus?.cms_type ?? ""] ?? PLATFORM_META.wordpress
                     const Icon = meta.icon
                     return (
-                      <div className={`flex h-12 w-12 items-center justify-center rounded-lg text-white ${meta.color}`}>
+                      <div className={`flex h-12 w-12 items-center justify-center rounded-[var(--r-2)] text-ink-1 ${meta.color}`}>
                         <Icon className="h-6 w-6" />
                       </div>
                     )
@@ -421,17 +421,17 @@ export function DashboardDeployTab({
                       </p>
                     )}
                   </div>
-                  <Badge variant="outline" className="border-green-200 text-green-600 sm:ml-auto">
+                  <Badge variant="outline" className="tone-ok sm:ml-auto">
                     Connected
                   </Badge>
                 </div>
               </CardContent>
             </Card>
           ) : (
-            <Card className="border-amber-200 dark:border-amber-900">
+            <Card className="dash-card border-[var(--warn-line)]">
               <CardHeader className="pb-3">
                 <CardTitle className="flex items-center gap-2 text-base">
-                  <AlertCircle className="h-4 w-4 text-amber-500" />
+                  <AlertCircle className="h-4 w-4 text-warn" />
                   No CMS connected
                 </CardTitle>
                 <CardDescription>
@@ -448,14 +448,14 @@ export function DashboardDeployTab({
                       <button
                         key={platform.id}
                         onClick={() => setSelectedPlatform(platform.id)}
-                        className={`flex flex-col items-center gap-2.5 rounded-lg border-2 p-4 transition-all ${
+                        className={`flex flex-col items-center gap-2.5 rounded-[var(--r-3)] border-2 p-4 transition-all duration-[240ms] ease-[var(--e-out-quart)] ${
                           isSelected
-                            ? "border-primary bg-primary/5"
-                            : "border-border hover:border-border/80 hover:bg-muted/50"
+                            ? "border-chrome bg-[rgb(var(--c-chrome)/0.08)] text-ink-1"
+                            : "border-hair text-ink-2 hover:border-hair-3 hover:bg-[rgb(var(--c-fg)/0.04)]"
                         }`}
                       >
                         <div
-                          className={`flex h-10 w-10 items-center justify-center rounded-lg text-sm font-bold text-white ${platform.color}`}
+                          className={`flex h-10 w-10 items-center justify-center rounded-[var(--r-2)] text-sm font-bold text-ink-1 ${platform.color}`}
                         >
                           <Icon className="h-5 w-5" />
                         </div>
@@ -507,17 +507,17 @@ export function DashboardDeployTab({
               ) : (
                 <div className="space-y-4">
                   {approvedActions.some((action) => action.type === "ADD_FAQ_SCHEMA") && !faqCompanionReady && (
-                    <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                    <div className="tone-warn rounded-[var(--r-2)] border p-3 text-sm">
                       FAQ actions are approved, but they still need manual publishing until a compatible SmartGEO Companion is installed.
                     </div>
                   )}
                   {/* Meta description plugin notice */}
                   {isCmsConnected && manualOnlyActions.some((a) => a.type === "UPDATE_META_DESCRIPTION" && a.cms_resource_type === "product") && (
-                    <div className="flex gap-2.5 rounded-md border border-blue-200 bg-blue-50 p-3 text-xs text-blue-800 dark:border-blue-900 dark:bg-blue-950/30 dark:text-blue-200">
-                      <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
+                    <div className="tone-info flex gap-2.5 rounded-[var(--r-2)] border p-3 text-xs">
+                      <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--info)]" />
                       <div>
                         <p className="font-medium">Meta description publishing depends on page type</p>
-                        <p className="mt-0.5 text-blue-700 dark:text-blue-300">
+                        <p className="mt-0.5 text-ink-2">
                           Some WooCommerce product descriptions need a confirmed SEO field before SmartGEO can publish them safely.
                           SmartGEO Companion can unlock that safer path on supported WordPress SEO setups.
                         </p>
@@ -545,8 +545,10 @@ export function DashboardDeployTab({
                       const safeClicks = typeof rawClicks === "number" && Number.isFinite(rawClicks) ? rawClicks : null
 
                       return (
-                        <div key={action.id} className={`flex items-center gap-4 rounded-lg border p-3 transition-colors ${
-                          selectedIds.has(action.id) ? "border-border bg-background" : "border-border/50 bg-muted/30 opacity-60"
+                        <div key={action.id} className={`flex items-center gap-4 rounded-[var(--r-2)] border p-3 transition-colors duration-[240ms] ease-[var(--e-out-quart)] ${
+                          selectedIds.has(action.id)
+                            ? "border-[rgb(var(--c-chrome)/0.28)] bg-[rgb(var(--c-chrome)/0.06)]"
+                            : "border-hair bg-[var(--s-sunken)] opacity-75"
                         }`}>
                           <Checkbox
                             id={`action-${action.id}`}
@@ -567,19 +569,19 @@ export function DashboardDeployTab({
                               {action.write_policy?.applies_to_visible_content ? <VisibleContentBadge /> : null}
                               <RecommendationConfidenceBadge confidence={action.recommendation_confidence} />
                               {action.needs_reaudit ? (
-                                <Badge variant="secondary" className="text-xs border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+                                <Badge variant="secondary" className="text-xs tone-warn">
                                   Re-audit
                                 </Badge>
                               ) : null}
                               {(action.type === "UPDATE_META_DESCRIPTION"
                                 && (action.page_type === "product" || (!action.page_type && action.cms_resource_type === "product"))) && (
-                                <Badge variant="secondary" className="gap-1 text-xs text-blue-600 border-blue-200 bg-blue-50 dark:text-blue-300 dark:bg-blue-950/30">
+                                <Badge variant="secondary" className="gap-1 text-xs tone-info">
                                   <Info className="h-3 w-3" />
                                   Product SEO field
                                 </Badge>
                               )}
                             </div>
-                            <p className="truncate font-mono text-xs text-muted-foreground">
+                            <p className="truncate font-data text-xs text-muted-foreground">
                               {action.url.replace(/^https?:\/\//, "")}
                             </p>
                             {(action.problem_summary || action.value_summary) && (
@@ -630,7 +632,7 @@ export function DashboardDeployTab({
                   )}
 
                   {(scheduledActions.length > 0 || runningActions.length > 0) ? (
-                    <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-4 dark:border-blue-900 dark:bg-blue-950/20">
+                    <div className="rounded-[var(--r-3)] border border-[var(--info-line)] bg-[var(--info-bg)] p-4">
                       <p className="text-sm font-medium text-foreground">Already in progress</p>
                       <p className="mt-1 text-xs text-muted-foreground">
                         {scheduledActions.length} scheduled and {runningActions.length} running action{scheduledActions.length + runningActions.length !== 1 ? "s" : ""} are excluded until their executions finish.
@@ -639,7 +641,7 @@ export function DashboardDeployTab({
                   ) : null}
 
                   {blockedReauditActions.length > 0 ? (
-                    <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-4 dark:border-amber-900 dark:bg-amber-950/20">
+                    <div className="rounded-[var(--r-3)] border border-[var(--warn-line)] bg-[var(--warn-bg)] p-4">
                       <p className="text-sm font-medium text-foreground">Blocked by re-audit</p>
                       <p className="mt-1 text-xs text-muted-foreground">
                         {blockedReauditActions.length} approved action{blockedReauditActions.length !== 1 ? "s need" : " needs"} a fresh scan before publishing because a newer audit changed the page context.
@@ -648,7 +650,7 @@ export function DashboardDeployTab({
                   ) : null}
 
                   {blockedSafetyActions.length > 0 ? (
-                    <div className="rounded-lg border border-rose-200 bg-rose-50/40 p-4 dark:border-rose-900 dark:bg-rose-950/20">
+                    <div className="rounded-[var(--r-3)] border border-[var(--bad-line)] bg-[var(--bad-bg)] p-4">
                       <p className="text-sm font-medium text-foreground">Blocked by safety checks</p>
                       <p className="mt-1 text-xs text-muted-foreground">
                         {blockedSafetyActions.length} approved action{blockedSafetyActions.length !== 1 ? "s need" : " needs"} stronger page evidence or a safer change before publishing.
@@ -657,13 +659,13 @@ export function DashboardDeployTab({
                   ) : null}
 
                   {manualOnlyActions.length > 0 ? (
-                    <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-4 dark:border-amber-900 dark:bg-amber-950/20">
+                    <div className="rounded-[var(--r-3)] border border-[var(--warn-line)] bg-[var(--warn-bg)] p-4">
                       <p className="text-sm font-medium text-foreground">Approved changes that still need manual work</p>
                       <p className="mt-1 text-xs text-muted-foreground">
                         {manualOnlyActions.length} action{manualOnlyActions.length !== 1 ? "s" : ""} still need manual review or a supported CMS path before publishing.
                       </p>
                       {companionRecommended && (
-                        <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">
+                        <p className="mt-2 text-xs text-warn">
                           This site has SEO paths that are safer with SmartGEO Companion. Installing it enables more precise SEO-only publishing on supported WordPress setups.
                         </p>
                       )}
@@ -672,7 +674,7 @@ export function DashboardDeployTab({
                           action.type === "UPDATE_META_DESCRIPTION"
                           && (action.page_type === "product" || (!action.page_type && action.cms_resource_type === "product")),
                       ) && (
-                        <p className="mt-2 text-xs text-amber-800 dark:text-amber-300">
+                        <p className="mt-2 text-xs text-warn">
                           Product meta description updates stay manual until SmartGEO confirms the exact SEO field to update.
                         </p>
                       )}
@@ -702,8 +704,8 @@ export function DashboardDeployTab({
                 {isCmsConnected ? (
                   selectedIds.size > 0 ? (
                   <>
-                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30">
-                      <CheckCircle2 className="h-4 w-4 text-green-600" />
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--ok-line)] bg-[var(--ok-bg)]">
+                      <CheckCircle2 className="h-4 w-4 text-ok" />
                     </div>
                     <div>
                       <p className="text-sm font-medium text-foreground">Preview needed</p>
@@ -728,8 +730,8 @@ export function DashboardDeployTab({
                   )
                 ) : (
                   <>
-                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-900/30">
-                      <AlertCircle className="h-4 w-4 text-amber-600" />
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--warn-line)] bg-[var(--warn-bg)]">
+                      <AlertCircle className="h-4 w-4 text-warn" />
                     </div>
                     <div>
                       <p className="text-sm font-medium text-foreground">CMS connection required</p>
@@ -753,7 +755,7 @@ export function DashboardDeployTab({
               <CardContent>
                 <div className="space-y-2">
                   {actionsByType.map(([type, count]) => (
-                    <div key={type} className="flex items-center justify-between rounded-md border border-border px-3 py-2">
+                    <div key={type} className="flex items-center justify-between rounded-[var(--r-2)] border border-hair bg-fg-faint px-3 py-2">
                       <span className="text-sm text-foreground">{type}</span>
                       <Badge variant="secondary" className="font-data tabular-nums">
                         {count}

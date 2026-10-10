@@ -64,7 +64,7 @@ export function RollbackDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <Alert className="mt-4">
+        <Alert className="mt-4 tone-warn">
           <Undo2 className="h-4 w-4" />
           <AlertTitle>This updates the live site</AlertTitle>
           <AlertDescription>

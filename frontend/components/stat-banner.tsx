@@ -1,6 +1,7 @@
 "use client"
 
 import { TrendingUp } from "lucide-react"
+import { Reveal } from "@/components/reveal"
 import { getMarketingCopy } from "@/lib/marketing-copy"
 import type { MarketingLocale } from "@/lib/marketing-locale"
 
@@ -8,62 +9,49 @@ type StatBannerProps = {
   locale: MarketingLocale
 }
 
+/**
+ * Closing band of the hero.
+ *
+ * Deliberately not a floating card: it reuses the masthead's 7/5 split and the
+ * same `lg:pl-14` gutter, so the divider here lands on the exact vertical
+ * hairline the pipeline index hangs off above it.
+ */
 export function StatBanner({ locale }: StatBannerProps) {
   const copy = getMarketingCopy(locale)
   const countText = locale === "fr" ? "100 000+" : "100,000+"
 
   return (
-    <div className="relative py-4 overflow-hidden">
-      <div className="max-w-5xl mx-auto px-6 lg:px-8">
-        <div className="relative">
-          <div className="relative bg-linear-to-r from-primary via-primary/95 to-primary/90 rounded-2xl p-6 md:p-8 shadow-2xl border border-primary/20 overflow-hidden">
-            <div className="absolute inset-0 opacity-10">
-              <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,rgba(255,255,255,0.8),transparent_50%)]" />
-              <div className="absolute top-0 left-1/4 w-96 h-96 bg-white/20 rounded-full blur-3xl animate-pulse" />
-              <div className="absolute bottom-0 right-1/4 w-80 h-80 bg-white/10 rounded-full blur-3xl animate-pulse" style={{ animationDelay: "1s" }} />
+    <div className="relative z-10 mt-20 lg:mt-28">
+      <div className="mx-auto w-full max-w-7xl px-6 lg:px-8">
+        <Reveal className="grid grid-cols-1 gap-y-10 border-t border-hair pt-12 lg:grid-cols-12 lg:gap-x-16">
+          <div className="lg:col-span-7">
+            <span className="inline-flex h-10 w-10 items-center justify-center rounded-[var(--r-2)] border border-hair bg-[rgb(var(--c-chrome)/0.08)]">
+              <TrendingUp aria-hidden="true" className="h-[1.125rem] w-[1.125rem] text-chrome" strokeWidth={2} />
+            </span>
+
+            <div className="mt-7 text-[clamp(2.75rem,1.7rem+3.2vw,4.25rem)] leading-none font-semibold tracking-[-0.03em] tabular-nums text-ink-1">
+              {countText}
             </div>
 
-            <div className="relative flex flex-col gap-5 text-center md:grid md:grid-cols-[auto_minmax(0,1fr)_1px_minmax(0,1.2fr)] md:items-center md:gap-0 md:text-left">
-              <div className="shrink-0">
-                <div className="w-16 h-16 bg-white/20 backdrop-blur-sm rounded-2xl flex items-center justify-center border border-white/30 shadow-lg">
-                  <TrendingUp className="w-8 h-8 text-white" strokeWidth={2.5} />
-                </div>
-              </div>
-
-              <div className="min-w-0 md:pr-6">
-                <div className="inline-flex whitespace-nowrap font-bold text-white tracking-tight leading-none text-5xl md:text-[4rem] lg:text-[4.7rem] xl:text-7xl">
-                  <span
-                    className="inline-block animate-[pulse_3s_ease-in-out_infinite]"
-                    style={{ animationDelay: "0.5s" }}
-                  >
-                    {countText}
-                  </span>
-                </div>
-                <div className="whitespace-nowrap text-lg md:text-xl lg:text-2xl font-semibold text-white/95 tracking-wide mt-1 md:pl-3 lg:pl-2">
-                  {copy.statBanner.pagesOptimized}
-                </div>
-              </div>
-
-              <div className="hidden md:block shrink-0 self-stretch w-px bg-white/30" />
-
-              <div className="min-w-0 md:pl-6">
-                <div className="text-2xl md:text-[2.25rem] lg:text-[2.85rem] whitespace-nowrap font-bold text-white tracking-tight">
-                  {copy.statBanner.hoursPrefix}{" "}
-                  <span className="inline-block relative">
-                    <span className="relative z-10">{copy.statBanner.hoursHighlight}</span>
-                    <span className="absolute inset-0 bg-white/20 -skew-x-12 rounded" />
-                  </span>
-                  {copy.statBanner.hoursSuffix ? <>{" "}{copy.statBanner.hoursSuffix}</> : null}
-                </div>
-                <div className="text-sm md:text-base text-white/80 font-medium mt-1">
-                  {copy.statBanner.caption}
-                </div>
-              </div>
+            <div className="mt-4 text-[0.6875rem] font-semibold tracking-[0.2em] text-ink-3 uppercase">
+              {copy.statBanner.pagesOptimized}
             </div>
           </div>
 
-          <div className="absolute inset-0 bg-primary/20 blur-2xl -z-10 scale-95" />
-        </div>
+          <div className="flex flex-col justify-end border-t border-hair pt-10 lg:col-span-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-14">
+            <p className="text-[clamp(1.5rem,1.05rem+1.5vw,2.15rem)] leading-[1.15] font-semibold tracking-[-0.028em] text-ink-1">
+              {copy.statBanner.hoursPrefix}{" "}
+              <span className="underline decoration-[rgb(var(--c-chrome)/0.4)] decoration-2 underline-offset-[0.14em]">
+                {copy.statBanner.hoursHighlight}
+              </span>
+              {copy.statBanner.hoursSuffix ? <> {copy.statBanner.hoursSuffix}</> : null}
+            </p>
+
+            <div className="mt-4 text-[0.6875rem] font-semibold tracking-[0.2em] text-ink-3 uppercase">
+              {copy.statBanner.caption}
+            </div>
+          </div>
+        </Reveal>
       </div>
     </div>
   )

@@ -131,9 +131,9 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
       </CardHeader>
       <CardContent className="min-w-0">
         {error ? (
-          <div className="text-sm text-destructive p-4 bg-destructive/10 rounded-md">{error}</div>
+          <div className="tone-bad border p-4 rounded-md text-sm">{error}</div>
         ) : events.length === 0 ? (
-          <div className="text-sm text-muted-foreground text-center py-8">
+          <div className="text-sm text-ink-3 text-center py-8">
             No execution history found.
           </div>
         ) : (
@@ -162,13 +162,13 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
 
                 return (
                   <div key={event.id} className="relative flex items-start gap-3 md:items-center md:justify-normal md:gap-0 md:odd:flex-row-reverse group is-active">
-                    <div className={`flex items-center justify-center w-10 h-10 rounded-full border-4 border-background shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2 shadow-sm ${
-                      isApplied ? "bg-emerald-500 text-white" :
-                      isRolledBack ? "bg-amber-500 text-white" :
-                      isFailed ? "bg-destructive text-white" :
-                      isScheduled ? "bg-blue-500 text-white" :
-                      isCancelled ? "bg-muted-foreground text-white" :
-                      "bg-blue-500 text-white"
+                    <div className={`flex items-center justify-center w-10 h-10 rounded-full border-4 border-[var(--s-card)] shrink-0 md:order-1 md:group-odd:-translate-x-1/2 md:group-even:translate-x-1/2 shadow-sm ${
+                      isApplied ? "bg-[var(--ok)] text-[var(--chrome-ink)]" :
+                      isRolledBack ? "bg-[var(--warn)] text-[var(--chrome-ink)]" :
+                      isFailed ? "bg-[var(--bad)] text-[var(--chrome-ink)]" :
+                      isScheduled ? "bg-[var(--info)] text-[var(--chrome-ink)]" :
+                      isCancelled ? "bg-[var(--ink-3)] text-[var(--chrome-ink)]" :
+                      "bg-[var(--info)] text-[var(--chrome-ink)]"
                     }`}>
                       {isApplied ? <CheckCircle2 className="h-5 w-5" /> :
                        isRolledBack ? <Undo2 className="h-5 w-5" /> :
@@ -177,19 +177,22 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
                        <Clock className="h-5 w-5" />}
                     </div>
                     
-                    <div className="min-w-0 flex-1 rounded-lg border bg-card p-4 shadow-sm md:w-[calc(50%-2.5rem)] md:flex-none">
+                    <div className="min-w-0 flex-1 rounded-lg border border-hair bg-[var(--s-raised)] p-4 shadow-sm md:w-[calc(50%-2.5rem)] md:flex-none">
                       <div className="mb-1 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="text-xs text-muted-foreground font-medium">
+                        <div className="text-xs text-ink-3 font-medium">
                           {new Date(event.updated_at).toLocaleString()}
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
                           {event.reconcile_needed && (
-                            <Badge variant="secondary" className="gap-1 border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
+                            <Badge variant="secondary" className="gap-1 tone-warn">
                               <Wrench className="h-3 w-3" />
                               Reconcile
                             </Badge>
                           )}
-                          <Badge variant={isApplied ? "default" : isRolledBack ? "outline" : isFailed ? "destructive" : "secondary"}>
+                          <Badge
+                            variant={isApplied ? "default" : isRolledBack ? "outline" : isFailed ? "destructive" : "secondary"}
+                            className={isApplied ? "tone-ok" : isRolledBack ? "tone-warn" : isFailed ? "tone-bad" : "tone-neutral"}
+                          >
                             {formatExecutionStatus(event.status)}
                           </Badge>
                         </div>
@@ -216,32 +219,32 @@ export function ExecutionTimeline({ projectId, pageId, refreshTrigger = 0, onExe
                       )}
                       
                       {event.reconcile_needed && (
-                        <div className="text-xs text-amber-800 bg-amber-100 dark:text-amber-300 dark:bg-amber-950/30 p-2 rounded mt-2 flex items-start gap-1">
+                        <div className="tone-warn border text-xs p-2 rounded mt-2 flex items-start gap-1">
                           <Wrench className="h-3 w-3 shrink-0 mt-0.5" />
                           <span>Manual reconciliation needed. SmartGEO could not confirm the final CMS state for this execution.</span>
                         </div>
                       )}
 
                       {event.error_detail && (
-                        <div className="text-xs text-destructive bg-destructive/10 p-2 rounded mt-2 flex items-start gap-1">
+                        <div className="tone-bad border text-xs p-2 rounded mt-2 flex items-start gap-1">
                           <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
                           <span>{formatExecutionMessage(event.error_detail)}</span>
                         </div>
                       )}
 
                       {!event.error_detail && event.warning_detail && (
-                        <div className="text-xs text-amber-800 bg-amber-100 dark:text-amber-300 dark:bg-amber-950/30 p-2 rounded mt-2 flex items-start gap-1">
+                        <div className="tone-warn border text-xs p-2 rounded mt-2 flex items-start gap-1">
                           <AlertCircle className="h-3 w-3 shrink-0 mt-0.5" />
                           <span>{event.warning_detail}</span>
                         </div>
                       )}
 
                       {isRolledBack && (
-                        <div className="mt-3 rounded-md border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-200">
+                        <div className="tone-warn mt-3 rounded-md border p-3 text-xs">
                           <p className="font-medium">
                             {rollbackTitle}
                           </p>
-                          <p className="mt-1 text-amber-800 dark:text-amber-300">
+                          <p className="mt-1 text-ink-2">
                             {rollbackDescription}
                           </p>
                           {(canPublishAgain || canRemoveApproval) && (

@@ -65,5 +65,5 @@ The production posture should keep:
 
 ## Disclosure
 
-Please do not publicly disclose a vulnerability before Galylio has investigated
+Please do not publicly disclose a vulnerability before Epoxa has investigated
 and deployed a fix or mitigation.

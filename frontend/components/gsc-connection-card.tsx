@@ -213,7 +213,7 @@ export function GscConnectionCard({ projectId }: GscConnectionCardProps) {
   const getStatusBadge = () => {
     if (syncing) {
       return (
-        <Badge variant="outline" className="gap-1.5 border-blue-600/20 bg-blue-600/10 text-blue-600">
+        <Badge variant="outline" className="gap-1.5 tone-live">
           <Loader2 className="h-3 w-3 animate-spin" />
           Syncing
         </Badge>
@@ -222,40 +222,40 @@ export function GscConnectionCard({ projectId }: GscConnectionCardProps) {
     switch (status) {
       case "CONNECTED":
         return (
-          <Badge variant="outline" className="gap-1.5 border-green-600/20 bg-green-600/10 text-green-600">
+          <Badge variant="outline" className="gap-1.5 tone-ok">
             <CheckCircle2 className="h-3 w-3" />
             Connected
           </Badge>
         )
       case "ERROR":
         return (
-          <Badge variant="outline" className="gap-1.5 border-red-600/20 bg-red-600/10 text-red-600">
+          <Badge variant="outline" className="gap-1.5 tone-bad">
             <XCircle className="h-3 w-3" />
             Error
           </Badge>
         )
       case "REVOKED":
         return (
-          <Badge variant="outline" className="gap-1.5 border-amber-600/20 bg-amber-600/10 text-amber-600">
+          <Badge variant="outline" className="gap-1.5 tone-warn">
             <AlertCircle className="h-3 w-3" />
             Revoked
           </Badge>
         )
       case "EXPIRED":
         return (
-          <Badge variant="outline" className="gap-1.5 border-amber-600/20 bg-amber-600/10 text-amber-600">
+          <Badge variant="outline" className="gap-1.5 tone-warn">
             <AlertCircle className="h-3 w-3" />
             Expired
           </Badge>
         )
       default:
-        return <Badge variant="outline">Not Connected</Badge>
+        return <Badge variant="outline" className="tone-neutral">Not Connected</Badge>
     }
   }
 
   return (
     <>
-      <Card>
+      <Card className="dash-card">
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
@@ -290,9 +290,9 @@ export function GscConnectionCard({ projectId }: GscConnectionCardProps) {
               {(status === "CONNECTED" || status === "ERROR" || status === "REVOKED" || status === "EXPIRED") && (
                 <div className="space-y-4">
                   {propertyUrl && (
-                    <div className="rounded-lg border border-border bg-muted/30 p-3 text-sm">
+                    <div className="rounded-[var(--r-2)] border border-hair bg-[var(--s-sunken)] p-3 text-sm">
                       <div className="font-medium text-muted-foreground">Connected Property</div>
-                      <div className="mt-1 font-mono text-xs">{propertyUrl}</div>
+                      <div className="mt-1 font-data text-xs text-ink-1">{propertyUrl}</div>
                     </div>
                   )}
 
@@ -336,7 +336,7 @@ export function GscConnectionCard({ projectId }: GscConnectionCardProps) {
                   </div>
 
                   {status === "CONNECTED" && properties.length === 0 && (
-                    <div className="space-y-2 border-t pt-2">
+                    <div className="space-y-2 border-t border-hair pt-2">
                       <p className="text-sm text-muted-foreground">Switch to a different property:</p>
                       <Button onClick={handleLoadProperties} disabled={loadingProperties} variant="outline" size="sm" className="gap-2">
                         {loadingProperties && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -346,7 +346,7 @@ export function GscConnectionCard({ projectId }: GscConnectionCardProps) {
                   )}
 
                   {properties.length > 0 && (
-                    <div className="space-y-3 border-t pt-2">
+                    <div className="space-y-3 border-t border-hair pt-2">
                       <div className="space-y-2">
                         <label className="text-sm font-medium">Select Property</label>
                         <Select value={selectedProperty} onValueChange={setSelectedProperty}>

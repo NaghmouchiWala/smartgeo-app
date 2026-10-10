@@ -261,22 +261,22 @@ export function OnboardingPageContent({ locale }: OnboardingPageContentProps) {
 
   if (isInitializing) {
     return (
-      <div className="min-h-screen bg-linear-to-br from-primary/5 via-background to-accent/5 flex items-center justify-center px-4 py-12">
+      <div className="min-h-screen bg-[rgb(var(--c-body))] bg-[radial-gradient(120%_80%_at_50%_-12%,rgb(var(--c-chrome)/0.07),transparent_62%)] flex items-center justify-center px-4 py-12">
         <HtmlLang lang={locale} />
         <div className="text-center">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto mb-4" />
-          <p className="text-muted-foreground">{copy.loading}</p>
+          <div className="animate-spin rounded-full h-12 w-12 border-2 border-[var(--hair-2)] border-b-[var(--chrome)] mx-auto mb-4" />
+          <p className="text-[var(--ink-2)]">{copy.loading}</p>
         </div>
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen bg-linear-to-br from-primary/5 via-background to-accent/5 flex items-center justify-center px-4 py-12">
+    <div className="min-h-screen bg-[rgb(var(--c-body))] bg-[radial-gradient(120%_80%_at_50%_-12%,rgb(var(--c-chrome)/0.07),transparent_62%)] flex items-center justify-center px-4 py-12">
       <HtmlLang lang={locale} />
       <div className="w-full max-w-md">
-        <div className="flex items-center justify-center mb-8">
-          <Link href={getLocalizedPath(locale, "/")} className="flex items-center gap-2">
+        <div className="flex items-center justify-center mb-10">
+          <Link href={getLocalizedPath(locale, "/")} className="flex items-center gap-2 rounded-[var(--r-2)]">
             <BrandLogo iconClassName="h-12 w-[170px]" />
           </Link>
         </div>
@@ -294,11 +294,11 @@ export function OnboardingPageContent({ locale }: OnboardingPageContentProps) {
             locale={locale}
           />
         ) : (
-          <Card className="border-border/50 shadow-lg">
-            <CardHeader className="space-y-2">
+          <Card className="rounded-[var(--r-4)] border-[var(--hair)] bg-[rgb(var(--c-card)/0.72)] py-8 shadow-[0_32px_90px_-44px_rgb(0_0_0/0.95)] backdrop-blur-[14px]">
+            <CardHeader className="space-y-2 px-6 sm:px-8">
               <div className="flex items-center gap-2 mb-2">
-                <div className="w-8 h-8 bg-primary/10 rounded-lg flex items-center justify-center">
-                  <Globe className="w-4 h-4 text-primary" />
+                <div className="w-8 h-8 bg-[rgb(var(--c-chrome)/0.08)] border border-[var(--hair-2)] rounded-[var(--r-2)] flex items-center justify-center">
+                  <Globe className="w-4 h-4 text-[var(--chrome)]" />
                 </div>
                 <CardTitle className="text-2xl font-bold">{copy.cardTitle}</CardTitle>
               </div>
@@ -307,33 +307,33 @@ export function OnboardingPageContent({ locale }: OnboardingPageContentProps) {
               </CardDescription>
             </CardHeader>
 
-            <CardContent>
+            <CardContent className="px-6 sm:px-8">
               <form onSubmit={handleSubmit} className="space-y-4">
-                {error && <div className="p-3 bg-destructive/10 text-destructive border border-destructive/20 rounded-lg text-sm">{error}</div>}
+                {error && <div className="p-3 bg-[var(--bad-bg)] text-[var(--bad)] border border-[var(--bad-line)] rounded-[var(--r-2)] text-sm">{error}</div>}
 
                 <div className="space-y-2">
-                  <Label htmlFor="projectName" className="text-sm font-medium">{copy.websiteName}</Label>
+                  <Label htmlFor="projectName" className="text-sm font-medium text-[var(--ink-2)]">{copy.websiteName}</Label>
                   <Input id="projectName" type="text" placeholder="My Business" value={projectName} onChange={(e) => setProjectName(e.target.value)} required className="h-10" />
-                  <p className="text-xs text-muted-foreground">{copy.websiteNameHint}</p>
+                  <p className="text-xs text-[var(--ink-3)]">{copy.websiteNameHint}</p>
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="baseUrl" className="text-sm font-medium">{copy.websiteUrl}</Label>
+                  <Label htmlFor="baseUrl" className="text-sm font-medium text-[var(--ink-2)]">{copy.websiteUrl}</Label>
                   <Input id="baseUrl" type="text" placeholder="example.com" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} required className="h-10" />
-                  <p className="text-xs text-muted-foreground">{copy.websiteUrlHint}</p>
+                  <p className="text-xs text-[var(--ink-3)]">{copy.websiteUrlHint}</p>
                 </div>
 
-                <Button type="submit" className="w-full h-11 font-semibold text-base" disabled={isLoading || isBootstrapping}>
+                <Button type="submit" className="btn-solid w-full h-11 rounded-full font-semibold text-base" disabled={isLoading || isBootstrapping}>
                   {isLoading ? copy.submitLoading : copy.submitIdle}
                   <ArrowRight className="w-4 h-4 ml-2" />
                 </Button>
               </form>
 
-              <div className="mt-6 pt-6 border-t border-border text-center text-sm">
+              <div className="mt-6 pt-6 border-t border-[var(--hair)] text-center text-sm">
                 <div className="flex items-center justify-between">
                   {user && (
-                    <span className="text-muted-foreground text-xs">
-                      {copy.signedInAs} <span className="font-medium text-foreground">{user.email}</span>
+                    <span className="text-[var(--ink-3)] text-xs">
+                      {copy.signedInAs} <span className="font-medium text-[var(--ink-1)]">{user.email}</span>
                     </span>
                   )}
                   <button
@@ -341,7 +341,7 @@ export function OnboardingPageContent({ locale }: OnboardingPageContentProps) {
                       logout()
                       router.push(getLocalizedPath(locale, "/login"))
                     }}
-                    className="text-xs text-primary hover:text-primary/80 font-medium transition-colors"
+                    className="text-xs text-[var(--chrome)] font-medium underline-offset-4 transition-colors duration-[var(--t-hover)] ease-[var(--e-out-quart)] hover:underline"
                   >
                     {copy.signOut}
                   </button>

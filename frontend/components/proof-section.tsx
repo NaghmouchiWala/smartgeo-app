@@ -1,5 +1,5 @@
-import { Card } from "@/components/ui/card"
 import { Shield, Eye, FileText, History } from "lucide-react"
+import { Reveal, SectionKicker } from "@/components/reveal"
 import { getMarketingCopy } from "@/lib/marketing-copy"
 import type { MarketingLocale } from "@/lib/marketing-locale"
 
@@ -14,37 +14,66 @@ export function ProofSection({ locale }: ProofSectionProps) {
   const copy = getMarketingCopy(locale)
 
   return (
-    <section className="py-16 px-4 sm:px-6 lg:px-8 bg-muted/30">
-      <div className="max-w-7xl mx-auto">
-        <div className="text-center mb-12">
-          <h2 className="text-2xl sm:text-3xl font-bold text-foreground mb-4">{copy.proof.heading}</h2>
-          <p className="text-muted-foreground max-w-2xl mx-auto">{copy.proof.subheading}</p>
+    <section className="section-shell section-seam section-tint relative overflow-hidden">
+      <div className="relative mx-auto max-w-6xl px-6 lg:px-8">
+        {/* Head: number + label, headline left, lede right. */}
+        <div className="sec-head">
+          <div>
+            <SectionKicker num="02" />
+            <Reveal as="h2" index={1} className="sec-title mt-8 max-w-[18ch]">
+              {copy.proof.heading}
+            </Reveal>
+          </div>
+
+          <Reveal as="p" index={2} className="sec-lede lg:pb-1">
+            {copy.proof.subheading}
+          </Reveal>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-10">
+        {/* Four proof tiles. */}
+        <div className="mt-16 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:mt-20 lg:grid-cols-4">
           {copy.proof.cards.map((proof, index) => {
             const Icon = proofIcons[index]
             return (
-              <Card key={proof.title} className="p-6 bg-card border-border">
-                <Icon className="w-8 h-8 text-primary mb-4" />
-                <h3 className="font-semibold text-foreground mb-2">{proof.title}</h3>
-                <p className="text-sm text-muted-foreground leading-relaxed">{proof.description}</p>
-              </Card>
+              <Reveal as="article" key={proof.title} index={index + 1} className="h-full">
+                <div className="surface flex h-full flex-col p-7">
+                  <span
+                    aria-hidden="true"
+                    className="flex h-11 w-11 items-center justify-center rounded-[var(--r-3)] border border-[rgb(var(--c-chrome)/0.18)] bg-[rgb(var(--c-chrome)/0.1)]"
+                  >
+                    <Icon className="h-5 w-5 text-chrome" />
+                  </span>
+
+                  <h3 className="mt-8 text-[1.0625rem] leading-snug font-semibold tracking-[-0.02em] text-ink-1">
+                    {proof.title}
+                  </h3>
+                  <p className="mt-3 text-sm leading-[1.7] text-ink-2">{proof.description}</p>
+                </div>
+              </Reveal>
             )
           })}
         </div>
 
-        <div className="text-center">
-          <p className="text-sm text-muted-foreground">
-            <span className="font-medium text-foreground">{copy.proof.compatibleLabel} </span>
-            {platforms.map((platform, index) => (
-              <span key={platform}>
-                {platform}
-                {index < platforms.length - 1 && <span className="mx-1 text-border">/</span>}
-              </span>
-            ))}
-          </p>
-        </div>
+        {/* Compatibility strip. */}
+        <Reveal index={5} className="mt-16 border-t border-hair pt-8 lg:mt-20">
+          <div className="flex flex-col gap-x-8 gap-y-4 sm:flex-row sm:items-baseline">
+            <span className="shrink-0 text-sm font-medium text-ink-1">{copy.proof.compatibleLabel}</span>
+            <ul className="flex flex-wrap items-baseline gap-x-3 gap-y-2">
+              {platforms.map((platform, index) => (
+                <li key={platform} className="flex items-baseline gap-3">
+                  <span className="text-sm text-ink-3 transition-colors duration-[var(--t-hover)] ease-[var(--e-out-quart)] hover:text-[var(--ink-1)]">
+                    {platform}
+                  </span>
+                  {index < platforms.length - 1 ? (
+                    <span aria-hidden="true" className="text-ink-4">
+                      /
+                    </span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </Reveal>
       </div>
     </section>
   )

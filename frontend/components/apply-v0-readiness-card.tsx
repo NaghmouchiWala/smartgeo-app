@@ -261,7 +261,7 @@ export function ApplyV0ReadinessCard({
               Small, safer changes to approve and preview before any publish.
             </CardDescription>
           </div>
-          <ShieldCheck className="mt-1 h-4 w-4 text-green-600" />
+          <ShieldCheck className="mt-1 h-4 w-4 text-ok" />
         </div>
       </CardHeader>
       <CardContent>
@@ -271,26 +271,26 @@ export function ApplyV0ReadinessCard({
             <Skeleton className="h-20 w-full rounded-lg" />
           </div>
         ) : error ? (
-          <div className="flex gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+          <div className="tone-warn flex gap-2 rounded-md border p-3 text-sm">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <p>{error}</p>
           </div>
         ) : !report ? null : (
           <div className="space-y-4">
             <div className="grid grid-cols-3 gap-2">
-              <div className="rounded-md border border-border p-3">
+              <div className="rounded-md border border-hair bg-fg-faint p-3">
                 <p className="text-[11px] font-medium uppercase text-muted-foreground">To review</p>
                 <p className="mt-1 font-data text-2xl font-bold tabular-nums">
                   {formatCount(totals.ready_for_review)}
                 </p>
               </div>
-              <div className="rounded-md border border-border p-3">
+              <div className="rounded-md border border-hair bg-fg-faint p-3">
                 <p className="text-[11px] font-medium uppercase text-muted-foreground">Preview approved</p>
                 <p className="mt-1 font-data text-2xl font-bold tabular-nums">
                   {formatCount(totals.approved_for_dry_run)}
                 </p>
               </div>
-              <div className="rounded-md border border-border p-3">
+              <div className="rounded-md border border-hair bg-fg-faint p-3">
                 <p className="text-[11px] font-medium uppercase text-muted-foreground">Checked</p>
                 <p className="mt-1 font-data text-2xl font-bold tabular-nums">
                   {formatCount(totals.recommendations_checked)}
@@ -299,9 +299,9 @@ export function ApplyV0ReadinessCard({
             </div>
 
             {totals.ready_for_review > 0 ? (
-              <div className="rounded-lg border border-green-200 bg-green-50/50 p-3 dark:border-green-900 dark:bg-green-950/20">
+              <div className="tone-ok rounded-lg border p-3">
                 <div className="flex items-start gap-2">
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-600" />
+                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-ok" />
                   <div>
                     <p className="text-sm font-medium text-foreground">
                       Start with {formatCount(totals.ready_for_review)} low-risk change
@@ -314,7 +314,7 @@ export function ApplyV0ReadinessCard({
                 </div>
               </div>
             ) : (
-              <div className="rounded-lg border border-dashed border-border p-3 text-sm text-muted-foreground">
+              <div className="rounded-lg border border-dashed border-hair-2 p-3 text-sm text-muted-foreground">
                 No low-risk changes are ready for the first controlled test yet.
               </div>
             )}
@@ -323,7 +323,7 @@ export function ApplyV0ReadinessCard({
               <div className="space-y-2">
                 <p className="text-xs font-medium uppercase text-muted-foreground">Ready change types</p>
                 {candidateTypes.map((item) => (
-                  <div key={item.key} className="flex items-center justify-between rounded-md border border-border px-3 py-2">
+                  <div key={item.key} className="flex items-center justify-between rounded-md border border-hair px-3 py-2">
                     <span className="text-sm">{item.label}</span>
                     <Badge variant="secondary" className="font-data tabular-nums">{item.count}</Badge>
                   </div>
@@ -332,9 +332,9 @@ export function ApplyV0ReadinessCard({
             ) : null}
 
             {metaPath && metaPath.checked > 0 && metaPath.needs_companion_seo_target > 0 ? (
-              <div className="rounded-lg border border-blue-200 bg-blue-50/60 p-3 text-sm dark:border-blue-900 dark:bg-blue-950/20">
+              <div className="tone-info rounded-lg border p-3 text-sm">
                 <div className="flex items-start gap-2">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-blue-700" />
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-info" />
                   <div className="min-w-0">
                     <p className="font-medium text-foreground">Meta descriptions need a safe WordPress SEO field</p>
                     <p className="mt-1 text-muted-foreground">
@@ -354,9 +354,9 @@ export function ApplyV0ReadinessCard({
             ) : null}
 
             {metaPath && (metaPath.needs_public_verification || 0) > 0 ? (
-              <div className="rounded-lg border border-amber-200 bg-amber-50/60 p-3 text-sm dark:border-amber-900 dark:bg-amber-950/20">
+              <div className="tone-warn rounded-lg border p-3 text-sm">
                 <div className="flex items-start gap-2">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-warn" />
                   <div className="min-w-0">
                     <p className="font-medium text-foreground">Category meta needs a live result check</p>
                     <p className="mt-1 text-muted-foreground">
@@ -372,11 +372,11 @@ export function ApplyV0ReadinessCard({
               <div className="space-y-2">
                 <p className="text-xs font-medium uppercase text-muted-foreground">Suggested first items</p>
                 {displayedFirstBatch.map((item) => (
-                  <div key={item.action_id} className="rounded-md border border-border px-3 py-2">
+                  <div key={item.action_id} className="rounded-md border border-hair px-3 py-2">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex min-w-0 items-start gap-2">
                         {item.dry_run_available_now ? (
-                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-600" aria-hidden="true" />
+                          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-ok" aria-hidden="true" />
                         ) : (
                           <Checkbox
                             className="mt-0.5"
@@ -449,13 +449,13 @@ export function ApplyV0ReadinessCard({
             ) : null}
 
             {actionMessage ? (
-              <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
+              <div className="rounded-md border border-hair bg-fg-subtle px-3 py-2 text-sm text-muted-foreground">
                 {actionMessage}
               </div>
             ) : null}
 
             {previewResults.length > 0 ? (
-              <div className="space-y-2 rounded-md border border-border p-3">
+              <div className="space-y-2 rounded-md border border-hair p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs font-medium uppercase text-muted-foreground">Preview results</p>
                   <Button
@@ -475,11 +475,11 @@ export function ApplyV0ReadinessCard({
                       <Badge variant={result.status === "DRY_RUN_OK" ? "secondary" : "outline"}>{result.status}</Badge>
                     </div>
                     {result.diff_preview ? (
-                      <pre className="max-h-28 overflow-auto whitespace-pre-wrap rounded bg-muted p-2 text-xs text-muted-foreground">
+                      <pre className="max-h-28 overflow-auto whitespace-pre-wrap rounded bg-[var(--s-sunken)] p-2 text-xs text-muted-foreground">
                         {result.diff_preview}
                       </pre>
                     ) : result.status === "DRY_RUN_OK" ? (
-                      <div className="space-y-2 rounded bg-muted p-2 text-xs">
+                      <div className="space-y-2 rounded bg-[var(--s-sunken)] p-2 text-xs">
                         <div>
                           <span className="font-medium text-foreground">Current: </span>
                           <span className="text-muted-foreground">{result.current_value || "No meta description yet"}</span>
@@ -503,7 +503,7 @@ export function ApplyV0ReadinessCard({
             ) : null}
 
             {publishResults.length > 0 ? (
-              <div className="space-y-2 rounded-md border border-border p-3">
+              <div className="space-y-2 rounded-md border border-hair p-3">
                 <p className="text-xs font-medium uppercase text-muted-foreground">Publish results</p>
                 {publishResults.map((result) => (
                   <div key={`${result.action_id}-${result.execution_id || result.status}`} className="flex items-center justify-between gap-3 text-sm">
@@ -527,7 +527,7 @@ export function ApplyV0ReadinessCard({
               </div>
             ) : null}
 
-            <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+            <div className="flex flex-wrap gap-2 border-t border-hair pt-3">
               {onOpenRecommendations ? (
                 <Button variant="outline" size="sm" className="gap-2" onClick={onOpenRecommendations}>
                   <Eye className="h-4 w-4" />
@@ -551,7 +551,7 @@ export function ApplyV0ReadinessCard({
               titles, and alt text will not be changed.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <div className="rounded-md border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
+          <div className="rounded-md border border-hair bg-fg-subtle p-3 text-sm text-muted-foreground">
             SmartGEO will re-check the preview before publishing and save the previous value for rollback.
           </div>
           <AlertDialogFooter>

@@ -13,45 +13,54 @@ type StatusConfig = {
   label?: string
 }
 
+// Dark-theme status tones. Each pairs a saturated foreground with a low-alpha
+// wash and a hairline of the same hue, so badges read on the near-black canvas.
+const TONE = {
+  info: "border-[var(--info-line)] text-[var(--info)] bg-[var(--info-bg)]",
+  ok: "border-[var(--ok-line)] text-[var(--ok)] bg-[var(--ok-bg)]",
+  warn: "border-[var(--warn-line)] text-[var(--warn)] bg-[var(--warn-bg)]",
+  neutral: "border-hair-2 text-muted-foreground bg-[rgb(var(--c-fg)/0.04)]",
+} as const
+
 export function StatusBadge({ status, className = "", showPing, label }: StatusBadgeProps) {
   const normalizedStatus = status.toUpperCase()
 
   const map: Record<string, StatusConfig> = {
     // Job Statuses
-    QUEUED: { variant: "secondary", className: "bg-secondary text-secondary-foreground" },
-    RUNNING: { variant: "outline", className: "border-blue-500/40 text-blue-600 bg-blue-500/10" },
+    QUEUED: { variant: "outline", className: TONE.neutral },
+    RUNNING: { variant: "outline", className: TONE.info },
     CANCELLING: {
       variant: "outline",
-      className: "border-amber-500/40 text-amber-600 bg-amber-500/10",
+      className: TONE.warn,
       label: "CANCELLING",
     },
-    DONE: { variant: "outline", className: "border-green-500/40 text-green-600 bg-green-500/10" },
+    DONE: { variant: "outline", className: TONE.ok },
     FAILED: { variant: "destructive", className: "" },
-    CANCELLED: { variant: "outline", className: "border-amber-500/40 text-amber-600 bg-amber-500/10" },
+    CANCELLED: { variant: "outline", className: TONE.warn },
 
     // Generic States
-    SUCCESS: { variant: "outline", className: "border-green-500/40 text-green-600 bg-green-500/10" },
-    WARNING: { variant: "outline", className: "border-amber-500/40 text-amber-600 bg-amber-500/10" },
+    SUCCESS: { variant: "outline", className: TONE.ok },
+    WARNING: { variant: "outline", className: TONE.warn },
     ERROR: { variant: "destructive", className: "" },
-    NEUTRAL: { variant: "outline", className: "text-muted-foreground border-muted-foreground" },
+    NEUTRAL: { variant: "outline", className: TONE.neutral },
 
     // URL States
-    PENDING: { variant: "secondary", className: "bg-secondary text-secondary-foreground" },
-    FETCHING: { variant: "outline", className: "border-blue-500/40 text-blue-600 bg-blue-500/10" },
-    FETCHED: { variant: "outline", className: "border-green-500/40 text-green-600 bg-green-500/10" },
-    EXTRACTED: { variant: "outline", className: "border-green-500/40 text-green-600 bg-green-500/10" },
-    AUDITED: { variant: "outline", className: "border-green-500/40 text-green-600 bg-green-500/10" },
-    ACTIONED: { variant: "outline", className: "border-green-500/40 text-green-600 bg-green-500/10" },
-    SKIPPED: { variant: "outline", className: "border-amber-500/40 text-amber-600 bg-amber-500/10" },
+    PENDING: { variant: "outline", className: TONE.neutral },
+    FETCHING: { variant: "outline", className: TONE.info },
+    FETCHED: { variant: "outline", className: TONE.ok },
+    EXTRACTED: { variant: "outline", className: TONE.ok },
+    AUDITED: { variant: "outline", className: TONE.ok },
+    ACTIONED: { variant: "outline", className: TONE.ok },
+    SKIPPED: { variant: "outline", className: TONE.warn },
 
     // Action States
-    PROPOSED: { variant: "secondary", className: "bg-secondary text-secondary-foreground", label: "TO REVIEW" },
-    APPROVED: { variant: "outline", className: "border-green-500/40 text-green-600 bg-green-500/10", label: "APPROVED" },
+    PROPOSED: { variant: "outline", className: TONE.neutral, label: "TO REVIEW" },
+    APPROVED: { variant: "outline", className: TONE.ok, label: "APPROVED" },
     REJECTED: { variant: "destructive", className: "" },
-    APPLIED: { variant: "outline", className: "border-blue-500/40 text-blue-600 bg-blue-500/10", label: "PUBLISHED" },
+    APPLIED: { variant: "outline", className: TONE.info, label: "PUBLISHED" },
   }
 
-  const cfg = map[normalizedStatus] ?? { variant: "outline", className: "text-muted-foreground border-muted-foreground" }
+  const cfg = map[normalizedStatus] ?? { variant: "outline", className: TONE.neutral }
 
   // Auto-detect ping if showPing is undefined. Defaults to true for running/fetching.
   const isRunningState = normalizedStatus === "RUNNING" || normalizedStatus === "FETCHING"
@@ -61,8 +70,8 @@ export function StatusBadge({ status, className = "", showPing, label }: StatusB
     <Badge variant={cfg.variant} className={`text-xs gap-1 whitespace-nowrap ${cfg.className} ${className}`}>
       {shouldPing && isRunningState && (
         <span className="relative flex h-2 w-2 mr-1">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-blue-400 opacity-75" />
-          <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500" />
+          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[var(--info)] opacity-75" />
+          <span className="relative inline-flex rounded-full h-2 w-2 bg-[var(--info)]" />
         </span>
       )}
       {label || cfg.label || status}

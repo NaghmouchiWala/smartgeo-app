@@ -60,32 +60,32 @@ function getSeverity(type: string): SeverityLevel {
 
 const SEVERITY_COLORS = {
   FATAL: {
-    bg: "bg-rose-600/10",
-    text: "text-rose-800",
-    border: "border-rose-300",
-    bar: "bg-rose-600",
-    fill: "#be123c",
+    bg: "bg-[var(--bad-bg)]",
+    text: "text-bad",
+    border: "border-[var(--bad-line)]",
+    bar: "bg-[var(--bad)]",
+    fill: "var(--bad)",
   },
   HIGH: {
-    bg: "bg-red-500/10",
-    text: "text-red-700",
-    border: "border-red-200",
-    bar: "bg-red-600",
-    fill: "hsl(var(--destructive))",
+    bg: "bg-[var(--bad-bg)]",
+    text: "text-bad",
+    border: "border-[var(--bad-line)]",
+    bar: "bg-[var(--bad)]/70",
+    fill: "var(--bad)",
   },
   MEDIUM: {
-    bg: "bg-amber-500/10",
-    text: "text-amber-700",
-    border: "border-amber-200",
-    bar: "bg-amber-500",
-    fill: "var(--chart-4)",
+    bg: "bg-[var(--warn-bg)]",
+    text: "text-warn",
+    border: "border-[var(--warn-line)]",
+    bar: "bg-[var(--warn)]",
+    fill: "var(--warn)",
   },
   LOW: {
-    bg: "bg-blue-500/10",
-    text: "text-blue-700",
-    border: "border-blue-200",
-    bar: "bg-blue-600",
-    fill: "var(--chart-1)",
+    bg: "bg-[var(--info-bg)]",
+    text: "text-info",
+    border: "border-[var(--info-line)]",
+    bar: "bg-[var(--info)]",
+    fill: "var(--info)",
   },
 } as const
 
@@ -292,16 +292,16 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
             <Card className="sm:col-span-2 xl:col-span-1">
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium">Site Health Score</CardTitle>
-                <ShieldCheck className="h-4 w-4 text-green-600" />
+                <ShieldCheck className="h-4 w-4 text-ok" />
               </CardHeader>
               <CardContent>
                 <div
                   className={`text-3xl font-bold font-data ${
                     healthScore >= 70
-                      ? "text-green-600"
+                      ? "text-ok"
                       : healthScore >= 40
-                        ? "text-amber-600"
-                        : "text-red-600"
+                        ? "text-warn"
+                        : "text-bad"
                   }`}
                 >
                   {healthScore}
@@ -325,7 +325,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                     <span className="font-medium text-foreground">{readyShare}%</span>
                   </div>
                   <div className="h-2 overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full bg-green-600" style={{ width: `${readyShare}%` }} />
+                    <div className="h-full rounded-full bg-[var(--ok)]" style={{ width: `${readyShare}%` }} />
                   </div>
                 </div>
               </CardContent>
@@ -334,10 +334,10 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium">Blocked Pages</CardTitle>
-                <AlertCircle className="h-4 w-4 text-rose-600" />
+                <AlertCircle className="h-4 w-4 text-bad" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data text-rose-700">{blockedPages}</div>
+                <div className="text-3xl font-bold font-data text-bad">{blockedPages}</div>
                 <p className="mt-1 text-xs text-muted-foreground">Pages blocked from Google search</p>
               </CardContent>
             </Card>
@@ -345,10 +345,10 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium">Urgent</CardTitle>
-                <AlertTriangle className="h-4 w-4 text-red-500" />
+                <AlertTriangle className="h-4 w-4 text-bad" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data text-red-600">{highSeverity}</div>
+                <div className="text-3xl font-bold font-data text-bad">{highSeverity}</div>
                 <p className="mt-1 text-xs text-muted-foreground">High impact fixes</p>
               </CardContent>
             </Card>
@@ -356,10 +356,10 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium">Important</CardTitle>
-                <AlertTriangle className="h-4 w-4 text-amber-500" />
+                <AlertTriangle className="h-4 w-4 text-warn" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data text-amber-600">{mediumSeverity}</div>
+                <div className="text-3xl font-bold font-data text-warn">{mediumSeverity}</div>
                 <p className="mt-1 text-xs text-muted-foreground">Medium impact fixes</p>
               </CardContent>
             </Card>
@@ -367,10 +367,10 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium">Minor</CardTitle>
-                <Info className="h-4 w-4 text-blue-500" />
+                <Info className="h-4 w-4 text-info" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data text-blue-600">{lowSeverity}</div>
+                <div className="text-3xl font-bold font-data text-info">{lowSeverity}</div>
                 <p className="mt-1 text-xs text-muted-foreground">Low impact fixes</p>
               </CardContent>
             </Card>
@@ -385,17 +385,17 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
             <CardDescription>How many pages Google can index from the latest audit</CardDescription>
           </CardHeader>
           <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-lg border border-rose-300 bg-rose-600/10 p-4">
-              <p className="text-xs font-medium uppercase tracking-wide text-rose-800">Blocked from Google</p>
-              <p className="mt-2 text-3xl font-bold font-data text-rose-800">{blockedPages}</p>
+            <div className="tone-bad rounded-lg border p-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-bad">Blocked from Google</p>
+              <p className="mt-2 text-3xl font-bold font-data text-bad">{blockedPages}</p>
             </div>
-            <div className="rounded-lg border border-amber-200 bg-amber-500/10 p-4">
-              <p className="text-xs font-medium uppercase tracking-wide text-amber-800">Needs attention</p>
-              <p className="mt-2 text-3xl font-bold font-data text-amber-700">{atRiskPages}</p>
+            <div className="tone-warn rounded-lg border p-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-warn">Needs attention</p>
+              <p className="mt-2 text-3xl font-bold font-data text-warn">{atRiskPages}</p>
             </div>
-            <div className="rounded-lg border border-green-200 bg-green-500/10 p-4">
-              <p className="text-xs font-medium uppercase tracking-wide text-green-800">Can be indexed</p>
-              <p className="mt-2 text-3xl font-bold font-data text-green-700">{indexablePages}</p>
+            <div className="tone-ok rounded-lg border p-4">
+              <p className="text-xs font-medium uppercase tracking-wide text-ok">Can be indexed</p>
+              <p className="mt-2 text-3xl font-bold font-data text-ok">{indexablePages}</p>
             </div>
           </CardContent>
         </Card>
@@ -412,7 +412,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
               <Skeleton className="h-64 w-full" />
             ) : issues.length === 0 ? (
               <div className="py-12 text-center">
-                <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-green-500" />
+                <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-ok" />
                 <p className="text-sm text-muted-foreground">No issue categories were found in the latest audit.</p>
               </div>
             ) : (
@@ -462,7 +462,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
               </div>
             ) : candidateRecommendations === 0 ? (
               <div className="py-12 text-center">
-                <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-green-500" />
+                <CheckCircle2 className="mx-auto mb-3 h-10 w-10 text-ok" />
                 <p className="text-sm text-muted-foreground">The latest audit did not find anything that needs review.</p>
               </div>
             ) : (
@@ -472,17 +472,17 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                     <p className="text-[10px] uppercase tracking-wide text-muted-foreground">Found by audit</p>
                     <p className="mt-2 text-2xl font-bold font-data">{candidateRecommendations}</p>
                   </div>
-                  <div className="rounded-lg border border-blue-200 bg-blue-500/10 p-3">
-                    <p className="text-[10px] uppercase tracking-wide text-blue-900">Grouped together</p>
-                    <p className="mt-2 text-2xl font-bold font-data text-blue-800">{mergedFindings}</p>
+                  <div className="tone-info rounded-lg border p-3">
+                    <p className="text-[10px] uppercase tracking-wide text-info">Grouped together</p>
+                    <p className="mt-2 text-2xl font-bold font-data text-info">{mergedFindings}</p>
                   </div>
-                  <div className="rounded-lg border border-amber-200 bg-amber-500/10 p-3">
-                    <p className="text-[10px] uppercase tracking-wide text-amber-800">Hidden by safety checks</p>
-                    <p className="mt-2 text-2xl font-bold font-data text-amber-700">{hiddenRecommendations}</p>
+                  <div className="tone-warn rounded-lg border p-3">
+                    <p className="text-[10px] uppercase tracking-wide text-warn">Hidden by safety checks</p>
+                    <p className="mt-2 text-2xl font-bold font-data text-warn">{hiddenRecommendations}</p>
                   </div>
-                  <div className="rounded-lg border border-green-200 bg-green-500/10 p-3">
-                    <p className="text-[10px] uppercase tracking-wide text-green-800">Ready to review</p>
-                    <p className="mt-2 text-2xl font-bold font-data text-green-700">{surfacedRecommendations}</p>
+                  <div className="tone-ok rounded-lg border p-3">
+                    <p className="text-[10px] uppercase tracking-wide text-ok">Ready to review</p>
+                    <p className="mt-2 text-2xl font-bold font-data text-ok">{surfacedRecommendations}</p>
                   </div>
                 </div>
 
@@ -492,7 +492,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                     <Badge variant="outline">{readyShare}% kept for review</Badge>
                   </div>
                   <div className="h-2 overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full bg-green-600" style={{ width: `${readyShare}%` }} />
+                    <div className="h-full rounded-full bg-[var(--ok)]" style={{ width: `${readyShare}%` }} />
                   </div>
                   <p className="mt-3 text-xs leading-5 text-muted-foreground">
                     {mergedShare}% of detected issues were grouped into broader review items and {hiddenShare}% were
@@ -501,9 +501,9 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                 </div>
 
                 {hiddenIssuesTotal > 0 || unreliableAuditPages > 0 ? (
-                  <div className="rounded-lg border border-amber-200 bg-amber-500/10 p-4">
-                    <p className="text-sm font-medium text-amber-900">Audit quality note</p>
-                    <p className="mt-1 text-sm leading-6 text-amber-900/80">
+                  <div className="tone-warn rounded-lg border p-4">
+                    <p className="text-sm font-medium text-warn">Audit quality note</p>
+                    <p className="mt-1 text-sm leading-6 text-ink-2">
                       {hiddenIssuesTotal > 0
                         ? `${hiddenIssuesTotal} page issue${hiddenIssuesTotal !== 1 ? "s were" : " was"} hidden because the audit evidence was not reliable enough.`
                         : "Some audit evidence was not reliable enough for page-level fixes."}
@@ -514,7 +514,7 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                     {issueVisibility?.hidden_by_reason?.length ? (
                       <div className="mt-3 flex flex-wrap gap-2">
                         {issueVisibility.hidden_by_reason.map((reason) => (
-                          <Badge key={reason.code} variant="outline" className="border-amber-200 bg-background text-amber-900">
+                          <Badge key={reason.code} variant="outline" className="border-[var(--warn-line)] bg-background text-warn">
                             {reason.label}: {reason.count}
                           </Badge>
                         ))}
@@ -523,9 +523,9 @@ export function DashboardAuditTab({ projectId }: { projectId: string }) {
                   </div>
                 ) : null}
 
-                <div className="rounded-lg border border-blue-200 bg-blue-500/10 p-4">
-                  <p className="text-sm font-medium text-blue-900">Recommended next step</p>
-                  <p className="mt-1 text-sm leading-6 text-blue-900/80">
+                <div className="tone-info rounded-lg border p-4">
+                  <p className="text-sm font-medium text-info">Recommended next step</p>
+                  <p className="mt-1 text-sm leading-6 text-ink-2">
                     Start with the largest category on the left, then review the kept items in the Recommendations tab.
                     Items hidden by safety checks should stay out of the user workflow unless advanced diagnostics are open.
                   </p>

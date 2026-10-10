@@ -48,9 +48,9 @@ export function CmsPreviewDrawer({ projectId, pageId, isOpen, onClose }: CmsPrev
 
   const renderChangeValue = (value: string | null | undefined) => {
     if (!value) {
-      return <span className="italic text-muted-foreground">Empty</span>
+      return <span className="italic text-ink-3">Empty</span>
     }
-    return <span className="break-words font-mono text-xs">{value}</span>
+    return <span className="break-words font-data text-xs text-ink-1">{value}</span>
   }
 
   const metadata: CmsPreviewMetadata = preview?.metadata || {}
@@ -97,20 +97,20 @@ export function CmsPreviewDrawer({ projectId, pageId, isOpen, onClose }: CmsPrev
                 {metadata.seo_provider ? <Badge variant="outline">SEO provider: {metadata.seo_provider}</Badge> : null}
                 {metadata.companion_version ? <Badge variant="outline">Companion {metadata.companion_version}</Badge> : null}
                 {metadata.stale_sync ? (
-                  <Badge variant="secondary" className="gap-1 border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+                  <Badge variant="secondary" className="gap-1 tone-warn">
                     <Clock3 className="h-3 w-3" />
                     Sync data may be stale
                   </Badge>
                 ) : null}
                 {metadata.stale_provider ? (
-                  <Badge variant="secondary" className="gap-1 border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+                  <Badge variant="secondary" className="gap-1 tone-warn">
                     <Clock3 className="h-3 w-3" />
                     Provider state may be stale
                   </Badge>
                 ) : null}
               </div>
               {connectionFreshness.length > 0 ? (
-                <div className="rounded-md border border-border bg-muted/20 p-3 text-xs text-muted-foreground">
+                <div className="rounded-[var(--r-2)] border border-hair bg-[var(--s-sunken)] p-3 text-xs text-muted-foreground">
                   {connectionFreshness.map((line) => (
                     <div key={line}>{line}</div>
                   ))}
@@ -145,11 +145,11 @@ export function CmsPreviewDrawer({ projectId, pageId, isOpen, onClose }: CmsPrev
                 Changes Summary ({preview.total_changes} {preview.total_changes === 1 ? "change" : "changes"})
               </h3>
               {preview.total_changes === 0 ? (
-                <div className="rounded-md border border-border bg-muted/20 p-4 text-sm text-muted-foreground">No changes detected for this page.</div>
+                <div className="rounded-[var(--r-2)] border border-hair bg-[var(--s-sunken)] p-4 text-sm text-muted-foreground">No changes detected for this page.</div>
               ) : (
                 <div className="space-y-4">
                   {preview.changes.map((change: CmsPreviewChange, index: number) => (
-                    <div key={`${change.action_id}:${change.field}:${index}`} className="space-y-3 rounded-lg border border-border p-4">
+                    <div key={`${change.action_id}:${change.field}:${index}`} className="space-y-3 rounded-[var(--r-3)] border border-hair bg-[var(--s-card)] p-4">
                       <div className="space-y-2">
                         <div className="text-sm font-medium">{change.field}</div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -162,7 +162,7 @@ export function CmsPreviewDrawer({ projectId, pageId, isOpen, onClose }: CmsPrev
                         </div>
                         {change.write_target ? (
                           <p className="text-xs text-muted-foreground">
-                            Target: <span className="font-mono">{change.write_target}</span>
+                            Target: <span className="font-data text-ink-2">{change.write_target}</span>
                           </p>
                         ) : null}
                         {change.warning ? <p className="text-xs text-muted-foreground">{change.warning}</p> : null}
@@ -171,20 +171,20 @@ export function CmsPreviewDrawer({ projectId, pageId, isOpen, onClose }: CmsPrev
                       <div className="space-y-2">
                         <div>
                           <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                            <XCircle className="h-3 w-3 text-red-600" />
+                            <XCircle className="h-3 w-3 text-bad" />
                             Current Value
                           </div>
-                          <div className="rounded-md border border-red-200 bg-red-50 p-3 dark:border-red-900/30 dark:bg-red-950/20">
+                          <div className="rounded-[var(--r-2)] border border-[var(--bad-line)] bg-[var(--s-sunken)] p-3">
                             {renderChangeValue(change.current)}
                           </div>
                         </div>
 
                         <div>
                           <div className="mb-1 flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                            <CheckCircle2 className="h-3 w-3 text-green-600" />
+                            <CheckCircle2 className="h-3 w-3 text-ok" />
                             Proposed Value
                           </div>
-                          <div className="rounded-md border border-green-200 bg-green-50 p-3 dark:border-green-900/30 dark:bg-green-950/20">
+                          <div className="rounded-[var(--r-2)] border border-[var(--ok-line)] bg-[var(--s-sunken)] p-3">
                             {renderChangeValue(change.proposed)}
                           </div>
                         </div>

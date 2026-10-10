@@ -14,20 +14,20 @@ function getScoreColor(score: number | undefined): string {
     return "text-muted-foreground"
   }
   if (score >= 70) {
-    return "text-green-600"
+    return "text-ok"
   }
   if (score >= 40) {
-    return "text-amber-600"
+    return "text-warn"
   }
-  return "text-destructive"
+  return "text-bad"
 }
 
 export function GeoOpportunitiesTable({ opportunities, onViewDetail }: GeoOpportunitiesTableProps) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-sm">
+      <table className="data-table w-full text-sm">
         <thead>
-          <tr className="border-b border-border text-left text-xs font-medium uppercase text-muted-foreground">
+          <tr className="text-left">
             <th className="px-3 py-3">URL</th>
             <th className="px-3 py-3 text-center">AI Visibility</th>
             <th className="px-3 py-3 text-center">SEO</th>
@@ -46,10 +46,10 @@ export function GeoOpportunitiesTable({ opportunities, onViewDetail }: GeoOpport
             </tr>
           ) : (
             opportunities.map((item) => (
-              <tr key={item.pageId} className="border-b border-border transition-colors hover:bg-muted/50">
+              <tr key={item.pageId} className="transition-colors">
                 <td className="max-w-sm px-3 py-3" title={item.url}>
                   <div className="space-y-1">
-                    <p className="truncate font-mono text-xs">{item.url}</p>
+                    <p className="truncate font-data text-xs">{item.url}</p>
                     {item.quickWinReason ? (
                       <p className="line-clamp-1 text-[11px] text-muted-foreground">{item.quickWinReason}</p>
                     ) : null}

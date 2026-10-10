@@ -318,18 +318,18 @@ function CrawlQualityPanel({
     .slice(0, 3)
 
   return (
-    <div className="rounded-xl border border-blue-100 bg-gradient-to-r from-blue-50 via-white to-slate-50 p-5 shadow-sm">
+    <div className="dash-card p-5">
       <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-blue-700">Crawl quality</p>
-          <h3 className="mt-2 text-lg font-semibold text-slate-950">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-ink-3">Crawl quality</p>
+          <h3 className="mt-2 text-lg font-semibold text-foreground">
             {job.status === "DONE" ? "Latest completed crawl quality" : "Active crawl quality"}
           </h3>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-sm text-muted-foreground">
             Shows page coverage, browser rendering, evidence quality, and which fixes are ready to review.
           </p>
         </div>
-        <span className="rounded-full border border-blue-200 bg-white px-3 py-1 text-xs font-semibold text-blue-700">
+        <span className="rounded-full border tone-neutral px-3 py-1 text-xs font-semibold">
           {String(job.config?.discovery_mode ?? "HYBRID").replaceAll("_", " ")}
         </span>
       </div>
@@ -371,7 +371,7 @@ function CrawlQualityPanel({
       {topSuppressionReasons.length > 0 ? (
         <div className="mt-4 flex flex-wrap gap-2">
           {topSuppressionReasons.map(([reason, count]) => (
-            <span key={reason} className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-700">
+            <span key={reason} className="rounded-full border tone-neutral px-3 py-1 text-xs">
               {qualityReasonLabel(reason)}: <strong>{count}</strong>
             </span>
           ))}
@@ -402,25 +402,25 @@ function PagesNotLoadedSummary({ report }: { report: RenderCoverageReport | null
   const reasons = Array.isArray(failureSummary?.top_reasons) ? failureSummary.top_reasons.slice(0, 3) : []
 
   return (
-    <div className="mt-4 rounded-lg border border-amber-100 bg-amber-50/60 p-4">
+    <div className="mt-4 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-bg)] p-4">
       <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <p className="text-sm font-semibold text-slate-950">Pages not loaded</p>
-          <p className="text-xs text-slate-700">
+          <p className="text-sm font-semibold text-foreground">Pages not loaded</p>
+          <p className="text-xs text-ink-2">
             {failureSummary?.summary ?? `${total} pages failed for reasons outside JavaScript loading.`}
           </p>
         </div>
-        <span className="rounded-full border border-amber-200 bg-white px-3 py-1 text-xs font-medium text-amber-800">
+        <span className="rounded-full border tone-warn px-3 py-1 text-xs font-medium">
           {total} pages
         </span>
       </div>
       {reasons.length > 0 ? (
         <div className="mt-3 grid gap-2 md:grid-cols-3">
           {reasons.map((reason) => (
-            <div key={reason.code} className="rounded-lg border border-amber-100 bg-white p-3">
-              <p className="text-xs font-medium text-slate-500">{reason.label}</p>
-              <p className="mt-1 text-lg font-semibold text-slate-950">{reason.count}</p>
-              <p className="text-xs text-slate-500">Needs crawl review, not more JavaScript loading</p>
+            <div key={reason.code} className="rounded-lg border border-[var(--warn-line)] bg-fg-subtle p-3">
+              <p className="text-xs font-medium text-ink-3">{reason.label}</p>
+              <p className="mt-1 font-data tabular text-lg font-semibold text-ink-1">{reason.count}</p>
+              <p className="text-xs text-ink-3">Needs crawl review, not more JavaScript loading</p>
             </div>
           ))}
         </div>
@@ -431,10 +431,10 @@ function PagesNotLoadedSummary({ report }: { report: RenderCoverageReport | null
 
 function QualityMetric({ label, value, detail }: { label: string; value: string; detail: string }) {
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-4">
-      <p className="text-xs font-medium uppercase tracking-[0.16em] text-slate-500">{label}</p>
-      <p className="mt-2 text-xl font-semibold text-slate-950">{value}</p>
-      <p className="mt-1 text-xs text-slate-500">{detail}</p>
+    <div className="rounded-lg border border-hair bg-[var(--s-sunken)] p-4">
+      <p className="text-xs font-medium uppercase tracking-[0.16em] text-ink-3">{label}</p>
+      <p className="mt-2 font-data tabular text-xl font-semibold text-ink-1">{value}</p>
+      <p className="mt-1 text-xs text-ink-3">{detail}</p>
     </div>
   )
 }
@@ -482,15 +482,15 @@ function RenderRecoveryByPageType({ report }: { report: RenderCoverageReport | n
   )
 
   return (
-    <div className="mt-4 rounded-lg border border-blue-100 bg-white/75 p-4">
+    <div className="mt-4 rounded-lg border border-hair bg-[var(--s-sunken)] p-4">
       <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <p className="text-sm font-semibold text-slate-950">Recovered pages by type</p>
-          <p className="text-xs text-slate-600">
+          <p className="text-sm font-semibold text-foreground">Recovered pages by type</p>
+          <p className="text-xs text-muted-foreground">
             Latest crawl coverage for pages that needed JavaScript to load.
           </p>
         </div>
-        <span className="rounded-full border border-blue-100 bg-blue-50 px-3 py-1 text-xs font-medium text-blue-800">
+        <span className="rounded-full border tone-info px-3 py-1 text-xs font-medium">
           {remainingAttention > 0 ? `${remainingAttention} still waiting` : "No pages waiting"}
         </span>
       </div>
@@ -498,10 +498,10 @@ function RenderRecoveryByPageType({ report }: { report: RenderCoverageReport | n
         {buckets.map((bucket) => {
           const needsAttention = statNumber(bucket.still_needs_browser) + statNumber(bucket.capacity_busy)
           return (
-            <div key={bucket.page_type} className="rounded-lg border border-slate-200 bg-white p-3">
-              <p className="text-xs font-medium text-slate-500">{pageTypeLabel(bucket.page_type)}</p>
-              <p className="mt-1 text-lg font-semibold text-slate-950">{bucket.recovered_by_browser}</p>
-              <p className="text-xs text-slate-500">
+            <div key={bucket.page_type} className="rounded-lg border border-hair bg-fg-subtle p-3">
+              <p className="text-xs font-medium text-ink-3">{pageTypeLabel(bucket.page_type)}</p>
+              <p className="mt-1 font-data tabular text-lg font-semibold text-ink-1">{bucket.recovered_by_browser}</p>
+              <p className="text-xs text-ink-3">
                 {needsAttention > 0
                   ? `${needsAttention} still waiting`
                   : `${bucket.total_urls} checked, none waiting`}
@@ -661,26 +661,26 @@ function CrawlRunComparison({
   })
   const diagnosisClass =
     diagnosis.tone === "good"
-      ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+      ? "tone-ok"
       : diagnosis.tone === "warning"
-        ? "border-amber-200 bg-amber-50 text-amber-900"
-        : "border-slate-200 bg-slate-50 text-slate-800"
+        ? "tone-warn"
+        : "tone-neutral"
 
   return (
-    <div className="mt-4 rounded-lg border border-slate-200 bg-white/80 p-4">
+    <div className="mt-4 rounded-lg border border-hair bg-[var(--s-sunken)] p-4">
       <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <p className="text-sm font-semibold text-slate-950">Compared with previous crawl</p>
-          <p className="text-xs text-slate-600">
+          <p className="text-sm font-semibold text-foreground">Compared with previous crawl</p>
+          <p className="text-xs text-muted-foreground">
             Latest completed crawl compared with job {previousJob.id.slice(0, 8)}.
           </p>
         </div>
         {scopeChanged ? (
-          <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800">
+          <span className="rounded-full border tone-warn px-3 py-1 text-xs font-medium">
             Crawl size changed
           </span>
         ) : (
-          <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800">
+          <span className="rounded-full border tone-ok px-3 py-1 text-xs font-medium">
             Same crawl size
           </span>
         )}
@@ -696,7 +696,7 @@ function CrawlRunComparison({
         <p className="mt-1 text-xs">{diagnosis.detail}</p>
       </div>
       {scopeChanged ? (
-        <p className="mt-3 text-xs text-slate-500">
+        <p className="mt-3 text-xs text-ink-3">
           Treat this as directional only because the crawl limit changed between runs.
         </p>
       ) : null}
@@ -718,15 +718,15 @@ function ComparisonMetric({
   const deltaInfo = deltaText(delta, lowerIsBetter)
   const deltaClass =
     deltaInfo.tone === "good"
-      ? "text-emerald-700"
+      ? "text-ok"
       : deltaInfo.tone === "bad"
-        ? "text-rose-700"
-        : "text-slate-500"
+        ? "text-bad"
+        : "text-ink-3"
 
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-3">
-      <p className="text-xs font-medium text-slate-500">{label}</p>
-      <p className="mt-1 text-lg font-semibold text-slate-950">{current}</p>
+    <div className="rounded-lg border border-hair bg-fg-subtle p-3">
+      <p className="text-xs font-medium text-ink-3">{label}</p>
+      <p className="mt-1 font-data tabular text-lg font-semibold text-ink-1">{current}</p>
       <p className={`text-xs font-medium ${deltaClass}`}>{deltaInfo.text}</p>
     </div>
   )

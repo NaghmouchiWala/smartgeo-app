@@ -106,7 +106,7 @@ function StatsGrid({ stats }: { stats: CrawlJobStats }) {
               </CardTitle>
             </CardHeader>
             <CardContent className="p-3 pt-0">
-              <p className="text-lg font-bold">{display}</p>
+              <p className="font-data tabular text-lg font-bold text-ink-1">{display}</p>
             </CardContent>
           </Card>
         )
@@ -148,9 +148,9 @@ function RenderCoverageSummary({ stats, report }: { stats: CrawlJobStats; report
   const recoveredCapacity = capacityBusy > 0 && currentCapacityBusy === 0
 
   return (
-    <Card className="shadow-none border-blue-100 bg-blue-50/40">
+    <Card className="shadow-none border-[var(--info-line)] bg-[var(--info-bg)]">
       <CardHeader className="p-4 pb-2">
-        <CardTitle className="text-sm font-semibold text-slate-950">Browser render coverage</CardTitle>
+        <CardTitle className="text-sm font-semibold text-foreground">Browser render coverage</CardTitle>
         <p className="text-xs text-muted-foreground">
           Pages whose content appears after JavaScript runs are loaded in a browser before review.
         </p>
@@ -167,7 +167,7 @@ function RenderCoverageSummary({ stats, report }: { stats: CrawlJobStats; report
           />
         </div>
         {notLoadedForOtherReasons > 0 || recoveredCapacity || report?.metadata.per_url_render_outcomes_complete === false ? (
-          <div className="space-y-2 rounded-lg border border-blue-100 bg-white/80 p-3 text-xs text-slate-700">
+          <div className="space-y-2 rounded-lg border border-[var(--info-line)] bg-[rgb(var(--c-card)/0.8)] p-3 text-xs text-ink-2">
             {recoveredCapacity ? (
               <p>Browser capacity was busy during retry, but no final URL remains blocked by capacity.</p>
             ) : null}
@@ -180,13 +180,13 @@ function RenderCoverageSummary({ stats, report }: { stats: CrawlJobStats; report
           </div>
         ) : null}
         <div className="flex flex-wrap gap-2 text-xs">
-          <span className="rounded-full border border-blue-200 bg-white px-3 py-1 text-blue-800">
+          <span className="rounded-full border tone-info px-3 py-1">
             High priority: <strong>{highPriority}</strong>
           </span>
-          <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-slate-700">
+          <span className="rounded-full border tone-neutral px-3 py-1">
             Standard: <strong>{normalPriority}</strong>
           </span>
-          <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-slate-700">
+          <span className="rounded-full border tone-neutral px-3 py-1">
             Low priority: <strong>{lowPriority}</strong>
           </span>
         </div>
@@ -197,10 +197,10 @@ function RenderCoverageSummary({ stats, report }: { stats: CrawlJobStats; report
 
 function RenderMetric({ label, value, helper }: { label: string; value: number; helper?: string }) {
   return (
-    <div className="rounded-lg border border-white bg-white/80 p-3">
+    <div className="rounded-lg border border-hair-2 bg-[rgb(var(--c-card)/0.8)] p-3">
       <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
       <div className="mt-1 flex items-end gap-2">
-        <p className="text-lg font-bold text-slate-950">{value}</p>
+        <p className="font-data tabular text-lg font-bold text-ink-1">{value}</p>
         {helper ? <p className="pb-0.5 text-xs text-muted-foreground">{helper}</p> : null}
       </div>
     </div>
@@ -230,11 +230,11 @@ function ConfigSection({ config }: { config: CrawlJobConfig }) {
         }
 
         return (
-          <div key={key} className="flex items-start justify-between gap-4 py-1.5 border-b border-border last:border-b-0">
+          <div key={key} className="flex items-start justify-between gap-4 py-1.5 border-b border-hair last:border-b-0">
             <span className="text-xs font-medium text-muted-foreground uppercase tracking-wide min-w-35">
               {key.replace(/_/g, " ")}
             </span>
-            <span className="text-sm text-foreground text-right">{display}</span>
+            <span className="font-data text-sm text-ink-2 text-right">{display}</span>
           </div>
         )
       })}
@@ -372,26 +372,26 @@ export function CrawlJobDrawer({
   return (
     <>
       {/* Overlay */}
-      <div className="fixed inset-0 bg-black/50 z-40 transition-opacity" onClick={onClose} />
+      <div className="fixed inset-0 bg-[rgb(0_0_0/0.72)] z-40 transition-opacity duration-[240ms] ease-[var(--e-out-quart)]" onClick={onClose} />
 
       {/* Drawer */}
-      <div className="fixed right-0 top-0 bottom-0 w-full max-w-2xl bg-background border-l border-border shadow-lg z-50 overflow-y-auto">
+      <div className="fixed right-0 top-0 bottom-0 w-full max-w-2xl bg-background border-l border-hair-2 shadow-[-32px_0_80px_-32px_rgb(0_0_0/0.9)] z-50 overflow-y-auto">
         {/* Header */}
-        <div className="sticky top-0 bg-background border-b border-border p-6 flex items-center justify-between z-10">
+        <div className="sticky top-0 bg-background border-b border-hair p-6 flex items-center justify-between z-10">
           <div>
             <h2 className="text-xl font-bold">Crawl Job Details</h2>
             {job && (
-              <p className="text-sm text-muted-foreground mt-1 font-mono">{shortId(job.id)}</p>
+              <p className="text-sm text-ink-3 mt-1 font-data">{shortId(job.id)}</p>
             )}
           </div>
-          <button onClick={onClose} className="p-2 hover:bg-muted rounded-lg transition-colors">
+          <button onClick={onClose} className="p-2 rounded-lg text-ink-3 transition-colors duration-[240ms] ease-[var(--e-out-quart)] hover:bg-[var(--s-raised)] hover:text-[var(--ink-1)]">
             <X className="h-5 w-5" />
             <span className="sr-only">Close drawer</span>
           </button>
         </div>
 
         {/* Top Controls */}
-        <div className="px-6 py-3 border-b border-border flex items-center justify-between flex-wrap gap-3">
+        <div className="px-6 py-3 border-b border-hair flex items-center justify-between flex-wrap gap-3">
           <div className="flex items-center gap-4">
             <label className="flex items-center gap-2 text-sm">
               <Switch
@@ -412,7 +412,7 @@ export function CrawlJobDrawer({
                   variant="outline"
                   size="sm"
                   disabled={cancelling || isCancelling}
-                  className="text-destructive border-destructive/30 hover:bg-destructive/10"
+                  className="text-[var(--bad)] border-[var(--bad-line)] hover:bg-[var(--bad-bg)] hover:text-[var(--bad)]"
                 >
                   {cancelling || isCancelling ? (
                     <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
@@ -455,7 +455,7 @@ export function CrawlJobDrawer({
               <div className="flex items-center gap-3">
                 <StatusBadge status={displayStatus} />
                 <Badge variant="outline" className="text-xs">{job.strategy}</Badge>
-                <span className="text-xs text-muted-foreground">
+                <span className="font-data tabular text-xs text-muted-foreground">
                   Created {new Date(job.created_at).toLocaleString()}
                 </span>
               </div>
@@ -469,14 +469,14 @@ export function CrawlJobDrawer({
               ) : null}
 
               {job.status === "FAILED" && job.failure_reason ? (
-                <Alert variant="destructive" className="border-destructive/30 bg-destructive/10">
+                <Alert variant="destructive" className="border-[var(--bad-line)] bg-[var(--bad-bg)]">
                   <AlertDescription>{job.failure_reason}</AlertDescription>
                 </Alert>
               ) : null}
 
               {/* Stats KPI grid */}
               <div>
-                <h3 className="text-sm font-medium text-muted-foreground uppercase mb-3">Statistics</h3>
+                <h3 className="th-label mb-3">Statistics</h3>
                 <p className="mb-3 text-xs text-muted-foreground">
                   &quot;URLs Handled&quot; includes pages that were loaded and pages the crawler skipped on purpose.
                   &quot;Pages Loaded&quot; counts only pages whose content was actually fetched.
@@ -489,8 +489,8 @@ export function CrawlJobDrawer({
 
               {/* Config */}
               <div>
-                <h3 className="text-sm font-medium text-muted-foreground uppercase mb-3">Configuration</h3>
-                <div className="p-4 bg-muted/50 rounded-lg">
+                <h3 className="th-label mb-3">Configuration</h3>
+                <div className="rounded-lg border border-hair bg-[var(--s-card)] p-4">
                   <ConfigSection config={job.config} />
                 </div>
               </div>

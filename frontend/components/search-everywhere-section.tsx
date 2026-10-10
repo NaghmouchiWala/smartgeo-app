@@ -1,8 +1,8 @@
 "use client"
 
 import Link from "next/link"
-import { Button } from "@/components/ui/button"
-import { ArrowRight, Sparkles } from "lucide-react"
+import { ArrowRight } from "lucide-react"
+import { Reveal, RevealLine, SectionKicker } from "@/components/reveal"
 import { getMarketingCopy } from "@/lib/marketing-copy"
 import { getLocalizedPath, type MarketingLocale } from "@/lib/marketing-locale"
 
@@ -15,53 +15,63 @@ export function SearchEverywhereSection({ locale }: SearchEverywhereSectionProps
   const contactPath = `${getLocalizedPath(locale, "/contact")}?mode=demo`
 
   return (
-    <section className="relative py-16 lg:py-24 px-6 lg:px-8 overflow-hidden">
-      <div className="absolute inset-0 bg-linear-to-br from-primary/6 via-background to-accent/5" />
-      <div className="absolute top-0 left-0 w-96 h-96 bg-primary/8 rounded-full blur-3xl opacity-50" />
-      <div className="absolute bottom-0 right-0 w-80 h-80 bg-accent/6 rounded-full blur-3xl opacity-40" />
-      <div className="absolute top-0 left-0 right-0 h-px bg-linear-to-r from-transparent via-primary/20 to-transparent" />
+    <section className="section-shell section-seam relative overflow-hidden">
+      <div className="relative mx-auto max-w-6xl px-6 lg:px-8">
+        <div className="grid grid-cols-1 gap-14 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:gap-x-14">
+          {/* Statement column: number, label, two-line headline. */}
+          <div className="lg:sticky lg:top-32 lg:self-start">
+            <SectionKicker num="01" label={copy.search.badge} />
 
-      <div className="relative max-w-6xl mx-auto">
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-16 items-center">
-          <div className="flex items-center lg:min-h-125">
-            <h2 className="text-6xl sm:text-7xl lg:text-7xl font-bold text-foreground leading-[1.05] tracking-tight">
-              {copy.search.titleLine1}
-              <br />
-              <span className="relative inline-block pt-2">
-                {copy.search.titleLine2}<span className="absolute bottom-1 left-0 w-full h-1.5 bg-primary/40 rounded-full" />
-              </span>
+            <h2 className="mt-9 text-[clamp(2.4rem,1.35rem+3.5vw,3.9rem)] leading-[1.04] font-semibold tracking-[-0.028em] text-ink-3">
+              <RevealLine index={0}>{copy.search.titleLine1}</RevealLine>
+              <RevealLine index={1} className="text-ink-1">
+                {copy.search.titleLine2}
+              </RevealLine>
             </h2>
           </div>
 
-          <div className="space-y-8">
-            <div className="inline-flex items-center gap-2 text-xs font-bold text-primary/90 tracking-widest uppercase bg-primary/8 px-5 py-2.5 rounded-full border border-primary/15">
-              <Sparkles className="w-4 h-4" />
-              <span>{copy.search.badge}</span>
+          {/* Measured reading column. */}
+          <div className="max-w-[46ch] lg:border-l lg:border-l-[var(--hair)] lg:pl-14">
+            <Reveal index={0}>
+              <p className="text-xl leading-[1.4] font-semibold tracking-[-0.02em] text-ink-1 sm:text-[1.375rem]">
+                {copy.search.lead}
+              </p>
+            </Reveal>
+
+            <div className="mt-7 space-y-6">
+              <Reveal index={1}>
+                <p className="sec-lede">{copy.search.paragraph1}</p>
+              </Reveal>
+              <Reveal index={2}>
+                <p className="sec-lede">{copy.search.paragraph2}</p>
+              </Reveal>
+              <Reveal index={3}>
+                <p className="sec-lede">{copy.search.paragraph3}</p>
+              </Reveal>
             </div>
 
-            <div className="space-y-6">
-              <p className="text-2xl font-bold text-foreground leading-tight">{copy.search.lead}</p>
-              <p className="text-lg leading-relaxed text-foreground/85 font-medium">{copy.search.paragraph1}</p>
-              <p className="text-lg leading-relaxed text-foreground/80">{copy.search.paragraph2}</p>
-              <p className="text-lg leading-relaxed text-foreground/80">{copy.search.paragraph3}</p>
-            </div>
+            <Reveal index={4} className="mt-12 border-l-2 border-[var(--chrome)] pl-6">
+              <p className="text-[1.375rem] leading-[1.35] font-semibold tracking-[-0.024em] text-ink-1 sm:text-2xl">
+                {copy.search.emphasis1}
+              </p>
+              <p className="mt-3 text-[1.375rem] leading-[1.35] font-semibold tracking-[-0.024em] text-ink-1 sm:text-2xl">
+                {copy.search.emphasis2}
+              </p>
+            </Reveal>
 
-            <div className="py-6 px-6 bg-linear-to-r from-primary/8 to-accent/5 border-l-4 border-primary rounded-lg my-4">
-              <p className="text-xl font-bold text-foreground leading-relaxed">{copy.search.emphasis1}</p>
-              <p className="text-xl font-bold text-foreground leading-relaxed mt-2">{copy.search.emphasis2}</p>
-            </div>
+            <Reveal index={5} className="mt-12 border-t border-hair pt-10">
+              <p className="text-lg leading-snug font-semibold tracking-[-0.015em] text-ink-1">
+                {copy.search.closingLead}
+              </p>
+              <p className="sec-lede mt-3">{copy.search.closingText}</p>
+            </Reveal>
 
-            <div className="space-y-3 pt-2">
-              <p className="text-lg font-semibold text-foreground">{copy.search.closingLead}</p>
-              <p className="text-lg leading-relaxed text-foreground/85">{copy.search.closingText}</p>
-            </div>
-
-            <Button size="lg" className="text-base px-8 h-14 font-semibold rounded-xl shadow-md hover:shadow-lg transition-shadow mt-4" asChild>
-              <Link href={contactPath}>
+            <Reveal index={6} className="mt-9">
+              <Link href={contactPath} className="btn-ghost btn-lg group">
                 {copy.search.cta}
-                <ArrowRight className="w-4 h-4 ml-2" />
+                <ArrowRight aria-hidden="true" className="btn-arrow h-4 w-4" />
               </Link>
-            </Button>
+            </Reveal>
           </div>
         </div>
       </div>

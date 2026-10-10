@@ -290,11 +290,11 @@ Do not commit `.env`, `.env.production`, `.env.prod` or real credentials.
 
 ## Ownership And Licensing
 
-SmartGEO / geo4seo is a proprietary product by Galylio.
+SmartGEO / geo4seo is a proprietary product by Epoxa.
 
-- Author: Mohamed Wassim Azaiez
-- Company: Galylio
-- Copyright: (c) 2026 Galylio. All rights reserved.
+- Author: Wala Naghmouchi
+- Company: Epoxa
+- Copyright: (c) 2026 Epoxa. All rights reserved.
 
 The root `LICENSE` and `NOTICE.md` files define the repository-level ownership
 position. The SaaS backend, frontend, infrastructure, recommendation engine,

@@ -45,27 +45,27 @@ export function OnboardingSteps({
               className={[
                 "rounded-lg border px-3 py-3 transition-all duration-300",
                 completed
-                  ? "border-primary/30 bg-primary/5"
+                  ? "border-hair-2 bg-[rgb(var(--c-fg)/0.05)]"
                   : active
-                    ? "border-primary bg-primary/5 shadow-sm"
-                    : "border-border bg-background/60",
+                    ? "border-chrome bg-[rgb(var(--c-fg)/0.08)] shadow-sm"
+                    : "border-hair bg-[rgb(var(--c-fg)/0.02)]",
               ].join(" ")}
             >
               <div className="flex items-center gap-2 mb-1">
                 {completed ? (
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />
+                  <CheckCircle2 className="h-4 w-4 shrink-0 rounded-full bg-chrome p-0.5 text-[var(--chrome-ink)]" />
                 ) : active ? (
-                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-chrome" />
                 ) : (
-                  <span className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[10px] ${future ? "text-muted-foreground border-muted-foreground/40" : ""}`}>
+                  <span className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[10px] ${future ? "text-ink-4 border-hair-2" : ""}`}>
                     {index + 1}
                   </span>
                 )}
-                <span className={`truncate font-medium text-sm ${future ? "text-muted-foreground" : completed ? "text-primary" : "text-foreground"}`}>
+                <span className={`truncate font-medium text-sm ${future ? "text-ink-3" : completed ? "text-ink-2" : "text-ink-1"}`}>
                   {step.label}
                 </span>
               </div>
-              <p className="text-[10px] text-muted-foreground leading-tight pl-6">{step.description}</p>
+              <p className="text-[10px] text-ink-3 leading-tight pl-6">{step.description}</p>
             </div>
           )
         })}

@@ -58,6 +58,7 @@ function PaginationLink({
           variant: isActive ? 'outline' : 'ghost',
           size,
         }),
+        'text-[var(--ink-3)] hover:text-[var(--ink-1)] data-[active=true]:bg-[var(--s-raised)] data-[active=true]:text-[var(--ink-1)]',
         className,
       )}
       {...props}
@@ -107,7 +108,10 @@ function PaginationEllipsis({
     <span
       aria-hidden
       data-slot="pagination-ellipsis"
-      className={cn('flex size-9 items-center justify-center', className)}
+      className={cn(
+        'text-[var(--ink-3)] flex size-9 items-center justify-center',
+        className,
+      )}
       {...props}
     >
       <MoreHorizontalIcon className="size-4" />

@@ -18,8 +18,17 @@ type MarketingHomeProps = {
 
 export function MarketingHome({ locale }: MarketingHomeProps) {
   return (
-    <main className="min-h-screen overflow-x-hidden bg-background">
+    <main className="relative isolate min-h-screen overflow-x-hidden bg-background">
       <HtmlLang lang={locale} />
+
+      {/* Page-wide ambient field: sits behind every section, never interactive. */}
+      <div aria-hidden="true" className="ambient pointer-events-none fixed inset-0 -z-10">
+        <div className="ambient-glow ambient-glow--key -left-[14rem] -top-[16rem] h-[44rem] w-[44rem]" />
+        <div className="ambient-glow ambient-glow--cool -right-[10rem] top-[22%] h-[36rem] w-[36rem]" />
+        <div className="ambient-grid" />
+        <div className="ambient-noise" />
+      </div>
+
       <Header locale={locale} />
       <HeroSection locale={locale} />
       <SearchEverywhereSection locale={locale} />

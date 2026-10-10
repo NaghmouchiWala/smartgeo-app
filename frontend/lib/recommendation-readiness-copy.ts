@@ -1,12 +1,12 @@
 import type { RecommendationReadinessBucket } from "@/lib/action-types"
 
 export function readinessTone(bucket?: RecommendationReadinessBucket) {
-  if (bucket === "CAN_PUBLISH") return "border-emerald-200 bg-emerald-50 text-emerald-700"
-  if (bucket === "NEEDS_APPROVAL") return "border-blue-200 bg-blue-50 text-blue-700"
-  if (bucket === "NEEDS_SETUP") return "border-amber-200 bg-amber-50 text-amber-800"
-  if (bucket === "MANUAL_WORK") return "border-slate-200 bg-slate-50 text-slate-700"
-  if (bucket === "SAFETY_CHECKS") return "border-red-200 bg-red-50 text-red-700"
-  return "border-border bg-background text-muted-foreground"
+  if (bucket === "CAN_PUBLISH") return "tone-ok"
+  if (bucket === "NEEDS_APPROVAL") return "tone-info"
+  if (bucket === "NEEDS_SETUP") return "tone-warn"
+  if (bucket === "MANUAL_WORK") return "tone-neutral"
+  if (bucket === "SAFETY_CHECKS") return "tone-bad"
+  return "tone-neutral"
 }
 
 export function readinessTitle(bucket?: RecommendationReadinessBucket) {

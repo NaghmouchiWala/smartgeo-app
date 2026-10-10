@@ -12,12 +12,19 @@ export function getWritePolicyModeLabel(mode?: WritePolicyMode | null): string {
 
 export function WritePolicyBadge({ mode }: { mode?: WritePolicyMode | null }) {
   if (!mode) return null
-  return <Badge variant={mode === "manual_review" ? "secondary" : "outline"}>{getWritePolicyModeLabel(mode)}</Badge>
+  return (
+    <Badge
+      variant={mode === "manual_review" ? "secondary" : "outline"}
+      className={mode === "auto_safe" ? "tone-ok" : mode === "companion_enhanced" ? "tone-info" : "tone-neutral"}
+    >
+      {getWritePolicyModeLabel(mode)}
+    </Badge>
+  )
 }
 
 export function CompanionBadge() {
   return (
-    <Badge variant="secondary" className="gap-1 border-blue-200 bg-blue-50 text-blue-600 dark:bg-blue-950/30 dark:text-blue-300">
+    <Badge variant="secondary" className="gap-1 tone-info">
       <Plug className="h-3 w-3" />
       Companion
     </Badge>
@@ -26,7 +33,7 @@ export function CompanionBadge() {
 
 export function VisibleContentBadge() {
   return (
-    <Badge variant="secondary" className="gap-1 border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+    <Badge variant="secondary" className="gap-1 tone-warn">
       <AlertCircle className="h-3 w-3" />
       Visible content
     </Badge>
@@ -37,10 +44,10 @@ export function RecommendationConfidenceBadge({ confidence }: { confidence?: "HI
   if (!confidence) return null
   const className =
     confidence === "HIGH"
-      ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300"
+      ? "tone-ok"
       : confidence === "MEDIUM"
-        ? "border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300"
-        : "border-slate-200 bg-slate-50 text-slate-700 dark:bg-slate-900/40 dark:text-slate-300"
+        ? "tone-warn"
+        : "tone-neutral"
   return (
     <Badge variant="secondary" className={className}>
       {confidence} confidence

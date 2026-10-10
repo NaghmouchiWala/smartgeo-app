@@ -67,7 +67,7 @@ function formatSignedFloat(value: number | null | undefined, suffix = "%", digit
 
 function toneClass(value: number | null | undefined): string {
   if (value === null || value === undefined || value === 0) return "text-foreground"
-  return value > 0 ? "text-green-700" : "text-rose-700"
+  return value > 0 ? "text-ok" : "text-bad"
 }
 
 export function MeasuredImpactSummaryCard({ loading, impact }: Props) {
@@ -81,7 +81,7 @@ export function MeasuredImpactSummaryCard({ loading, impact }: Props) {
   }
 
   return (
-    <Card className="border-green-200/70 bg-gradient-to-br from-background via-green-50/50 to-background">
+    <Card className="border-[var(--ok-line)] bg-[linear-gradient(135deg,var(--ok-bg),transparent_60%)]">
       <CardHeader className="pb-3">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
@@ -126,33 +126,33 @@ export function MeasuredImpactSummaryCard({ loading, impact }: Props) {
               <div className="rounded-xl border border-border/60 bg-background/70 p-4">
                 <div className="flex items-center justify-between">
                   <p className="text-xs uppercase tracking-wide text-muted-foreground">Clicks</p>
-                  <MousePointerClick className="h-4 w-4 text-green-700" />
+                  <MousePointerClick className="h-4 w-4 text-ok" />
                 </div>
-                <p className={`mt-3 text-3xl font-bold font-data ${toneClass(current.summary?.clicks_delta_abs)}`}>{formatSignedInt(current.summary?.clicks_delta_abs ?? 0)}</p>
+                <p className={`mt-3 text-3xl font-bold font-data tabular ${toneClass(current.summary?.clicks_delta_abs)}`}>{formatSignedInt(current.summary?.clicks_delta_abs ?? 0)}</p>
                 <p className="text-xs text-muted-foreground">vs pre-publish baseline ({formatSignedFloat(current.summary?.clicks_delta_pct)})</p>
               </div>
               <div className="rounded-xl border border-border/60 bg-background/70 p-4">
                 <div className="flex items-center justify-between">
                   <p className="text-xs uppercase tracking-wide text-muted-foreground">Impressions</p>
-                  <BarChart3 className="h-4 w-4 text-green-700" />
+                  <BarChart3 className="h-4 w-4 text-ok" />
                 </div>
-                <p className={`mt-3 text-3xl font-bold font-data ${toneClass(current.summary?.impressions_delta_abs)}`}>{formatSignedInt(current.summary?.impressions_delta_abs ?? 0)}</p>
+                <p className={`mt-3 text-3xl font-bold font-data tabular ${toneClass(current.summary?.impressions_delta_abs)}`}>{formatSignedInt(current.summary?.impressions_delta_abs ?? 0)}</p>
                 <p className="text-xs text-muted-foreground">Observed search exposure ({formatSignedFloat(current.summary?.impressions_delta_pct)})</p>
               </div>
               <div className="rounded-xl border border-border/60 bg-background/70 p-4">
                 <div className="flex items-center justify-between">
                   <p className="text-xs uppercase tracking-wide text-muted-foreground">CTR</p>
-                  <TrendingUp className="h-4 w-4 text-green-700" />
+                  <TrendingUp className="h-4 w-4 text-ok" />
                 </div>
-                <p className={`mt-3 text-3xl font-bold font-data ${toneClass(current.summary?.ctr_delta_points)}`}>{formatSignedFloat(current.summary?.ctr_delta_points, " pts", 2)}</p>
+                <p className={`mt-3 text-3xl font-bold font-data tabular ${toneClass(current.summary?.ctr_delta_points)}`}>{formatSignedFloat(current.summary?.ctr_delta_points, " pts", 2)}</p>
                 <p className="text-xs text-muted-foreground">Change in click-through rate</p>
               </div>
               <div className="rounded-xl border border-border/60 bg-background/70 p-4">
                 <div className="flex items-center justify-between">
                   <p className="text-xs uppercase tracking-wide text-muted-foreground">Avg position</p>
-                  <ArrowUpRight className="h-4 w-4 text-green-700" />
+                  <ArrowUpRight className="h-4 w-4 text-ok" />
                 </div>
-                <p className={`mt-3 text-3xl font-bold font-data ${toneClass(current.summary?.position_improvement)}`}>{current.summary?.position_improvement != null ? `+${current.summary.position_improvement}` : "--"}</p>
+                <p className={`mt-3 text-3xl font-bold font-data tabular ${toneClass(current.summary?.position_improvement)}`}>{current.summary?.position_improvement != null ? `+${current.summary.position_improvement}` : "--"}</p>
                 <p className="text-xs text-muted-foreground">Average ranking position improved</p>
               </div>
             </div>
@@ -182,7 +182,7 @@ export function MeasuredImpactSummaryCard({ loading, impact }: Props) {
                             </div>
                           </div>
                           <div className="text-right text-sm">
-                            <p className="font-medium text-green-700">{formatSignedInt(gain.clicks_delta_abs)} clicks</p>
+                            <p className="font-medium text-ok">{formatSignedInt(gain.clicks_delta_abs)} clicks</p>
                             <p className="text-muted-foreground">{formatSignedFloat(gain.clicks_delta_pct)} - {formatSignedInt(gain.impressions_delta_abs)} impressions</p>
                           </div>
                         </div>

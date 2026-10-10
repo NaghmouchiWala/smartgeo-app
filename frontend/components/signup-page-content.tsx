@@ -51,11 +51,11 @@ export function SignupPageContent({ locale }: SignupPageContentProps) {
     if (/[A-Z]/.test(pw)) score++
     if (/[0-9]/.test(pw)) score++
     if (/[^A-Za-z0-9]/.test(pw)) score++
-    if (score <= 1) return { score: 1, label: copy.strength.weak, color: "bg-destructive" }
-    if (score <= 2) return { score: 2, label: copy.strength.fair, color: "bg-orange-400" }
-    if (score <= 3) return { score: 3, label: copy.strength.good, color: "bg-yellow-400" }
-    if (score <= 4) return { score: 4, label: copy.strength.strong, color: "bg-accent" }
-    return { score: 5, label: copy.strength.veryStrong, color: "bg-accent" }
+    if (score <= 1) return { score: 1, label: copy.strength.weak, color: "bg-[var(--bad)]" }
+    if (score <= 2) return { score: 2, label: copy.strength.fair, color: "bg-[var(--bad)]" }
+    if (score <= 3) return { score: 3, label: copy.strength.good, color: "bg-[var(--warn)]" }
+    if (score <= 4) return { score: 4, label: copy.strength.strong, color: "bg-[var(--ok)]" }
+    return { score: 5, label: copy.strength.veryStrong, color: "bg-[var(--ok)]" }
   }
 
   const passwordStrength = getPasswordStrength(password)
@@ -176,35 +176,35 @@ export function SignupPageContent({ locale }: SignupPageContentProps) {
   }
 
   return (
-    <div className="min-h-screen bg-linear-to-br from-primary/5 via-background to-accent/5 flex items-center justify-center px-4 py-12">
+    <div className="min-h-screen bg-[rgb(var(--c-body))] bg-[radial-gradient(120%_80%_at_50%_-12%,rgb(var(--c-chrome)/0.07),transparent_62%)] flex items-center justify-center px-4 py-12">
       <HtmlLang lang={locale} />
       <div className="w-full max-w-md">
-        <div className="flex items-center justify-center mb-8">
-          <Link href={getLocalizedPath(locale, "/")} className="flex items-center gap-2">
+        <div className="flex items-center justify-center mb-10">
+          <Link href={getLocalizedPath(locale, "/")} className="flex items-center gap-2 rounded-[var(--r-2)]">
             <BrandLogo iconClassName="h-12 w-[170px]" />
           </Link>
         </div>
 
-        <Card className="overflow-hidden border-white/70 bg-background/95 shadow-[0_24px_80px_-32px_rgba(15,23,42,0.4)] backdrop-blur">
-          <CardHeader className="space-y-3 pb-4">
-            <div className="inline-flex w-fit items-center rounded-full border border-primary/15 bg-primary/5 px-3 py-1 text-[11px] font-medium uppercase tracking-[0.22em] text-primary/80">
+        <Card className="rounded-[var(--r-4)] border-[var(--hair)] bg-[rgb(var(--c-card)/0.72)] py-8 shadow-[0_32px_90px_-44px_rgb(0_0_0/0.95)] backdrop-blur-[14px]">
+          <CardHeader className="space-y-3 px-6 pb-5 sm:px-8">
+            <div className="inline-flex w-fit items-center rounded-full border border-[var(--hair-2)] bg-[rgb(var(--c-fg)/0.04)] px-3 py-1 text-[11px] font-medium uppercase tracking-[0.22em] text-[var(--ink-2)]">
               {copy.eyebrow}
             </div>
             <CardTitle className="text-2xl font-bold">{copy.title}</CardTitle>
             <CardDescription>{copy.subtitle}</CardDescription>
           </CardHeader>
 
-          <CardContent className="space-y-6">
+          <CardContent className="space-y-6 px-6 sm:px-8">
             {success ? (
               <div className="text-center py-6 space-y-4">
-                <div className="w-12 h-12 bg-accent/10 rounded-full flex items-center justify-center mx-auto">
-                  <svg className="w-6 h-6 text-accent" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <div className="w-12 h-12 bg-[var(--ok-bg)] border border-[var(--ok-line)] rounded-full flex items-center justify-center mx-auto">
+                  <svg className="w-6 h-6 text-[var(--ok)]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
                   </svg>
                 </div>
                 <div>
-                  <p className="font-semibold text-foreground mb-1">{copy.successTitle}</p>
-                  <p className="text-sm text-muted-foreground">{copy.successSubtitle}</p>
+                  <p className="font-semibold text-[var(--ink-1)] mb-1">{copy.successTitle}</p>
+                  <p className="text-sm text-[var(--ink-3)]">{copy.successSubtitle}</p>
                 </div>
               </div>
             ) : (
@@ -212,30 +212,30 @@ export function SignupPageContent({ locale }: SignupPageContentProps) {
                 <GoogleSignInButton locale={locale} mode="signup" onCredential={handleGoogleCredential} />
                 <div className="flex items-center gap-3">
                   <Separator className="flex-1" />
-                  <span className="text-xs uppercase tracking-[0.2em] text-muted-foreground">{copy.googleDivider}</span>
+                  <span className="text-xs uppercase tracking-[0.2em] text-[var(--ink-3)]">{copy.googleDivider}</span>
                   <Separator className="flex-1" />
                 </div>
                 <form onSubmit={handleSubmit} className="space-y-4">
-                  {error && <div className="p-3 bg-destructive/10 text-destructive border border-destructive/20 rounded-lg text-sm">{error}</div>}
+                  {error && <div className="p-3 bg-[var(--bad-bg)] text-[var(--bad)] border border-[var(--bad-line)] rounded-[var(--r-2)] text-sm">{error}</div>}
 
                   <div className="space-y-2">
-                    <Label htmlFor="fullName" className="text-sm font-medium">{copy.fullName}</Label>
+                    <Label htmlFor="fullName" className="text-sm font-medium text-[var(--ink-2)]">{copy.fullName}</Label>
                     <Input id="fullName" type="text" placeholder="John Doe" value={fullName} onChange={(e) => setFullName(e.target.value)} required className="h-10" />
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="email" className="text-sm font-medium">{copy.email}</Label>
+                    <Label htmlFor="email" className="text-sm font-medium text-[var(--ink-2)]">{copy.email}</Label>
                     <Input id="email" type="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} required className="h-10" />
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="password" className="text-sm font-medium">{copy.password}</Label>
+                    <Label htmlFor="password" className="text-sm font-medium text-[var(--ink-2)]">{copy.password}</Label>
                     <div className="relative">
                       <Input id="password" type={showPassword ? "text" : "password"} placeholder="********" value={password} onChange={(e) => setPassword(e.target.value)} required className="h-10 pr-10" />
                       <button
                         type="button"
                         onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 rounded-[var(--r-1)] text-[var(--ink-3)] transition-colors duration-[var(--t-hover)] ease-[var(--e-out-quart)] hover:text-[var(--ink-1)]"
                         aria-label={showPassword ? "Hide password" : "Show password"}
                       >
                         {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -245,22 +245,22 @@ export function SignupPageContent({ locale }: SignupPageContentProps) {
                       <div className="space-y-1.5">
                         <div className="flex gap-1">
                           {[1, 2, 3, 4, 5].map((i) => (
-                            <div key={i} className={`h-1 flex-1 rounded-full transition-colors ${i <= passwordStrength.score ? passwordStrength.color : "bg-muted"}`} />
+                            <div key={i} className={`h-1 flex-1 rounded-full transition-colors ${i <= passwordStrength.score ? passwordStrength.color : "bg-[rgb(var(--c-fg)/0.12)]"}`} />
                           ))}
                         </div>
-                        <p className="text-xs text-muted-foreground">{passwordStrength.label}</p>
+                        <p className="text-xs text-[var(--ink-3)]">{passwordStrength.label}</p>
                       </div>
                     )}
                   </div>
 
                   <div className="space-y-2">
-                    <Label htmlFor="confirmPassword" className="text-sm font-medium">{copy.confirmPassword}</Label>
+                    <Label htmlFor="confirmPassword" className="text-sm font-medium text-[var(--ink-2)]">{copy.confirmPassword}</Label>
                     <div className="relative">
                       <Input id="confirmPassword" type={showConfirmPassword ? "text" : "password"} placeholder="********" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required className="h-10 pr-10" />
                       <button
                         type="button"
                         onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 rounded-[var(--r-1)] text-[var(--ink-3)] transition-colors duration-[var(--t-hover)] ease-[var(--e-out-quart)] hover:text-[var(--ink-1)]"
                         aria-label={showConfirmPassword ? "Hide password" : "Show password"}
                       >
                         {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -268,16 +268,16 @@ export function SignupPageContent({ locale }: SignupPageContentProps) {
                     </div>
                   </div>
 
-                  <Button type="submit" className="w-full h-11 font-semibold text-base" disabled={isLoading}>
+                  <Button type="submit" className="btn-solid w-full h-11 rounded-full font-semibold text-base" disabled={isLoading}>
                     {isLoading ? copy.submitLoading : copy.submitIdle}
                   </Button>
                 </form>
               </div>
             )}
 
-            <div className="border-t border-border pt-6 text-center text-sm">
-              <span className="text-muted-foreground">{copy.haveAccount} </span>
-              <Link href={getLocalizedPath(locale, "/login")} className="text-primary hover:text-primary/80 font-medium transition-colors">
+            <div className="border-t border-[var(--hair)] pt-6 text-center text-sm">
+              <span className="text-[var(--ink-3)]">{copy.haveAccount} </span>
+              <Link href={getLocalizedPath(locale, "/login")} className="text-[var(--chrome)] font-medium underline-offset-4 transition-colors duration-[var(--t-hover)] ease-[var(--e-out-quart)] hover:underline">
                 {copy.signIn}
               </Link>
             </div>

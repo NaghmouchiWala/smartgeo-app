@@ -200,7 +200,7 @@ export function DashboardOverviewTab({
   const healthScore = overviewStats?.seo_health_score ?? 0
   const healthScoreLoaded = overviewStats !== null
   const healthColorClass =
-    healthScore >= 70 ? "text-green-600" : healthScore >= 40 ? "text-amber-600" : "text-red-600"
+    healthScore >= 70 ? "text-ok" : healthScore >= 40 ? "text-warn" : "text-bad"
   const indexabilitySummary = overviewStats?.indexability_summary ?? null
 
   const trendData = useMemo(() => {
@@ -276,7 +276,7 @@ export function DashboardOverviewTab({
                 <TooltipProvider>
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <Info className="h-4 w-4 cursor-help text-muted-foreground/50 hover:text-muted-foreground" />
+                      <Info className="h-4 w-4 cursor-help text-ink-3 hover:text-ink-1" />
                     </TooltipTrigger>
                     <TooltipContent>
                       <p className="w-50 text-xs">Overall score based on technical SEO audit, performance, and best practices.</p>
@@ -288,7 +288,7 @@ export function DashboardOverviewTab({
             <CardContent className="flex flex-col items-center justify-center gap-4 pt-2">
               <div className="relative">
                 <svg className="h-36 w-36 -rotate-90" viewBox="0 0 120 120">
-                  <circle cx="60" cy="60" r="52" fill="none" strokeWidth="8" className="text-muted/30" stroke="currentColor" />
+                  <circle cx="60" cy="60" r="52" fill="none" strokeWidth="8" className="text-[var(--ink-5)]" stroke="currentColor" />
                   <circle
                     cx="60"
                     cy="60"
@@ -302,7 +302,7 @@ export function DashboardOverviewTab({
                   />
                 </svg>
                 <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className={`text-4xl font-bold font-data ${healthScoreLoaded ? healthColorClass : "text-muted-foreground"}`}>
+                  <span className={`text-4xl font-bold font-data tabular ${healthScoreLoaded ? healthColorClass : "text-muted-foreground"}`}>
                     {healthScoreLoaded ? healthScore : "--"}
                   </span>
                   <span className="text-xs text-muted-foreground">/100</span>
@@ -317,17 +317,17 @@ export function DashboardOverviewTab({
               </p>
               {indexabilitySummary ? (
                 <div className="grid w-full grid-cols-3 gap-2">
-                  <div className="rounded-md border border-rose-300 bg-rose-600/10 px-3 py-2 text-center">
-                    <p className="text-[10px] font-medium uppercase tracking-wide text-rose-800">Blocked</p>
-                    <p className="text-lg font-bold font-data text-rose-800">{indexabilitySummary.blocked}</p>
+                  <div className="tone-bad rounded-md border px-3 py-2 text-center">
+                    <p className="text-[10px] font-medium uppercase tracking-wide">Blocked</p>
+                    <p className="text-lg font-bold font-data tabular">{indexabilitySummary.blocked}</p>
                   </div>
-                  <div className="rounded-md border border-amber-200 bg-amber-500/10 px-3 py-2 text-center">
-                    <p className="text-[10px] font-medium uppercase tracking-wide text-amber-800">At Risk</p>
-                    <p className="text-lg font-bold font-data text-amber-700">{indexabilitySummary.at_risk}</p>
+                  <div className="tone-warn rounded-md border px-3 py-2 text-center">
+                    <p className="text-[10px] font-medium uppercase tracking-wide">At Risk</p>
+                    <p className="text-lg font-bold font-data tabular">{indexabilitySummary.at_risk}</p>
                   </div>
-                  <div className="rounded-md border border-green-200 bg-green-500/10 px-3 py-2 text-center">
-                    <p className="text-[10px] font-medium uppercase tracking-wide text-green-800">Indexable</p>
-                    <p className="text-lg font-bold font-data text-green-700">{indexabilitySummary.indexable}</p>
+                  <div className="tone-ok rounded-md border px-3 py-2 text-center">
+                    <p className="text-[10px] font-medium uppercase tracking-wide">Indexable</p>
+                    <p className="text-lg font-bold font-data tabular">{indexabilitySummary.indexable}</p>
                   </div>
                 </div>
               ) : null}
@@ -355,7 +355,7 @@ export function DashboardOverviewTab({
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <Info className="h-3.5 w-3.5 cursor-help text-muted-foreground/50 hover:text-muted-foreground" />
+                        <Info className="h-3.5 w-3.5 cursor-help text-ink-3 hover:text-ink-1" />
                       </TooltipTrigger>
                       <TooltipContent>
                         <p className="w-50 text-xs">Recommendations generated by the audit that need your verification.</p>
@@ -363,10 +363,10 @@ export function DashboardOverviewTab({
                     </Tooltip>
                   </TooltipProvider>
                 </div>
-                <Zap className="h-4 w-4 text-primary" />
+                <Zap className="h-4 w-4 text-chrome-dim" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{proposedCount}</div>
+                <div className="text-3xl font-bold font-data tabular">{proposedCount}</div>
                 <p className="text-xs text-muted-foreground">Waiting for your approval</p>
               </CardContent>
             </Card>
@@ -378,7 +378,7 @@ export function DashboardOverviewTab({
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <Info className="h-3.5 w-3.5 cursor-help text-muted-foreground/50 hover:text-muted-foreground" />
+                        <Info className="h-3.5 w-3.5 cursor-help text-ink-3 hover:text-ink-1" />
                       </TooltipTrigger>
                       <TooltipContent>
                         <p className="w-56 text-xs">Approved recommendations that are currently eligible for one-click publish. Manual review, safety checks, re-audit, scheduled, and in-progress items are excluded.</p>
@@ -386,10 +386,10 @@ export function DashboardOverviewTab({
                     </Tooltip>
                   </TooltipProvider>
                 </div>
-                <CheckCircle2 className="h-4 w-4 text-green-600" />
+                <CheckCircle2 className="h-4 w-4 text-ok" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{readyToPublishCount}</div>
+                <div className="text-3xl font-bold font-data tabular">{readyToPublishCount}</div>
                 <p className="text-xs text-muted-foreground">
                   {blockedPublishCount > 0
                     ? `${blockedPublishCount} approved change${blockedPublishCount !== 1 ? "s are" : " is"} blocked by safety or review checks`
@@ -405,7 +405,7 @@ export function DashboardOverviewTab({
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <Info className="h-3.5 w-3.5 cursor-help text-muted-foreground/50 hover:text-muted-foreground" />
+                        <Info className="h-3.5 w-3.5 cursor-help text-ink-3 hover:text-ink-1" />
                       </TooltipTrigger>
                       <TooltipContent>
                         <p className="w-50 text-xs">Recommendations that have been successfully applied.</p>
@@ -413,10 +413,10 @@ export function DashboardOverviewTab({
                     </Tooltip>
                   </TooltipProvider>
                 </div>
-                <TrendingUp className="h-4 w-4 text-primary" />
+                <TrendingUp className="h-4 w-4 text-chrome-dim" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{appliedCount}</div>
+                <div className="text-3xl font-bold font-data tabular">{appliedCount}</div>
                 <p className="text-xs text-muted-foreground">Already live on your site</p>
               </CardContent>
             </Card>
@@ -432,7 +432,7 @@ export function DashboardOverviewTab({
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <Info className="h-3.5 w-3.5 cursor-help text-muted-foreground/50 hover:text-muted-foreground" />
+                        <Info className="h-3.5 w-3.5 cursor-help text-ink-3 hover:text-ink-1" />
                       </TooltipTrigger>
                       <TooltipContent>
                         <p className="w-50 text-xs">Project-level search clicks from the connected GSC dataset.</p>
@@ -440,10 +440,10 @@ export function DashboardOverviewTab({
                     </Tooltip>
                   </TooltipProvider>
                 </div>
-                <MousePointerClick className="h-4 w-4 text-primary" />
+                <MousePointerClick className="h-4 w-4 text-chrome-dim" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{totalClicks.toLocaleString()}</div>
+                <div className="text-3xl font-bold font-data tabular">{totalClicks.toLocaleString()}</div>
                 <p className="text-xs text-muted-foreground">Project-wide search clicks</p>
               </CardContent>
             </Card>
@@ -455,7 +455,7 @@ export function DashboardOverviewTab({
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <Info className="h-3.5 w-3.5 cursor-help text-muted-foreground/50 hover:text-muted-foreground" />
+                        <Info className="h-3.5 w-3.5 cursor-help text-ink-3 hover:text-ink-1" />
                       </TooltipTrigger>
                       <TooltipContent>
                         <p className="w-50 text-xs">Project-level search impressions from the connected GSC dataset.</p>
@@ -463,10 +463,10 @@ export function DashboardOverviewTab({
                     </Tooltip>
                   </TooltipProvider>
                 </div>
-                <Eye className="h-4 w-4 text-primary" />
+                <Eye className="h-4 w-4 text-chrome-dim" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{totalImpressions.toLocaleString()}</div>
+                <div className="text-3xl font-bold font-data tabular">{totalImpressions.toLocaleString()}</div>
                 <p className="text-xs text-muted-foreground">Project-wide search impressions</p>
               </CardContent>
             </Card>
@@ -478,7 +478,7 @@ export function DashboardOverviewTab({
                   <TooltipProvider>
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <Info className="h-3.5 w-3.5 cursor-help text-muted-foreground/50 hover:text-muted-foreground" />
+                        <Info className="h-3.5 w-3.5 cursor-help text-ink-3 hover:text-ink-1" />
                       </TooltipTrigger>
                       <TooltipContent>
                         <p className="w-50 text-xs">Average recommendation priority score across the current latest-scan recommendation set.</p>
@@ -486,10 +486,10 @@ export function DashboardOverviewTab({
                     </Tooltip>
                   </TooltipProvider>
                 </div>
-                <FileText className="h-4 w-4 text-primary" />
+                <FileText className="h-4 w-4 text-chrome-dim" />
               </CardHeader>
               <CardContent>
-                <div className="text-3xl font-bold font-data">{avgPriority}</div>
+                <div className="text-3xl font-bold font-data tabular">{avgPriority}</div>
                 <p className="text-xs text-muted-foreground">Average priority score across current recommendations</p>
               </CardContent>
             </Card>
@@ -509,7 +509,7 @@ export function DashboardOverviewTab({
       />
 
       {!loading ? (
-        <Card className="border-primary/20 bg-primary/5">
+        <Card className="border-hair-2 bg-[var(--s-raised)]">
           <CardContent className="pt-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="grid gap-1 text-sm">
@@ -538,9 +538,9 @@ export function DashboardOverviewTab({
             {loading ? (
               <Skeleton className="h-64 w-full" />
             ) : !hasTrendData ? (
-              <div className="flex min-h-[250px] flex-col justify-between rounded-2xl border border-dashed border-border bg-gradient-to-br from-background via-primary/5 to-background p-6">
+              <div className="flex min-h-[250px] flex-col justify-between rounded-2xl border border-dashed border-hair-2 bg-gradient-to-br from-[var(--s-sunken)] via-[var(--s-tint)] to-[var(--s-sunken)] p-6">
                 <div className="space-y-3">
-                  <div className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                  <div className="inline-flex h-11 w-11 items-center justify-center rounded-2xl bg-[rgb(var(--c-chrome)/0.1)] text-chrome">
                     <SearchCheck className="h-5 w-5" />
                   </div>
                   <div className="space-y-2">
@@ -628,14 +628,14 @@ export function DashboardOverviewTab({
                       }
                     }}
                   >
-                    {actionsByType.map((entry, index) => (
+                    {actionsByType.map((entry) => (
                       <Cell
                         key={`type-cell-${entry.type}`}
-                        fill={isTypeActive(entry.type) ? `var(--chart-${(index % 5) + 1})` : "var(--chart-3)"}
+                        fill={isTypeActive(entry.type) ? "var(--chart-1)" : "rgb(var(--c-fg) / 0.62)"}
                         fillOpacity={isTypeActive(entry.type) ? 1 : 0.65}
                       />
                     ))}
-                    <LabelList dataKey="count" position="right" className="fill-muted-foreground text-xs" />
+                    <LabelList dataKey="count" position="right" className="fill-[var(--ink-2)] text-xs" />
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
@@ -661,7 +661,7 @@ export function DashboardOverviewTab({
               ))}
             </div>
           ) : displayedTopActions.length === 0 ? (
-            <div className="rounded-md border border-border bg-muted/20 p-4 text-sm text-muted-foreground">
+            <div className="rounded-md border border-hair bg-[var(--s-sunken)] p-4 text-sm text-muted-foreground">
               {selectedTypeFilter
                 ? `No opportunities of type "${formatActionType(selectedTypeFilter)}" were returned for the latest scan.`
                 : "No opportunities yet. Run a site scan to generate recommendations."}
@@ -672,15 +672,15 @@ export function DashboardOverviewTab({
                 <button
                   key={action.id}
                   onClick={() => onActionClick?.(action)}
-                  className="flex w-full items-center gap-4 rounded-lg border border-border p-4 text-left transition-colors hover:bg-muted/50"
+                  className="flex w-full items-center gap-4 rounded-lg border border-hair p-4 text-left transition-colors duration-[240ms] ease-[var(--e-out-quart)] hover:border-hair-2 hover:bg-[var(--s-raised)]"
                 >
                   <div
-                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold ${
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold tabular ${
                       action.priority_score >= 85
-                        ? "bg-red-500/10 text-red-600"
+                        ? "tone-bad"
                         : action.priority_score >= 70
-                          ? "bg-amber-500/10 text-amber-600"
-                          : "bg-blue-500/10 text-blue-600"
+                          ? "tone-warn"
+                          : "tone-info"
                     }`}
                   >
                     {action.priority_score}
@@ -714,29 +714,29 @@ export function DashboardOverviewTab({
             <div className="space-y-1.5">
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">To review</span>
-                <span className="font-semibold">{proposedCount}</span>
+                <span className="font-semibold tabular">{proposedCount}</span>
               </div>
               <Progress value={allActionsCount > 0 ? (proposedCount / allActionsCount) * 100 : 0} className="h-2" />
             </div>
             <div className="space-y-1.5">
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">Ready to publish</span>
-                <span className="font-semibold">{readyToPublishCount}</span>
+                <span className="font-semibold tabular">{readyToPublishCount}</span>
               </div>
               <Progress value={allActionsCount > 0 ? (readyToPublishCount / allActionsCount) * 100 : 0} className="h-2" />
             </div>
             <div className="space-y-1.5">
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">Published</span>
-                <span className="font-semibold">{appliedCount}</span>
+                <span className="font-semibold tabular">{appliedCount}</span>
               </div>
               <Progress value={allActionsCount > 0 ? (appliedCount / allActionsCount) * 100 : 0} className="h-2" />
             </div>
 
-            <div className="border-t border-border pt-2">
+            <div className="border-t border-hair pt-2">
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">Total recommendations</span>
-                <span className="font-bold">{allActionsCount}</span>
+                <span className="font-bold tabular">{allActionsCount}</span>
               </div>
             </div>
           </CardContent>

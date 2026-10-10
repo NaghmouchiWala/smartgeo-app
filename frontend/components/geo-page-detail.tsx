@@ -64,12 +64,12 @@ function getScoreColor(score: number | undefined): string {
     return "text-muted-foreground"
   }
   if (score >= 70) {
-    return "text-green-600 dark:text-green-500"
+    return "text-ok"
   }
   if (score >= 40) {
-    return "text-amber-600 dark:text-amber-500"
+    return "text-warn"
   }
-  return "text-destructive dark:text-red-500"
+  return "text-bad"
 }
 
 function getStatus(value: number | undefined): string {
@@ -80,10 +80,10 @@ function getStatus(value: number | undefined): string {
 }
 
 function getStatusClass(value: number | undefined): string {
-  if (value === undefined) return "bg-muted text-muted-foreground"
-  if (value >= 70) return "bg-green-500/15 text-green-700 dark:bg-green-500/10 dark:text-green-400"
-  if (value >= 40) return "bg-amber-500/15 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400"
-  return "bg-destructive/15 text-destructive dark:bg-destructive/10 dark:text-red-400"
+  if (value === undefined) return "tone-neutral"
+  if (value >= 70) return "tone-ok"
+  if (value >= 40) return "tone-warn"
+  return "tone-bad"
 }
 
 function clampText(value: string, max = 140): string {
@@ -169,13 +169,13 @@ function CircularScore({ score }: { score: number | undefined }) {
   }, [score, targetValue])
 
   const strokeColor =
-    score === undefined ? "currentColor" : score >= 70 ? "#16a34a" : score >= 40 ? "#d97706" : "#dc2626"
+    score === undefined ? "currentColor" : score >= 70 ? "#52E08A" : score >= 40 ? "#F5C451" : "#FF6B6B"
 
   return (
     <div className="relative flex items-center justify-center p-2">
       <svg className="h-28 w-28 -rotate-90 transform drop-shadow-sm">
         <circle
-          className="text-muted/30"
+          className="text-[rgb(var(--c-fg)/0.10)]"
           strokeWidth="6"
           stroke="currentColor"
           fill="transparent"
@@ -198,10 +198,10 @@ function CircularScore({ score }: { score: number | undefined }) {
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className={`text-4xl font-black tracking-tighter ${colorClass}`}>
+        <span className={`stat-value font-data tabular text-4xl tracking-tighter ${colorClass}`}>
           {score !== undefined ? Math.round(animatedValue) : "-"}
         </span>
-        <span className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground/70">
+        <span className="text-[10px] font-bold uppercase tracking-widest text-ink-3">
           / 100
         </span>
       </div>
@@ -221,10 +221,16 @@ function ScoreItem({
   icon: ElementType
 }) {
   const statusBg =
-    value === undefined ? "bg-muted" : value >= 70 ? "bg-green-500" : value >= 40 ? "bg-amber-500" : "bg-destructive"
+    value === undefined
+      ? "bg-[rgb(var(--c-fg)/0.14)]"
+      : value >= 70
+        ? "bg-[var(--ok)]"
+        : value >= 40
+          ? "bg-[var(--warn)]"
+          : "bg-[var(--bad)]"
 
   return (
-    <div className="group relative overflow-hidden rounded-xl border border-border/60 bg-card p-3 shadow-sm transition-all hover:border-primary/20 hover:bg-muted/20">
+    <div className="group relative overflow-hidden rounded-xl border border-hair bg-[var(--s-card)] p-3 transition-all duration-[var(--t-hover)] ease-[var(--e-out-quart)] hover:border-hair-2 hover:bg-[var(--s-raised)]">
       <div className="mb-3 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <div className="rounded-lg bg-primary/10 p-1.5 text-primary">
@@ -235,7 +241,7 @@ function ScoreItem({
         <div className="flex items-center gap-2">
           <span
             className={cn(
-              "rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide",
+              "rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide",
               getStatusClass(value),
             )}
           >
@@ -246,7 +252,7 @@ function ScoreItem({
           </span>
         </div>
       </div>
-      <div className="mb-2 h-1.5 w-full overflow-hidden rounded-full bg-muted/60">
+      <div className="mb-2 h-1.5 w-full overflow-hidden rounded-full bg-[var(--s-sunken)]">
         <div className={cn("h-full transition-all duration-1000", statusBg)} style={{ width: `${value || 0}%` }} />
       </div>
       <p className="text-xs leading-relaxed text-muted-foreground">{recommendation}</p>
@@ -260,7 +266,7 @@ function ActionCard({ action }: { action: GeoActionSummary }) {
   const scoreLabel = action.scoreKey ? SCORE_KEY_LABELS[action.scoreKey] ?? "Related driver" : null
 
   return (
-    <Card className="gap-4 border-border/60 bg-card/80 py-4">
+    <Card className="gap-4 border-[var(--hair)] py-4">
       <CardHeader className="px-4 pb-0">
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1">
@@ -405,7 +411,7 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
   return (
     <Sheet open={isOpen} onOpenChange={onClose}>
       <SheetContent className="w-full overflow-y-auto border-l shadow-2xl sm:max-w-lg">
-        <SheetHeader className="mb-6 border-b border-border/50 pb-6">
+        <SheetHeader className="mb-6 border-b border-hair pb-6">
           <SheetTitle className="flex items-center gap-2 text-xl font-bold">
             <Sparkles className="h-5 w-5 text-primary" />
             AI Visibility Detail
@@ -447,12 +453,12 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
                   </Badge>
                 ) : null}
               </div>
-              <div className="flex items-center gap-2 rounded-lg bg-muted/40 p-3 ring-1 ring-border/50">
+              <div className="flex items-center gap-2 rounded-lg bg-[var(--s-card)] p-3 ring-1 ring-[var(--hair-2)]">
                 <LinkIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
                 <p className="truncate font-mono text-[11px] text-muted-foreground" title={page.url}>
                   {page.url}
                 </p>
-                <Button variant="ghost" size="icon" asChild className="ml-auto h-6 w-6 shrink-0 shadow-sm hover:bg-background">
+                <Button variant="ghost" size="icon" asChild className="ml-auto h-6 w-6 shrink-0 hover:bg-[var(--s-raised)]">
                   <a href={page.url} target="_blank" rel="noopener noreferrer">
                     <ExternalLink className="h-3 w-3" />
                   </a>
@@ -460,7 +466,7 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
               </div>
             </div>
 
-            <div className="relative overflow-hidden rounded-2xl border border-primary/20 bg-gradient-to-br from-primary/10 via-primary/5 to-background p-6 shadow-sm">
+            <div className="relative overflow-hidden rounded-2xl border border-hair-2 bg-[var(--s-card)] bg-gradient-to-br from-[rgb(var(--c-chrome)/0.08)] via-[rgb(var(--c-chrome)/0.03)] to-transparent p-6">
               <div className="relative z-10 flex flex-col items-center justify-center gap-2">
                 <h3 className="text-sm font-semibold text-foreground/80">Overall AI Visibility</h3>
                 <CircularScore score={page.geoTotalScore} />
@@ -468,11 +474,11 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
                   Scored out of 100 based on core AI search drivers.
                 </p>
               </div>
-              <div className="absolute -left-12 -top-12 h-32 w-32 rounded-full bg-primary/5 blur-2xl" />
-              <div className="absolute -bottom-8 -right-8 h-24 w-24 rounded-full bg-primary/10 blur-xl" />
+              <div className="absolute -left-12 -top-12 h-32 w-32 rounded-full bg-[rgb(var(--c-chrome)/0.05)] blur-2xl" />
+              <div className="absolute -bottom-8 -right-8 h-24 w-24 rounded-full bg-[rgb(var(--c-chrome)/0.08)] blur-xl" />
             </div>
 
-            <Card className="gap-4 border-primary/10 bg-primary/5 py-5">
+            <Card className="gap-4 border-[rgb(var(--c-chrome)/0.16)] py-5">
               <CardHeader className="px-5 pb-0">
                 <CardTitle className="flex items-center gap-2 text-sm">
                   <Target className="h-4 w-4 text-primary" />
@@ -484,19 +490,19 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
                   {pageWhyItMatters}
                 </p>
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                  <div className="rounded-xl border border-border/60 bg-background/80 p-3">
+                  <div className="rounded-xl border border-hair bg-[var(--s-sunken)] p-3">
                     <p className="text-[11px] uppercase tracking-wide text-muted-foreground">AI Visibility</p>
                     <p className={cn("mt-1 text-lg font-bold", getScoreColor(page.geoTotalScore))}>{page.geoTotalScore ?? "-"}</p>
                   </div>
-                  <div className="rounded-xl border border-border/60 bg-background/80 p-3">
+                  <div className="rounded-xl border border-hair bg-[var(--s-sunken)] p-3">
                     <p className="text-[11px] uppercase tracking-wide text-muted-foreground">SEO</p>
                     <p className="mt-1 text-lg font-bold text-foreground">{page.seoScore ?? "-"}</p>
                   </div>
-                  <div className="rounded-xl border border-border/60 bg-background/80 p-3">
+                  <div className="rounded-xl border border-hair bg-[var(--s-sunken)] p-3">
                     <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Main blocker</p>
                     <p className="mt-1 text-sm font-semibold text-foreground">{page.mainBlocker || "Not available"}</p>
                   </div>
-                  <div className="rounded-xl border border-border/60 bg-background/80 p-3">
+                  <div className="rounded-xl border border-hair bg-[var(--s-sunken)] p-3">
                     <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Search demand</p>
                     <p className="mt-1 text-sm font-semibold text-foreground">
                       {typeof page.impressions === "number" ? `${page.impressions.toLocaleString()} impressions` : "Not available"}
@@ -524,13 +530,13 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
               </CardHeader>
               <CardContent className="space-y-3 px-5">
                 {page.recommendedFocus ? (
-                  <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-3 text-sm text-foreground/85">
+                  <div className="rounded-xl border border-[var(--warn-line)] bg-[var(--warn-bg)] p-3 text-sm text-foreground/85">
                     {page.recommendedFocus}
                   </div>
                 ) : null}
                 <div className="space-y-3">
                   {nextSteps.map((step, index) => (
-                    <div key={`${step.title}-${index}`} className="flex gap-3 rounded-xl border border-border/60 bg-card/70 p-3">
+                    <div key={`${step.title}-${index}`} className="flex gap-3 rounded-xl border border-hair bg-fg-faint p-3">
                       <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/10 text-xs font-bold text-primary">
                         {index + 1}
                       </div>
@@ -589,7 +595,7 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
             </div>
 
             {(page.topics.length > 0 || page.entities.length > 0) && (
-              <div className="grid gap-6 rounded-xl border border-border/50 bg-muted/20 p-5">
+              <div className="grid gap-6 rounded-xl border border-hair bg-fg-faint p-5">
                 {page.topics.length > 0 && (
                   <div>
                     <h3 className="mb-3 flex items-center text-[13px] font-semibold text-foreground/80">
@@ -646,23 +652,23 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
                   <CardTitle className="text-sm">AI response checks</CardTitle>
                 </CardHeader>
                 <CardContent className="grid grid-cols-2 gap-3 px-5 md:grid-cols-4">
-                  <div className="rounded-xl border border-border/60 bg-card/80 p-3">
+                  <div className="rounded-xl border border-hair bg-fg-faint p-3">
                     <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Tests run</p>
                     <p className="mt-1 text-sm font-semibold text-foreground">{page.promptTest.promptsTested ?? "-"}</p>
                   </div>
-                  <div className="rounded-xl border border-border/60 bg-card/80 p-3">
+                  <div className="rounded-xl border border-hair bg-fg-faint p-3">
                     <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Content match</p>
                     <p className={cn("mt-1 text-sm font-semibold", getScoreColor(page.promptTest.presenceScore))}>
                       {page.promptTest.presenceScore ?? "-"}
                     </p>
                   </div>
-                  <div className="rounded-xl border border-border/60 bg-card/80 p-3">
+                  <div className="rounded-xl border border-hair bg-fg-faint p-3">
                     <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Fact reuse</p>
                     <p className={cn("mt-1 text-sm font-semibold", getScoreColor(page.promptTest.factsReusedScore))}>
                       {page.promptTest.factsReusedScore ?? "-"}
                     </p>
                   </div>
-                  <div className="rounded-xl border border-border/60 bg-card/80 p-3">
+                  <div className="rounded-xl border border-hair bg-fg-faint p-3">
                     <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Source mention</p>
                     <p className={cn("mt-1 text-sm font-semibold", getScoreColor(page.promptTest.attributionScore))}>
                       {page.promptTest.attributionScore ?? "-"}
@@ -672,15 +678,15 @@ export function GeoPageDetailDrawer({ projectId, pageId, isOpen, onClose }: GeoP
               </Card>
             ) : null}
 
-            <div className="space-y-3 border-t border-border/50 pt-4">
-              <Alert className="border-muted bg-muted/40 text-muted-foreground">
+            <div className="space-y-3 border-t border-hair pt-4">
+              <Alert className="border-[var(--hair)] bg-[rgb(var(--c-fg)/0.02)] text-muted-foreground">
                 <AlertDescription className="text-[11px] leading-relaxed">
                   AI visibility metrics are proxy indicators based on observable signals. They help prioritize content work, but they do not guarantee citations.
                 </AlertDescription>
               </Alert>
 
               {page.updatedAt ? (
-                <p className="text-center text-[11px] font-medium text-muted-foreground/60">
+                <p className="text-center text-[11px] font-medium text-ink-3">
                   Last updated: {new Date(page.updatedAt).toLocaleString()}. Review again after the next crawl.
                 </p>
               ) : null}

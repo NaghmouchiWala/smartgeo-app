@@ -48,12 +48,12 @@ function scoreColor(score: number | undefined): string {
     return "text-muted-foreground"
   }
   if (score >= 70) {
-    return "text-green-600"
+    return "text-ok"
   }
   if (score >= 40) {
-    return "text-amber-600"
+    return "text-warn"
   }
-  return "text-destructive"
+  return "text-bad"
 }
 
 export function GeoOverviewTab({ projectId }: { projectId: string }) {
@@ -226,9 +226,9 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
   if (error && !overview && !loadingOverview) {
     return (
       <div className="p-6">
-        <Card className="border-destructive/40">
+        <Card className="border-[var(--bad-line)]">
           <CardContent className="p-6">
-            <div className="flex items-center gap-3 text-destructive">
+            <div className="flex items-center gap-3 text-bad">
               <AlertTriangle className="h-5 w-5" />
               <p className="font-medium">{error}</p>
             </div>
@@ -262,7 +262,7 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
           ) : null}
 
           {!loadingOverview && hasGeoData && topBlockers.length > 0 ? (
-            <Card className="border-amber-200 bg-amber-50/40 dark:border-amber-900 dark:bg-amber-950/20">
+            <Card className="border-[var(--warn-line)] bg-[var(--warn-bg)]">
               <CardHeader className="pb-2">
                 <CardTitle className="text-base">Top blockers to fix first</CardTitle>
                 <CardDescription>
@@ -374,13 +374,13 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
                   </>
                 ) : (
                   <>
-                    <div className="rounded-lg border p-4">
+                    <div className="rounded-lg border border-hair bg-fg-faint p-4">
                       <p className="text-xs text-muted-foreground">AI response coverage</p>
-                      <p className="text-2xl font-bold font-data">
+                      <p className="stat-value font-data">
                         {Math.round((overview?.promptTestCoverageRatio ?? 0) * 100)}%
                       </p>
                     </div>
-                    <div className="rounded-lg border p-4">
+                    <div className="rounded-lg border border-hair bg-fg-faint p-4">
                       <p className="text-xs text-muted-foreground">Last updated</p>
                       <p className="text-sm font-medium">
                         {overview?.lastUpdated
@@ -492,9 +492,9 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
               ) : (
                 <>
                   <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
+                    <table className="data-table w-full text-sm">
                       <thead>
-                        <tr className="border-b border-border text-left text-xs font-medium uppercase text-muted-foreground">
+                        <tr className="text-left">
                           <th className="px-3 py-3">URL</th>
                           <th className="px-3 py-3 text-center">AI Visibility</th>
                           <th className="px-3 py-3 text-center">SEO</th>
@@ -507,11 +507,11 @@ export function GeoOverviewTab({ projectId }: { projectId: string }) {
                         {pages.map((row) => (
                           <tr
                             key={row.pageId}
-                            className="border-b border-border transition-colors hover:bg-muted/40"
+                            className="transition-colors"
                           >
                             <td className="max-w-sm px-3 py-3" title={row.url}>
                               <div className="space-y-1">
-                                <p className="truncate font-mono text-xs">{row.url}</p>
+                                <p className="truncate font-data text-xs">{row.url}</p>
                                 <div className="flex flex-wrap gap-2">
                                   <Badge variant="outline" className="text-xs">
                                     {row.intent}

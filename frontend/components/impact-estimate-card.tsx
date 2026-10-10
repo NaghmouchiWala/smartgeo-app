@@ -36,10 +36,10 @@ export function ImpactEstimateCard({ estimate, loading }: ImpactEstimateCardProp
 
   if (!hasPageBaseline) {
     return (
-      <Card className="border-blue-200 bg-blue-50/60 dark:border-blue-900 dark:bg-blue-950/20">
+      <Card className="border-[var(--info-line)] bg-[var(--info-bg)]">
         <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
           <CardTitle className="text-sm font-medium flex items-center gap-2">
-            <Eye className="h-4 w-4 text-blue-600" />
+            <Eye className="h-4 w-4 text-info" />
             Impact tracking
           </CardTitle>
           <Badge variant="secondary">Baseline pending</Badge>
@@ -48,11 +48,11 @@ export function ImpactEstimateCard({ estimate, loading }: ImpactEstimateCardProp
           <div className="grid grid-cols-2 gap-4 mt-2 md:grid-cols-4">
             <div className="flex flex-col">
               <span className="text-xs text-muted-foreground">Actions</span>
-              <span className="text-2xl font-bold">{estimate.total_actions}</span>
+              <span className="text-2xl font-bold font-data tabular">{estimate.total_actions}</span>
             </div>
             <div className="flex flex-col">
               <span className="text-xs text-muted-foreground">Pages affected</span>
-              <span className="text-2xl font-bold">{estimate.pages_affected}</span>
+              <span className="text-2xl font-bold font-data tabular">{estimate.pages_affected}</span>
             </div>
             <div className="flex flex-col">
               <span className="text-xs text-muted-foreground">Measurement</span>
@@ -64,7 +64,7 @@ export function ImpactEstimateCard({ estimate, loading }: ImpactEstimateCardProp
             </div>
           </div>
           <div className="mt-4 flex items-start gap-2 rounded-md border bg-background/60 p-2 text-xs text-muted-foreground">
-            <AlertCircle className="h-4 w-4 shrink-0 text-blue-500" />
+            <AlertCircle className="h-4 w-4 shrink-0 text-info" />
             <p>SmartGEO can preview these changes now; impact measurement starts once Search Console has page data.</p>
           </div>
         </CardContent>
@@ -87,21 +87,21 @@ export function ImpactEstimateCard({ estimate, loading }: ImpactEstimateCardProp
         <div className="grid grid-cols-2 gap-4 mt-2 md:grid-cols-4">
           <div className="flex flex-col">
             <span className="text-xs text-muted-foreground">Actions</span>
-            <span className="text-2xl font-bold">{estimate.total_actions}</span>
+            <span className="text-2xl font-bold font-data tabular">{estimate.total_actions}</span>
           </div>
           <div className="flex flex-col">
             <span className="text-xs text-muted-foreground">Pages Affected</span>
-            <span className="text-2xl font-bold">{estimate.pages_affected}</span>
+            <span className="text-2xl font-bold font-data tabular">{estimate.pages_affected}</span>
           </div>
           <div className="flex flex-col">
             <span className="text-xs text-muted-foreground">Traffic Change</span>
-            <span className={`text-2xl font-bold ${isPositive ? "text-emerald-600" : isNeutral ? "text-muted-foreground" : "text-red-600"}`}>
+            <span className={`text-2xl font-bold font-data tabular ${isPositive ? "text-ok" : isNeutral ? "text-muted-foreground" : "text-bad"}`}>
               {isPositive ? "+" : ""}{estimate.estimated_traffic_change_pct.toFixed(1)}%
             </span>
           </div>
           <div className="flex flex-col">
             <span className="text-xs text-muted-foreground">Impressions Delta</span>
-            <div className="flex items-center gap-2 text-sm font-medium mt-1">
+            <div className="flex items-center gap-2 text-sm font-medium mt-1 font-data tabular">
               <span className="flex items-center gap-1" title="Estimated impressions change">
                 <Eye className="h-3 w-3 text-muted-foreground" />
                 {estimate.estimated_impressions_change >= 0 ? "+" : ""}
@@ -112,7 +112,7 @@ export function ImpactEstimateCard({ estimate, loading }: ImpactEstimateCardProp
         </div>
         {isLowConfidence && (
           <div className="mt-4 flex items-start gap-2 text-xs text-muted-foreground bg-background/50 p-2 rounded-md border">
-            <AlertCircle className="h-4 w-4 text-amber-500 shrink-0" />
+            <AlertCircle className="h-4 w-4 text-warn shrink-0" />
             <p>Low confidence estimate due to limited historical GSC data for these specific pages.</p>
           </div>
         )}

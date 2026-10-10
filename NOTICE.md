@@ -1,12 +1,12 @@
 # SmartGEO Notice
 
-SmartGEO and geo4seo are products of Galylio.
+SmartGEO and geo4seo are products of Epoxa.
 
-- Author: Mohamed Wassim Azaiez
-- Company: Galylio
+- Author: Wala Naghmouchi
+- Company: Epoxa
 - Product: SmartGEO / geo4seo
 - Primary domain: `geo4seo.com`
-- Copyright: (c) 2026 Galylio. All rights reserved.
+- Copyright: (c) 2026 Epoxa. All rights reserved.
 
 The SmartGEO SaaS codebase, including the backend, frontend, infrastructure,
 recommendation engine, execution engine, documentation, and product logic, is

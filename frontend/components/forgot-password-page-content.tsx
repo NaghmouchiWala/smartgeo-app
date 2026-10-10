@@ -91,33 +91,33 @@ export function ForgotPasswordPageContent({ locale }: ForgotPasswordPageContentP
   }
 
   return (
-    <div className="min-h-screen bg-linear-to-br from-primary/5 via-background to-accent/5 flex items-center justify-center px-4 py-12">
+    <div className="min-h-screen bg-[rgb(var(--c-body))] bg-[radial-gradient(120%_80%_at_50%_-12%,rgb(var(--c-chrome)/0.07),transparent_62%)] flex items-center justify-center px-4 py-12">
       <HtmlLang lang={locale} />
       <div className="w-full max-w-md">
-        <div className="flex items-center justify-center mb-8">
-          <Link href={getLocalizedPath(locale, "/")} className="flex items-center gap-2">
+        <div className="flex items-center justify-center mb-10">
+          <Link href={getLocalizedPath(locale, "/")} className="flex items-center gap-2 rounded-[var(--r-2)]">
             <BrandLogo iconClassName="h-12 w-[170px]" />
           </Link>
         </div>
 
-        <Card className="border-border/50 shadow-lg">
-          <CardHeader className="space-y-2">
+        <Card className="rounded-[var(--r-4)] border-[var(--hair)] bg-[rgb(var(--c-card)/0.72)] py-8 shadow-[0_32px_90px_-44px_rgb(0_0_0/0.95)] backdrop-blur-[14px]">
+          <CardHeader className="space-y-2 px-6 sm:px-8">
             <CardTitle className="text-2xl font-bold">{copy.title}</CardTitle>
             <CardDescription>{copy.subtitle}</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-5">
+          <CardContent className="space-y-5 px-6 sm:px-8">
             {error ? (
-              <div className="p-3 bg-destructive/10 text-destructive border border-destructive/20 rounded-lg text-sm">{error}</div>
+              <div className="p-3 bg-[var(--bad-bg)] text-[var(--bad)] border border-[var(--bad-line)] rounded-[var(--r-2)] text-sm">{error}</div>
             ) : null}
             {success ? (
-              <div className="rounded-lg border border-accent/20 bg-accent/10 p-4 text-sm text-foreground">
+              <div className="rounded-[var(--r-2)] border border-[var(--ok-line)] bg-[var(--ok-bg)] p-4 text-sm text-[var(--ink-1)]">
                 <p className="font-semibold">{copy.sentTitle}</p>
-                <p className="text-muted-foreground">{copy.backToLogin}</p>
+                <p className="text-[var(--ink-3)]">{copy.backToLogin}</p>
               </div>
             ) : null}
 
             <div className="space-y-2">
-              <Label htmlFor="reset-email">{copy.email}</Label>
+              <Label htmlFor="reset-email" className="text-[var(--ink-2)]">{copy.email}</Label>
               <Input
                 id="reset-email"
                 type="email"
@@ -130,22 +130,22 @@ export function ForgotPasswordPageContent({ locale }: ForgotPasswordPageContentP
 
             {!hasSentCode ? (
               <>
-                <Button type="button" className="w-full h-11 font-semibold text-base" onClick={handleSendCode} disabled={isSending}>
+                <Button type="button" className="btn-solid w-full h-11 rounded-full font-semibold text-base" onClick={handleSendCode} disabled={isSending}>
                   {isSending ? copy.sendLoading : copy.sendIdle}
                 </Button>
-                <p className="text-sm text-muted-foreground text-center">{copy.sentSubtitle}</p>
+                <p className="text-sm text-[var(--ink-3)] text-center">{copy.sentSubtitle}</p>
               </>
             ) : (
               <div className="space-y-4">
-                <div className="rounded-lg border border-border/60 bg-muted/30 p-3 text-sm text-muted-foreground">
+                <div className="rounded-[var(--r-2)] border border-[var(--hair)] bg-[rgb(var(--c-fg)/0.03)] p-3 text-sm text-[var(--ink-2)]">
                   {copy.sentTitle}. {copy.sentSubtitle}
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="reset-code">{copy.code}</Label>
+                  <Label htmlFor="reset-code" className="text-[var(--ink-2)]">{copy.code}</Label>
                   <Input id="reset-code" inputMode="numeric" maxLength={6} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))} />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="new-password">{copy.newPassword}</Label>
+                  <Label htmlFor="new-password" className="text-[var(--ink-2)]">{copy.newPassword}</Label>
                   <Input
                     id="new-password"
                     type="password"
@@ -153,14 +153,14 @@ export function ForgotPasswordPageContent({ locale }: ForgotPasswordPageContentP
                     onChange={(event) => setNewPassword(event.target.value)}
                   />
                 </div>
-                <Button type="button" className="w-full h-11 font-semibold text-base" onClick={handleResetPassword} disabled={isResetting}>
+                <Button type="button" className="btn-solid w-full h-11 rounded-full font-semibold text-base" onClick={handleResetPassword} disabled={isResetting}>
                   {isResetting ? copy.resetLoading : copy.resetIdle}
                 </Button>
               </div>
             )}
 
             <div className="pt-2 text-center text-sm">
-              <Link href={getLocalizedPath(locale, "/login")} className="text-primary hover:text-primary/80 font-medium transition-colors">
+              <Link href={getLocalizedPath(locale, "/login")} className="text-[var(--chrome)] font-medium underline-offset-4 transition-colors duration-[var(--t-hover)] ease-[var(--e-out-quart)] hover:underline">
                 {copy.backToLogin}
               </Link>
             </div>

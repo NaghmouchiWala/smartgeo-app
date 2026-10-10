@@ -203,7 +203,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot }: Pr
         ) : (
           <>
             {currentSnapshot?.error ? (
-              <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-900">
+              <div className="rounded-xl border tone-warn px-4 py-3 text-sm">
                 {currentSnapshot.error}
               </div>
             ) : null}
@@ -213,25 +213,25 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot }: Pr
                   <p className="text-xs uppercase tracking-wide text-muted-foreground">Pages in top 20</p>
                   <Eye className="h-4 w-4 text-primary" />
                 </div>
-                <p className="mt-3 text-3xl font-bold font-data">{summary.pages_in_top_20 ?? 0}</p>
+                <p className="mt-3 text-3xl font-bold font-data tabular">{summary.pages_in_top_20 ?? 0}</p>
               </div>
               <div className="rounded-xl border border-border/60 bg-background/70 p-4">
                 <div className="flex items-center justify-between">
                   <p className="text-xs uppercase tracking-wide text-muted-foreground">Pages in top 3</p>
                   <Sparkles className="h-4 w-4 text-primary" />
                 </div>
-                <p className="mt-3 text-3xl font-bold font-data">{summary.pages_in_top_3 ?? 0}</p>
+                <p className="mt-3 text-3xl font-bold font-data tabular">{summary.pages_in_top_3 ?? 0}</p>
               </div>
               <div className="rounded-xl border border-border/60 bg-background/70 p-4">
                 <p className="text-xs uppercase tracking-wide text-muted-foreground">Best ranking</p>
-                <p className="mt-3 text-3xl font-bold font-data">
+                <p className="mt-3 text-3xl font-bold font-data tabular">
                   {typeof summary.best_position === "number" ? `#${summary.best_position}` : "--"}
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground line-clamp-1">{summary.best_query || "No ranking captured yet"}</p>
               </div>
               <div className="rounded-xl border border-border/60 bg-background/70 p-4">
                 <p className="text-xs uppercase tracking-wide text-muted-foreground">Queries checked</p>
-                <p className="mt-3 text-3xl font-bold font-data">{summary.queries_checked ?? 0}</p>
+                <p className="mt-3 text-3xl font-bold font-data tabular">{summary.queries_checked ?? 0}</p>
                 <p className="mt-1 text-xs text-muted-foreground">{summary.pages_analyzed ?? 0} pages analyzed</p>
               </div>
             </div>
@@ -333,7 +333,7 @@ export function SearchVisibilitySummaryCard({ loading, projectId, snapshot }: Pr
                     </p>
                   </div>
                 ) : (
-                  <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+                  <div className="rounded-xl border border-[var(--ok-line)] bg-[var(--ok-bg)] p-4">
                     <p className="text-sm font-medium text-foreground">Google Search Console connected</p>
                     <p className="mt-2 text-sm text-muted-foreground">
                       Real clicks and impressions are available from Google Search Console for this project.

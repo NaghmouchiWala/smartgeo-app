@@ -67,15 +67,15 @@ const dimensions: Array<{
 ]
 
 function getBarColor(score: number): string {
-  if (score >= 70) return "bg-green-500"
-  if (score >= 40) return "bg-amber-500"
-  return "bg-destructive"
+  if (score >= 70) return "bg-[var(--ok)]"
+  if (score >= 40) return "bg-[var(--warn)]"
+  return "bg-[var(--bad)]"
 }
 
 function getTextColor(score: number): string {
-  if (score >= 70) return "text-green-600"
-  if (score >= 40) return "text-amber-600"
-  return "text-destructive"
+  if (score >= 70) return "text-ok"
+  if (score >= 40) return "text-warn"
+  return "text-bad"
 }
 
 function getStatus(score: number | undefined): string {
@@ -86,10 +86,10 @@ function getStatus(score: number | undefined): string {
 }
 
 function getStatusClass(score: number | undefined): string {
-  if (score === undefined) return "bg-muted text-muted-foreground"
-  if (score >= 70) return "bg-green-100 text-green-700"
-  if (score >= 40) return "bg-amber-100 text-amber-700"
-  return "bg-red-100 text-red-700"
+  if (score === undefined) return "tone-neutral"
+  if (score >= 70) return "tone-ok"
+  if (score >= 40) return "tone-warn"
+  return "tone-bad"
 }
 
 export function GeoRadarChart({ scores }: GeoRadarChartProps) {
@@ -132,18 +132,18 @@ export function GeoRadarChart({ scores }: GeoRadarChartProps) {
                 </span>
               </div>
 
-              <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-muted">
+              <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-[var(--s-sunken)]">
                 <div
-                  className={`absolute inset-y-0 left-0 rounded-full transition-all duration-700 ease-out ${raw !== undefined ? getBarColor(value) : "bg-muted-foreground/20"}`}
+                  className={`absolute inset-y-0 left-0 rounded-full transition-all duration-700 ease-out ${raw !== undefined ? getBarColor(value) : "bg-[rgb(var(--c-fg)/0.14)]"}`}
                   style={{ width: `${raw !== undefined ? value : 0}%` }}
                 />
-                <div className="absolute inset-y-0 left-[40%] w-px bg-border/60" />
-                <div className="absolute inset-y-0 left-[70%] w-px bg-border/60" />
+                <div className="absolute inset-y-0 left-[40%] w-px bg-[var(--hair-2)]" />
+                <div className="absolute inset-y-0 left-[70%] w-px bg-[var(--hair-2)]" />
               </div>
               <div className="mt-1.5 flex items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">{dimension.recommendation}</span>
                 <span
-                  className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${getStatusClass(raw)}`}
+                  className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${getStatusClass(raw)}`}
                 >
                   {getStatus(raw)}
                 </span>
@@ -152,17 +152,17 @@ export function GeoRadarChart({ scores }: GeoRadarChartProps) {
           )
         })}
 
-        <div className="flex items-center gap-4 border-t border-border pt-2">
+        <div className="flex items-center gap-4 border-t border-hair pt-2">
           <div className="flex items-center gap-1.5">
-            <div className="h-2 w-2 rounded-full bg-destructive" />
+            <div className="h-2 w-2 rounded-full bg-[var(--bad)]" />
             <span className="text-xs text-muted-foreground">&lt; 40</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <div className="h-2 w-2 rounded-full bg-amber-500" />
+            <div className="h-2 w-2 rounded-full bg-[var(--warn)]" />
             <span className="text-xs text-muted-foreground">40 - 69</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <div className="h-2 w-2 rounded-full bg-green-500" />
+            <div className="h-2 w-2 rounded-full bg-[var(--ok)]" />
             <span className="text-xs text-muted-foreground">70+</span>
           </div>
         </div>

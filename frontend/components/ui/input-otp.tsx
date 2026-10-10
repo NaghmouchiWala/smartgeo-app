@@ -17,7 +17,7 @@ function InputOTP({
     <OTPInput
       data-slot="input-otp"
       containerClassName={cn(
-        'flex items-center gap-2 has-disabled:opacity-50',
+        'flex items-center gap-2 has-disabled:opacity-[0.45]',
         containerClassName,
       )}
       className={cn('disabled:cursor-not-allowed', className)}
@@ -51,7 +51,7 @@ function InputOTPSlot({
       data-slot="input-otp-slot"
       data-active={isActive}
       className={cn(
-        'data-[active=true]:border-ring data-[active=true]:ring-ring/50 data-[active=true]:aria-invalid:ring-destructive/20 dark:data-[active=true]:aria-invalid:ring-destructive/40 aria-invalid:border-destructive data-[active=true]:aria-invalid:border-destructive dark:bg-input/30 border-input relative flex h-9 w-9 items-center justify-center border-y border-r text-sm shadow-xs transition-all outline-none first:rounded-l-md first:border-l last:rounded-r-md data-[active=true]:z-10 data-[active=true]:ring-[3px]',
+        'data-[active=true]:border-[rgb(var(--c-chrome)/0.55)] data-[active=true]:ring-[rgb(var(--c-chrome)/0.28)] data-[active=true]:aria-invalid:ring-[var(--bad-line)] aria-invalid:border-[var(--bad-line)] data-[active=true]:aria-invalid:border-[var(--bad-line)] bg-[var(--s-raised)] text-[var(--ink-1)] border-[var(--hair-2)] relative flex h-9 w-9 items-center justify-center border-y border-r text-sm shadow-xs transition-all duration-[var(--t-hover)] ease-[var(--e-out-quart)] outline-none first:rounded-l-md first:border-l last:rounded-r-md data-[active=true]:z-10 data-[active=true]:ring-[3px]',
         className,
       )}
       {...props}
@@ -59,7 +59,7 @@ function InputOTPSlot({
       {char}
       {hasFakeCaret && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <div className="animate-caret-blink bg-foreground h-4 w-px duration-1000" />
+          <div className="animate-caret-blink bg-[var(--ink-1)] h-4 w-px duration-1000" />
         </div>
       )}
     </div>

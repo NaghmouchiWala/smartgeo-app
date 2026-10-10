@@ -285,9 +285,9 @@ export function DashboardActionDrawer({
   const scoreDeltaTone =
     typeof latestScoreDelta === "number"
       ? latestScoreDelta > 0
-        ? "text-emerald-600"
+        ? "text-[var(--ok)]"
         : latestScoreDelta < 0
-          ? "text-rose-600"
+          ? "text-[var(--bad)]"
           : "text-muted-foreground"
       : "text-muted-foreground"
 
@@ -347,17 +347,17 @@ export function DashboardActionDrawer({
 
   return (
     <>
-      <div className="fixed inset-0 bg-black/50 z-40 transition-opacity" onClick={onClose} />
+      <div className="fixed inset-0 bg-[rgb(0_0_0/0.72)] z-40 transition-opacity" onClick={onClose} />
 
-      <div className="fixed right-0 top-0 bottom-0 w-full max-w-lg bg-background border-l border-border shadow-lg z-50 overflow-y-auto animate-slide-in-right">
-        <div className="sticky top-0 bg-background border-b border-border p-6 flex items-center justify-between">
+      <div className="fixed right-0 top-0 bottom-0 w-full max-w-lg bg-[var(--s-raised-hi)] border-l border-hair-2 shadow-lg z-50 overflow-y-auto animate-slide-in-right">
+        <div className="sticky top-0 bg-[var(--s-raised-hi)] border-b border-hair p-6 flex items-center justify-between">
           <div>
             <h2 className="text-xl font-bold">Change details</h2>
             <p className="text-sm text-muted-foreground mt-1">{formatActionType(action.type)}</p>
           </div>
           <button
             onClick={onClose}
-            className="p-2 hover:bg-muted rounded-lg transition-colors"
+            className="p-2 rounded-lg text-ink-2 transition-colors duration-[240ms] ease-[var(--e-out-quart)] hover:bg-[rgb(var(--c-fg)/0.08)] hover:text-[var(--ink-1)]"
             aria-label="Close action drawer"
           >
             <X className="h-5 w-5" />
@@ -387,19 +387,19 @@ export function DashboardActionDrawer({
 
           <div>
             <label className="text-sm font-medium text-muted-foreground uppercase">URL</label>
-            <p className="mt-2 p-3 bg-muted rounded-lg font-mono text-sm break-all">{action.url}</p>
+            <p className="mt-2 p-3 bg-[var(--s-sunken)] rounded-lg font-data text-sm break-all text-ink-2">{action.url}</p>
           </div>
 
           {readiness ? (
             <div>
               <label className="text-sm font-medium text-muted-foreground uppercase">Work queue</label>
-              <div className="mt-2 rounded-lg border border-border bg-muted/20 p-3 space-y-2">
+              <div className="mt-2 rounded-lg border border-border bg-[var(--s-card)] p-3 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="outline" className={readinessTone(readinessBucket)}>
                     {readiness.label || readinessTitle(readinessBucket)}
                   </Badge>
                   {readiness.measurement_ready ? (
-                    <Badge variant="outline" className="border-emerald-200 bg-emerald-50 text-emerald-700">
+                    <Badge variant="outline" className="tone-ok">
                       Search Console baseline available
                     </Badge>
                   ) : null}
@@ -453,14 +453,14 @@ export function DashboardActionDrawer({
           {action.rationale && (
             <div>
               <label className="text-sm font-medium text-muted-foreground uppercase">Rationale</label>
-              <p className="mt-2 p-3 bg-muted rounded-lg text-sm leading-relaxed">{action.rationale}</p>
+              <p className="mt-2 p-3 bg-[var(--s-card)] rounded-lg text-sm leading-relaxed text-ink-2">{action.rationale}</p>
             </div>
           )}
 
           {(action.page_type || action.recommendation_confidence || action.problem_summary || action.value_summary || fieldModifiedLabel || action.needs_reaudit) && (
             <div>
               <label className="text-sm font-medium text-muted-foreground uppercase">Recommendation quality</label>
-              <div className="mt-2 rounded-lg border border-border bg-muted/20 p-3 space-y-3">
+              <div className="mt-2 rounded-lg border border-border bg-[var(--s-card)] p-3 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   {action.page_type ? <Badge variant="outline">Page type: {action.page_type}</Badge> : null}
                   <RecommendationConfidenceBadge confidence={action.recommendation_confidence} />
@@ -468,7 +468,7 @@ export function DashboardActionDrawer({
                     <Badge variant="outline">Draft quality {draftQualityPercent}%</Badge>
                   ) : null}
                   {action.needs_reaudit ? (
-                    <Badge variant="secondary" className="border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+                    <Badge variant="secondary" className="tone-warn">
                       Re-audit recommended
                     </Badge>
                   ) : null}
@@ -494,7 +494,7 @@ export function DashboardActionDrawer({
 
           <div>
             <label className="text-sm font-medium text-muted-foreground uppercase">Latest audit delta</label>
-            <div className="mt-2 rounded-lg border border-border bg-muted/20 p-3 space-y-3">
+            <div className="mt-2 rounded-lg border border-border bg-[var(--s-card)] p-3 space-y-3">
               {historyLoading ? (
                 <div className="space-y-2">
                   <div className="h-4 w-28 animate-pulse rounded bg-muted" />
@@ -510,23 +510,23 @@ export function DashboardActionDrawer({
                       variant="secondary"
                       className={`border ${
                         latestScoreDelta === null || latestScoreDelta === undefined
-                          ? "border-border bg-muted text-muted-foreground"
+                          ? "tone-neutral"
                           : latestScoreDelta > 0
-                            ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300"
+                            ? "tone-ok"
                             : latestScoreDelta < 0
-                              ? "border-rose-200 bg-rose-50 text-rose-700 dark:bg-rose-950/30 dark:text-rose-300"
-                              : "border-border bg-muted text-muted-foreground"
+                              ? "tone-bad"
+                              : "tone-neutral"
                       }`}
                     >
                       Delta {scoreDeltaLabel}
                     </Badge>
                   </div>
                   <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="rounded-md border border-border bg-background p-2">
+                    <div className="rounded-md border border-hair bg-[var(--s-sunken)] p-2">
                       <p className="font-medium uppercase tracking-wide text-muted-foreground">Issues</p>
                       <p className="mt-1 font-data text-lg">{latestHistory.issues_count}</p>
                     </div>
-                    <div className="rounded-md border border-border bg-background p-2">
+                    <div className="rounded-md border border-hair bg-[var(--s-sunken)] p-2">
                       <p className="font-medium uppercase tracking-wide text-muted-foreground">Actions</p>
                       <p className="mt-1 font-data text-lg">{latestHistory.actions_count}</p>
                     </div>
@@ -546,7 +546,7 @@ export function DashboardActionDrawer({
               <label className="text-sm font-medium text-muted-foreground uppercase">
                 {readinessBucket === "MANUAL_WORK" ? "Publish path" : "WordPress target"}
               </label>
-              <div className="mt-2 rounded-lg border border-border bg-muted/20 p-3 space-y-2">
+              <div className="mt-2 rounded-lg border border-border bg-[var(--s-card)] p-3 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <WritePolicyBadge mode={action.write_policy.mode} />
                   {providerLabel ? (
@@ -560,7 +560,7 @@ export function DashboardActionDrawer({
                     Applies to: {writeTargetLabel}
                   </p>
                 ) : null}
-                {action.write_policy.applies_to_visible_content ? <p className="text-xs text-amber-700 dark:text-amber-300">This could change visible page content, not only SEO settings.</p> : null}
+                {action.write_policy.applies_to_visible_content ? <p className="text-xs text-[var(--warn)]">This could change visible page content, not only SEO settings.</p> : null}
                 {writeWarningLabel ? (
                   <p className="text-xs text-muted-foreground">{writeWarningLabel}</p>
                 ) : null}
@@ -571,7 +571,7 @@ export function DashboardActionDrawer({
           {action.source === "geo_analyzer" && action.geo_score_context ? (
             <div>
               <label className="text-sm font-medium text-muted-foreground uppercase">AI visibility context</label>
-              <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50/40 p-3 dark:border-amber-900 dark:bg-amber-950/20">
+              <div className="mt-2 rounded-lg border border-[var(--warn-line)] bg-[var(--warn-bg)] p-3">
                 <p className="text-xs text-muted-foreground">
                   Main signal: <span className="font-medium text-foreground">{formatGeoSignal(action.geo_score_context.score_key)}</span>
                 </p>
@@ -589,7 +589,7 @@ export function DashboardActionDrawer({
           {isAltTextRecommendation && action.payload ? (
             <div className="space-y-3">
               <label className="text-sm font-medium text-muted-foreground uppercase">Alt Text Review</label>
-              <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-3">
+              <div className="rounded-lg border border-border bg-[var(--s-card)] p-3 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge
                     status={action.payload.manual_only ? "PROPOSED" : "APPROVED"}
@@ -602,20 +602,20 @@ export function DashboardActionDrawer({
                 {action.payload.summary ? <p className="text-sm text-muted-foreground leading-relaxed">{action.payload.summary}</p> : null}
                 <div className="space-y-2">
                   {altTextItems.map((item, index) => (
-                    <div key={`${item.image_index ?? index}-${item.img_src ?? index}`} className="rounded-md border border-border bg-background p-3">
+                    <div key={`${item.image_index ?? index}-${item.img_src ?? index}`} className="rounded-md border border-hair bg-[var(--s-sunken)] p-3">
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-xs font-medium uppercase text-muted-foreground">
                           Image #{typeof item.image_index === "number" ? item.image_index + 1 : index + 1}
                         </p>
                         {item.suggested_alt ? (
-                          <span className="text-[10px] font-semibold uppercase tracking-wide text-green-600">Suggestion available</span>
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--ok)]">Suggestion available</span>
                         ) : (
-                          <span className="text-[10px] font-semibold uppercase tracking-wide text-amber-600">Manual wording needed</span>
+                          <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--warn)]">Manual wording needed</span>
                         )}
                       </div>
                       <div className="mt-2 space-y-1 text-xs leading-relaxed">
-                        {item.img_src ? <p><span className="font-medium text-muted-foreground">Image:</span> <span className="font-mono break-all">{item.img_src}</span></p> : null}
-                        {item.link_href ? <p><span className="font-medium text-muted-foreground">Link:</span> <span className="font-mono break-all">{item.link_href}</span></p> : null}
+                        {item.img_src ? <p><span className="font-medium text-muted-foreground">Image:</span> <span className="font-data break-all">{item.img_src}</span></p> : null}
+                        {item.link_href ? <p><span className="font-medium text-muted-foreground">Link:</span> <span className="font-data break-all">{item.link_href}</span></p> : null}
                         <p><span className="font-medium text-muted-foreground">Current alt:</span> {item.img_alt || "Empty"}</p>
                         {item.anchor_text ? <p><span className="font-medium text-muted-foreground">Anchor text:</span> {item.anchor_text}</p> : null}
                         {item.context_text ? <p><span className="font-medium text-muted-foreground">Context:</span> {item.context_text}</p> : null}
@@ -632,7 +632,7 @@ export function DashboardActionDrawer({
           {isFaqSchemaRecommendation && action.payload ? (
             <div className="space-y-3">
               <label className="text-sm font-medium text-muted-foreground uppercase">FAQ Draft</label>
-              <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-3">
+              <div className="rounded-lg border border-border bg-[var(--s-card)] p-3 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status="PROPOSED" label="Manual task" />
                   <span className="text-xs text-muted-foreground">Manual update required</span>
@@ -640,7 +640,7 @@ export function DashboardActionDrawer({
                 {action.payload.summary ? <p className="text-sm text-muted-foreground leading-relaxed">{action.payload.summary}</p> : null}
                 <div className="space-y-2">
                   {faqCandidates.map((item, index) => (
-                    <div key={`${index}-${item.question ?? "faq"}`} className="rounded-md border border-border bg-background p-3">
+                    <div key={`${index}-${item.question ?? "faq"}`} className="rounded-md border border-hair bg-[var(--s-sunken)] p-3">
                       <p className="text-xs font-medium uppercase text-muted-foreground">FAQ #{index + 1}</p>
                       <div className="mt-2 space-y-2 text-xs leading-relaxed">
                         <p><span className="font-medium text-muted-foreground">Question:</span> {item.question}</p>
@@ -653,7 +653,7 @@ export function DashboardActionDrawer({
                 {action.payload.jsonld ? (
                   <div className="space-y-2">
                     <p className="text-xs font-medium uppercase text-muted-foreground">Structured data preview</p>
-                    <pre className="overflow-x-auto rounded-md border border-border bg-background p-3 text-xs leading-relaxed text-green-700 dark:text-green-400">
+                    <pre className="overflow-x-auto rounded-md border border-hair bg-[var(--s-sunken)] p-3 font-data text-xs leading-relaxed text-[var(--ok)]">
                       {JSON.stringify(action.payload.jsonld, null, 2)}
                     </pre>
                   </div>
@@ -665,10 +665,10 @@ export function DashboardActionDrawer({
           {isProductSchemaRecommendation && action.payload ? (
             <div className="space-y-3">
               <label className="text-sm font-medium text-muted-foreground uppercase">Product Schema review</label>
-              <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-3 space-y-3">
+              <div className="rounded-lg border border-[var(--warn-line)] bg-[var(--warn-bg)] p-3 space-y-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <StatusBadge status="PROPOSED" label="Product Schema preview" />
-                  <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-800">
+                  <Badge variant="outline" className="tone-warn">
                     Review only
                   </Badge>
                   <span className="text-xs text-muted-foreground">{productSchemaState}</span>
@@ -679,7 +679,7 @@ export function DashboardActionDrawer({
                 {productSchemaFacts.length > 0 ? (
                   <div className="grid grid-cols-3 gap-2">
                     {productSchemaFacts.map(([label, value]) => (
-                      <div key={label} className="rounded-md border border-border bg-background p-2">
+                      <div key={label} className="rounded-md border border-hair bg-[var(--s-sunken)] p-2">
                         <p className="text-[10px] font-medium uppercase text-muted-foreground">{label}</p>
                         <p className="mt-1 truncate font-data text-sm font-semibold" title={value}>
                           {value}
@@ -689,11 +689,11 @@ export function DashboardActionDrawer({
                   </div>
                 ) : null}
                 {productSchemaIncludedFields.length > 0 ? (
-                  <div className="rounded-md border border-border bg-background p-2">
+                  <div className="rounded-md border border-hair bg-[var(--s-sunken)] p-2">
                     <p className="text-[10px] font-medium uppercase text-muted-foreground">Used in this check</p>
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {productSchemaIncludedFields.map((field) => (
-                        <Badge key={field} variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200">
+                        <Badge key={field} variant="outline" className="tone-ok">
                           {formatProductSchemaField(field)}
                         </Badge>
                       ))}
@@ -701,7 +701,7 @@ export function DashboardActionDrawer({
                   </div>
                 ) : null}
                 {productSchemaNeedsVerification.length > 0 ? (
-                  <div className="rounded-md border border-amber-200 bg-background p-2">
+                  <div className="rounded-md border border-[var(--warn-line)] bg-[var(--s-sunken)] p-2">
                     <p className="text-[10px] font-medium uppercase text-muted-foreground">Needs verification</p>
                     <ul className="mt-1 list-disc space-y-1 pl-4 text-xs text-muted-foreground">
                       {Array.from(new Set(productSchemaNeedsVerification)).map((reason) => (
@@ -711,7 +711,7 @@ export function DashboardActionDrawer({
                   </div>
                 ) : null}
                 {productSchemaExcludedFields.length > 0 ? (
-                  <div className="rounded-md border border-border bg-background p-2">
+                  <div className="rounded-md border border-hair bg-[var(--s-sunken)] p-2">
                     <p className="text-[10px] font-medium uppercase text-muted-foreground">Left out until verified</p>
                     <div className="mt-2 space-y-1.5">
                       {productSchemaExcludedFields.slice(0, 8).map((item) => (
@@ -728,15 +728,15 @@ export function DashboardActionDrawer({
                     </div>
                   </div>
                 ) : null}
-                <details className="rounded-md border border-border bg-background p-2">
+                <details className="rounded-md border border-hair bg-[var(--s-sunken)] p-2">
                   <summary className="cursor-pointer text-xs font-medium uppercase text-muted-foreground">
                     Product Schema preview
                   </summary>
-                  <pre className="mt-2 max-h-72 overflow-auto rounded-md border border-border bg-muted/20 p-3 text-xs leading-relaxed text-green-700 dark:text-green-400">
+                  <pre className="mt-2 max-h-72 overflow-auto rounded-md border border-hair bg-[var(--s-sunken)] p-3 font-data text-xs leading-relaxed text-[var(--ok)]">
                     {JSON.stringify(productSchemaJsonLd, null, 2)}
                   </pre>
                 </details>
-                <p className="text-xs text-amber-800">
+                <p className="text-xs text-[var(--warn)]">
                   Nothing is changed here. Product Schema publishing is not enabled from this workflow.
                 </p>
               </div>
@@ -747,35 +747,35 @@ export function DashboardActionDrawer({
             <div className="space-y-3">
               <label className="text-sm font-medium text-muted-foreground uppercase">Changes</label>
               {action.payload.current && action.payload.proposed ? (
-                <div className="rounded-lg border border-border overflow-hidden">
-                  <div className="bg-red-500/5 border-b border-border p-3">
+                <div className="rounded-lg border border-hair overflow-hidden">
+                  <div className="bg-[var(--bad-bg)] border-b border-hair p-3">
                     <div className="flex items-center gap-2 mb-1.5">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-red-600 bg-red-500/10 px-1.5 py-0.5 rounded">Current</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--bad)] border border-[var(--bad-line)] px-1.5 py-0.5 rounded">Current</span>
                     </div>
-                    <p className="text-xs font-mono text-red-700 dark:text-red-400 whitespace-pre-wrap break-all leading-relaxed">
+                    <p className="text-xs font-data text-[var(--bad)] whitespace-pre-wrap break-all leading-relaxed">
                       {action.payload.current}
                     </p>
                   </div>
-                  <div className="flex items-center justify-center py-1 bg-muted/30">
-                    <ArrowRight className="h-3 w-3 text-muted-foreground" />
+                  <div className="flex items-center justify-center py-1 bg-[var(--s-card)]">
+                    <ArrowRight className="h-3 w-3 text-ink-3" />
                   </div>
-                  <div className="bg-green-500/5 p-3">
+                  <div className="bg-[var(--ok-bg)] p-3">
                     <div className="flex items-center gap-2 mb-1.5">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-green-600 bg-green-500/10 px-1.5 py-0.5 rounded">Proposed</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--ok)] border border-[var(--ok-line)] px-1.5 py-0.5 rounded">Proposed</span>
                     </div>
-                    <p className="text-xs font-mono text-green-700 dark:text-green-400 whitespace-pre-wrap break-all leading-relaxed">
+                    <p className="text-xs font-data text-[var(--ok)] whitespace-pre-wrap break-all leading-relaxed">
                       {action.payload.proposed}
                     </p>
                   </div>
                 </div>
               ) : (
-                <div className="rounded-lg border border-primary/20 bg-primary/5 p-3">
+                <div className="rounded-lg border border-[rgb(var(--c-chrome)/0.2)] bg-[rgb(var(--c-chrome)/0.04)] p-3">
                   <div className="flex items-center gap-2 mb-1.5">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-primary bg-primary/10 px-1.5 py-0.5 rounded">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-chrome border border-[rgb(var(--c-chrome)/0.28)] px-1.5 py-0.5 rounded">
                       {action.payload.proposed ? "Proposed" : "Current"}
                     </span>
                   </div>
-                  <p className="text-xs font-mono whitespace-pre-wrap break-all leading-relaxed">
+                  <p className="text-xs font-data text-ink-2 whitespace-pre-wrap break-all leading-relaxed">
                     {action.payload.proposed || action.payload.current}
                   </p>
                 </div>
@@ -801,7 +801,7 @@ export function DashboardActionDrawer({
                   {isProcessing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                   Approve for final preview
                 </Button>
-                <Button onClick={() => onReject?.(action.id)} variant="outline" className="flex-1" disabled={!onReject || isProcessing}>
+                <Button onClick={() => onReject?.(action.id)} variant="outline" className="flex-1 border-[var(--bad-line)] text-[var(--bad)] hover:border-[var(--bad-line)] hover:bg-[var(--bad-bg)] hover:text-[var(--bad)]" disabled={!onReject || isProcessing}>
                   Reject
                 </Button>
               </>
@@ -811,7 +811,7 @@ export function DashboardActionDrawer({
                 <p className="text-xs text-muted-foreground">
                   This recommendation is not eligible for Publish approval from this view.
                 </p>
-                <Button onClick={() => onReject?.(action.id)} variant="outline" className="w-full" disabled={!onReject || isProcessing}>
+                <Button onClick={() => onReject?.(action.id)} variant="outline" className="w-full border-[var(--bad-line)] text-[var(--bad)] hover:border-[var(--bad-line)] hover:bg-[var(--bad-bg)] hover:text-[var(--bad)]" disabled={!onReject || isProcessing}>
                   {isProcessing ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
                   Dismiss recommendation
                 </Button>

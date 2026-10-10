@@ -135,45 +135,45 @@ export function LoginPageContent({ locale }: LoginPageContentProps) {
   }
 
   return (
-    <div className="min-h-screen bg-linear-to-br from-primary/5 via-background to-accent/5 flex items-center justify-center px-4 py-12">
+    <div className="min-h-screen bg-[rgb(var(--c-body))] bg-[radial-gradient(120%_80%_at_50%_-12%,rgb(var(--c-chrome)/0.07),transparent_62%)] flex items-center justify-center px-4 py-12">
       <HtmlLang lang={locale} />
       <div className="w-full max-w-md">
-        <div className="flex items-center justify-center mb-8">
-          <Link href={getLocalizedPath(locale, "/")} className="flex items-center gap-2">
+        <div className="flex items-center justify-center mb-10">
+          <Link href={getLocalizedPath(locale, "/")} className="flex items-center gap-2 rounded-[var(--r-2)]">
             <BrandLogo iconClassName="h-12 w-[170px]" />
           </Link>
         </div>
 
-        <Card className="overflow-hidden border-white/70 bg-background/95 shadow-[0_24px_80px_-32px_rgba(15,23,42,0.4)] backdrop-blur">
-          <CardHeader className="space-y-3 pb-4">
-            <div className="inline-flex w-fit items-center rounded-full border border-primary/15 bg-primary/5 px-3 py-1 text-[11px] font-medium uppercase tracking-[0.22em] text-primary/80">
+        <Card className="rounded-[var(--r-4)] border-[var(--hair)] bg-[rgb(var(--c-card)/0.72)] py-8 shadow-[0_32px_90px_-44px_rgb(0_0_0/0.95)] backdrop-blur-[14px]">
+          <CardHeader className="space-y-3 px-6 pb-5 sm:px-8">
+            <div className="inline-flex w-fit items-center rounded-full border border-[var(--hair-2)] bg-[rgb(var(--c-fg)/0.04)] px-3 py-1 text-[11px] font-medium uppercase tracking-[0.22em] text-[var(--ink-2)]">
               {copy.eyebrow}
             </div>
             <CardTitle className="text-2xl font-bold">{copy.title}</CardTitle>
             <CardDescription>{copy.subtitle}</CardDescription>
           </CardHeader>
 
-          <CardContent className="space-y-6">
+          <CardContent className="space-y-6 px-6 sm:px-8">
             <GoogleSignInButton locale={locale} mode="signin" onCredential={handleGoogleCredential} />
             <div className="flex items-center gap-3">
               <Separator className="flex-1" />
-              <span className="text-xs uppercase tracking-[0.2em] text-muted-foreground">{copy.googleDivider}</span>
+              <span className="text-xs uppercase tracking-[0.2em] text-[var(--ink-3)]">{copy.googleDivider}</span>
               <Separator className="flex-1" />
             </div>
             <form onSubmit={handleSubmit} className={`space-y-6 ${shake ? "animate-shake" : ""}`}>
               {error ? (
-                <div className="p-3 bg-destructive/10 text-destructive border border-destructive/20 rounded-lg text-sm">{error}</div>
+                <div className="p-3 bg-[var(--bad-bg)] text-[var(--bad)] border border-[var(--bad-line)] rounded-[var(--r-2)] text-sm">{error}</div>
               ) : null}
 
               <div className="space-y-2">
-                <Label htmlFor="email" className="text-sm font-medium">{copy.email}</Label>
+                <Label htmlFor="email" className="text-sm font-medium text-[var(--ink-2)]">{copy.email}</Label>
                 <Input id="email" type="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} required className="h-10" />
               </div>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
-                  <Label htmlFor="password" className="text-sm font-medium">{copy.password}</Label>
-                  <Link href={getLocalizedPath(locale, "/forgot-password")} className="text-xs text-muted-foreground hover:text-foreground transition-colors">
+                  <Label htmlFor="password" className="text-sm font-medium text-[var(--ink-2)]">{copy.password}</Label>
+                  <Link href={getLocalizedPath(locale, "/forgot-password")} className="text-xs text-[var(--ink-2)] underline-offset-4 transition-colors duration-[var(--t-hover)] ease-[var(--e-out-quart)] hover:text-[var(--chrome)] hover:underline">
                     {copy.forgotPassword}
                   </Link>
                 </div>
@@ -190,7 +190,7 @@ export function LoginPageContent({ locale }: LoginPageContentProps) {
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                    className="absolute right-3 top-1/2 -translate-y-1/2 rounded-[var(--r-1)] text-[var(--ink-3)] transition-colors duration-[var(--t-hover)] ease-[var(--e-out-quart)] hover:text-[var(--ink-1)]"
                     aria-label={showPassword ? "Hide password" : "Show password"}
                   >
                     {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -198,14 +198,14 @@ export function LoginPageContent({ locale }: LoginPageContentProps) {
                 </div>
               </div>
 
-              <Button type="submit" className="w-full h-11 font-semibold text-base" disabled={isLoading}>
+              <Button type="submit" className="btn-solid w-full h-11 rounded-full font-semibold text-base" disabled={isLoading}>
                 {isLoading ? copy.submitLoading : copy.submitIdle}
               </Button>
             </form>
 
-            <div className="border-t border-border pt-6 text-center text-sm">
-              <span className="text-muted-foreground">{copy.noAccount} </span>
-              <Link href={getLocalizedPath(locale, "/signup")} className="text-primary hover:text-primary/80 font-medium transition-colors">
+            <div className="border-t border-[var(--hair)] pt-6 text-center text-sm">
+              <span className="text-[var(--ink-3)]">{copy.noAccount} </span>
+              <Link href={getLocalizedPath(locale, "/signup")} className="text-[var(--chrome)] font-medium underline-offset-4 transition-colors duration-[var(--t-hover)] ease-[var(--e-out-quart)] hover:underline">
                 {copy.createOne}
               </Link>
             </div>

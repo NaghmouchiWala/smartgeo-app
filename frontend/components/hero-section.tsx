@@ -1,8 +1,8 @@
 "use client"
 
+import type { CSSProperties } from "react"
 import Link from "next/link"
-import { Button } from "@/components/ui/button"
-import { ArrowRight, Search } from "lucide-react"
+import { ArrowRight } from "lucide-react"
 import { StatBanner } from "@/components/stat-banner"
 import { TrustedBrandsGrid } from "@/components/trusted-brands-grid"
 import { getMarketingCopy } from "@/lib/marketing-copy"
@@ -12,64 +12,94 @@ type HeroSectionProps = {
   locale: MarketingLocale
 }
 
+/**
+ * Hero masthead.
+ *
+ * The hero opens the numbered editorial sequence that sections 01-08 continue,
+ * so it uses the same grammar as `SectionKicker` (numeral, label, hairline that
+ * draws itself in) rather than a centred badge. Everything above the fold is
+ * animated with the `.hero-*` CSS animations instead of the IntersectionObserver
+ * `Reveal` primitive: the hero is already in view on load, so waiting for an
+ * observer callback just costs a frame of blank text.
+ */
 export function HeroSection({ locale }: HeroSectionProps) {
   const copy = getMarketingCopy(locale)
   const signupPath = getLocalizedPath(locale, "/signup")
   const contactPath = `${getLocalizedPath(locale, "/contact")}?mode=demo`
+  const flowSteps = copy.hero.flow
 
   return (
     <>
-      <section className="relative overflow-hidden pt-24 pb-12 lg:pt-32 lg:pb-16">
-        <div className="absolute inset-0">
-          <div className="absolute inset-0 bg-linear-to-br from-indigo-50/90 via-background to-white" />
-          <div className="absolute -top-24 -left-24 h-96 w-96 rounded-full bg-indigo-100/50 blur-3xl" />
-          <div className="absolute top-16 right-0 h-72 w-72 rounded-full bg-amber-100/35 blur-3xl" />
+      <section className="relative isolate overflow-hidden pt-28 pb-12 sm:pt-32 lg:pt-40 lg:pb-16">
+        {/* Hero-local ambient: white key light top-left, cool right, masked grid, faint noise. */}
+        <div aria-hidden="true" className="ambient">
+          <div className="ambient-glow ambient-glow--key -top-[22rem] -left-[18rem] h-[48rem] w-[48rem]" />
+          <div className="ambient-glow ambient-glow--cool top-[2rem] -right-[16rem] h-[40rem] w-[40rem]" />
+          <div className="ambient-grid ambient-grid--hero" />
+          <div className="ambient-noise" />
         </div>
 
-        <div className="absolute bottom-0 left-0 right-0 h-40 opacity-20">
-          <svg className="h-full w-full" viewBox="0 0 1440 160" fill="none" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none">
-            <path d="M0 80C180 40 360 120 540 80C720 40 900 120 1080 80C1260 40 1350 100 1440 80V160H0V80Z" fill="currentColor" className="text-border" />
-            <path d="M0 100C240 60 480 140 720 100C960 60 1200 140 1440 100V160H0V100Z" fill="currentColor" className="text-muted/30" />
-          </svg>
-        </div>
+        <div className="relative z-10 mx-auto w-full max-w-7xl px-6 lg:px-8">
+          <div className="sec-kicker">
+            <span className="sec-num">00</span>
+            <span>{copy.hero.badge}</span>
+            <span aria-hidden="true" className="hero-rule" />
+          </div>
 
-        <div className="relative mx-auto max-w-5xl px-6 lg:px-8">
-          <div className="text-center">
-            <div className="mb-8 inline-flex items-center gap-2.5 rounded-full bg-primary/10 px-5 py-2.5 text-base font-medium text-foreground">
-              <Search className="h-4 w-4 text-primary" />
-              <span>{copy.hero.badge}</span>
-            </div>
+          {/* Asymmetric masthead: type reads across 7 columns, the pipeline
+              index hangs off a hairline in the remaining 5. */}
+          <div className="mt-11 grid grid-cols-1 gap-x-16 gap-y-12 lg:mt-14 lg:grid-cols-12">
+            <div className="lg:col-span-7">
+              <h1 className="max-w-[16ch] text-[clamp(2.4rem,1.1rem+4.1vw,4rem)] leading-[1.03] font-semibold tracking-[-0.035em] text-ink-3">
+                <span className="hero-mask">
+                  <span>{copy.hero.title}</span>
+                </span>
+                <span className="hero-mask text-ink-1" style={{ "--i": 1 } as CSSProperties}>
+                  <span>{copy.hero.highlight}</span>
+                </span>
+              </h1>
 
-            <h1 className="mb-5 text-4xl leading-[1.12] font-bold tracking-tight text-foreground sm:text-5xl lg:text-[3.6rem] xl:text-[4rem]">
-              {copy.hero.title}
-              <br />
-              <span className="mt-3 inline-block max-w-full rounded-2xl bg-amber-200/80 px-4 py-2 text-[clamp(1.8rem,7vw,4.05rem)] leading-[1.08] text-balance sm:px-6 sm:text-[clamp(2.15rem,4.35vw,4.05rem)]">
-                {copy.hero.highlight}
-              </span>
-            </h1>
+              <p
+                className="hero-step mt-9 max-w-[44ch] text-lg leading-[1.7] text-ink-2"
+                style={{ "--i": 3 } as CSSProperties}
+              >
+                {copy.hero.subtitle}
+              </p>
 
-            <p className="mb-9 text-xl font-medium text-primary sm:text-2xl">{copy.hero.subtitle}</p>
-
-            <div className="mb-10 flex flex-wrap items-center justify-center gap-2 text-sm text-muted-foreground">
-              {copy.hero.flow.map((step, index) => (
-                <div key={step} className="contents">
-                  <span className="rounded-full border border-border bg-card px-3 py-1.5">{step}</span>
-                  {index < copy.hero.flow.length - 1 ? <ArrowRight className="h-3 w-3 text-muted-foreground/50" /> : null}
-                </div>
-              ))}
-            </div>
-
-            <div className="mb-14 flex flex-col items-center justify-center gap-4 sm:flex-row">
-              <Button size="lg" className="h-14 rounded-xl px-8 text-base font-semibold shadow-sm" asChild>
-                <Link href={signupPath}>
+              <div
+                className="hero-step mt-11 flex flex-col items-stretch gap-4 sm:flex-row sm:items-center sm:gap-8"
+                style={{ "--i": 4 } as CSSProperties}
+              >
+                <Link href={signupPath} className="btn-solid btn-lg group">
                   {copy.hero.primaryCta}
-                  <ArrowRight className="ml-2 h-4 w-4" />
+                  <ArrowRight aria-hidden="true" className="btn-arrow h-4 w-4" />
                 </Link>
-              </Button>
-              <Button variant="outline" size="lg" className="h-14 rounded-xl border-2 bg-card px-8 text-base font-semibold hover:bg-muted" asChild>
-                <Link href={contactPath}>{copy.hero.secondaryCta}</Link>
-              </Button>
+                <Link href={contactPath} className="hero-link group">
+                  {copy.hero.secondaryCta}
+                  <ArrowRight aria-hidden="true" className="btn-arrow h-3.5 w-3.5" />
+                </Link>
+              </div>
             </div>
+
+            {/* The flow, as an index rather than a conveyor of pills: the run
+                order is carried by the numerals, so nothing wraps into an
+                orphan and no arrow ever points at empty space. */}
+            <ol className="lg:col-span-5 lg:border-l lg:border-hair lg:pt-1 lg:pl-14">
+              {flowSteps.map((step, index) => (
+                <li
+                  key={step}
+                  className="hero-step group flex items-baseline gap-5 border-t border-hair py-3.5 last:border-b"
+                  style={{ "--i": index + 4 } as CSSProperties}
+                >
+                  <span className="font-data text-[0.6875rem] leading-none tabular-nums text-ink-3 transition-colors duration-[var(--t-hover)] group-hover:text-[var(--chrome)]">
+                    {String(index + 1).padStart(2, "0")}
+                  </span>
+                  <span className="text-[0.9375rem] leading-none text-ink-2 transition-colors duration-[var(--t-hover)] group-hover:text-[var(--ink-1)]">
+                    {step}
+                  </span>
+                </li>
+              ))}
+            </ol>
           </div>
         </div>
 

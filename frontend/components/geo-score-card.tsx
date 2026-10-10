@@ -20,12 +20,12 @@ function getScoreColor(score: number | undefined): string {
     return "text-muted-foreground"
   }
   if (score >= 70) {
-    return "text-green-600"
+    return "text-ok"
   }
   if (score >= 40) {
-    return "text-amber-600"
+    return "text-warn"
   }
-  return "text-destructive"
+  return "text-bad"
 }
 
 export function GeoScoreCard({ title, score, icon: Icon, tooltip }: GeoScoreCardProps) {
@@ -50,7 +50,7 @@ export function GeoScoreCard({ title, score, icon: Icon, tooltip }: GeoScoreCard
         <Icon className="h-4 w-4 text-primary" />
       </CardHeader>
       <CardContent>
-        <p className={`text-2xl font-bold font-data ${getScoreColor(score)}`}>
+        <p className={`stat-value font-data ${getScoreColor(score)}`}>
           {typeof score === "number" ? Math.round(score) : "-"}
         </p>
       </CardContent>

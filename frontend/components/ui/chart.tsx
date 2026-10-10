@@ -55,7 +55,7 @@ function ChartContainer({
         data-slot="chart"
         data-chart={chartId}
         className={cn(
-          "[&_.recharts-cartesian-axis-tick_text]:fill-muted-foreground [&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-border/50 [&_.recharts-curve.recharts-tooltip-cursor]:stroke-border [&_.recharts-polar-grid_[stroke='#ccc']]:stroke-border [&_.recharts-radial-bar-background-sector]:fill-muted [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-muted [&_.recharts-reference-line_[stroke='#ccc']]:stroke-border flex aspect-video justify-center text-xs [&_.recharts-dot[stroke='#fff']]:stroke-transparent [&_.recharts-layer]:outline-hidden [&_.recharts-sector]:outline-hidden [&_.recharts-sector[stroke='#fff']]:stroke-transparent [&_.recharts-surface]:outline-hidden",
+          "[&_.recharts-cartesian-axis-tick_text]:fill-[var(--ink-3)] [&_.recharts-cartesian-grid_line[stroke='#ccc']]:stroke-[rgb(var(--c-fg)/0.07)] [&_.recharts-curve.recharts-tooltip-cursor]:stroke-[rgb(var(--c-fg)/0.14)] [&_.recharts-polar-grid_[stroke='#ccc']]:stroke-[rgb(var(--c-fg)/0.07)] [&_.recharts-radial-bar-background-sector]:fill-[rgb(var(--c-fg)/0.06)] [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-[rgb(var(--c-fg)/0.04)] [&_.recharts-reference-line_[stroke='#ccc']]:stroke-[rgb(var(--c-fg)/0.22)] flex aspect-video justify-center text-xs text-[var(--ink-2)] [&_.recharts-dot[stroke='#fff']]:stroke-transparent [&_.recharts-layer]:outline-hidden [&_.recharts-sector]:outline-hidden [&_.recharts-sector[stroke='#fff']]:stroke-transparent [&_.recharts-surface]:outline-hidden",
           className,
         )}
         {...props}
@@ -173,7 +173,7 @@ function ChartTooltipContent({
   return (
     <div
       className={cn(
-        'border-border/50 bg-background grid min-w-32 items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs shadow-xl',
+        'grid min-w-32 items-start gap-1.5 rounded-[var(--r-2)] border border-[var(--hair-2)] bg-[var(--s-raised-hi)] px-2.5 py-1.5 text-xs text-[var(--ink-1)] shadow-[0_18px_40px_-18px_rgb(0_0_0/0.85)]',
         className,
       )}
     >
@@ -188,7 +188,7 @@ function ChartTooltipContent({
             <div
               key={item.dataKey}
               className={cn(
-                '[&>svg]:text-muted-foreground flex w-full flex-wrap items-stretch gap-2 [&>svg]:h-2.5 [&>svg]:w-2.5',
+                '[&>svg]:text-[var(--ink-3)] flex w-full flex-wrap items-stretch gap-2 [&>svg]:h-2.5 [&>svg]:w-2.5',
                 indicator === 'dot' && 'items-center',
               )}
             >
@@ -228,12 +228,12 @@ function ChartTooltipContent({
                   >
                     <div className="grid gap-1.5">
                       {nestLabel ? tooltipLabel : null}
-                      <span className="text-muted-foreground">
+                      <span className="text-[var(--ink-3)]">
                         {itemConfig?.label || item.name}
                       </span>
                     </div>
                     {item.value && (
-                      <span className="text-foreground font-mono font-medium tabular-nums">
+                      <span className="font-mono font-medium tabular-nums text-[var(--ink-1)]">
                         {item.value.toLocaleString()}
                       </span>
                     )}
@@ -270,7 +270,7 @@ function ChartLegendContent({
   return (
     <div
       className={cn(
-        'flex items-center justify-center gap-4',
+        'flex items-center justify-center gap-4 text-[var(--ink-2)]',
         verticalAlign === 'top' ? 'pb-3' : 'pt-3',
         className,
       )}
@@ -283,7 +283,7 @@ function ChartLegendContent({
           <div
             key={item.value}
             className={
-              '[&>svg]:text-muted-foreground flex items-center gap-1.5 [&>svg]:h-3 [&>svg]:w-3'
+              '[&>svg]:text-[var(--ink-3)] flex items-center gap-1.5 [&>svg]:h-3 [&>svg]:w-3'
             }
           >
             {itemConfig?.icon && !hideIcon ? (

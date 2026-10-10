@@ -250,29 +250,29 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
     switch (status) {
       case "CONNECTED":
         return (
-          <Badge variant="outline" className="gap-1.5 border-green-200 bg-green-50 text-green-700 dark:border-green-900/50 dark:bg-green-900/20 dark:text-green-400">
-            <div className="h-2 w-2 rounded-full bg-green-500" />
+          <Badge variant="outline" className="gap-1.5 tone-ok">
+            <div className="h-2 w-2 rounded-full bg-[var(--ok)]" />
             Connected
           </Badge>
         )
       case "ERROR":
         return (
-          <Badge variant="outline" className="gap-1.5 border-red-200 bg-red-50 text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
+          <Badge variant="outline" className="gap-1.5 tone-bad">
             <XCircle className="h-3 w-3" />
             Error
           </Badge>
         )
       case "DISCONNECTED":
         return (
-          <Badge variant="outline" className="gap-1.5 border-red-200 bg-red-50 text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
-            <div className="h-2 w-2 rounded-full bg-red-500" />
+          <Badge variant="outline" className="gap-1.5 tone-bad">
+            <div className="h-2 w-2 rounded-full bg-[var(--bad)]" />
             Disconnected
           </Badge>
         )
       default:
         return (
-          <Badge variant="outline" className="gap-1.5 border-red-200 bg-red-50 text-red-700 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
-            <div className="h-2 w-2 rounded-full bg-red-500" />
+          <Badge variant="outline" className="gap-1.5 tone-neutral">
+            <div className="h-2 w-2 rounded-full bg-[rgb(var(--c-fg)/0.34)]" />
             Not Connected
           </Badge>
         )
@@ -281,7 +281,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
 
   return (
     <>
-      <Card>
+      <Card className="dash-card">
         <CardHeader>
           <div className="flex items-center justify-between">
             <div>
@@ -301,8 +301,8 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
             <>
               {(status === "NOT_CONNECTED" || status === "DISCONNECTED") && (
                 <div className="space-y-4">
-                  <Alert className="flex items-start gap-3 border-none bg-blue-50 text-blue-800 dark:bg-blue-950/30 dark:text-blue-300">
-                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
+                  <Alert className="tone-info flex items-start gap-3">
+                    <Info className="mt-0.5 h-4 w-4 shrink-0" />
                     <AlertDescription>
                       This connection only checks access and syncs content for review. SmartGEO does not modify your site during connection or sync.
                     </AlertDescription>
@@ -391,7 +391,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                                 setAppPassword(e.target.value)
                                 setConnectError(undefined)
                               }}
-                              className="pr-10 font-mono text-sm"
+                              className="pr-10 font-data text-sm"
                             />
                             <button
                               type="button"
@@ -420,7 +420,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                             placeholder="shpat_..."
                             value={accessToken}
                             onChange={(e) => setAccessToken(e.target.value)}
-                            className="pr-10 font-mono text-sm"
+                            className="pr-10 font-data text-sm"
                           />
                           <button
                             type="button"
@@ -447,7 +447,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                               placeholder="prestashop-webservice-key"
                               value={apiKey}
                               onChange={(e) => setApiKey(e.target.value)}
-                              className="pr-10 font-mono text-sm"
+                              className="pr-10 font-data text-sm"
                             />
                             <button
                               type="button"
@@ -502,7 +502,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
               {(status === "CONNECTED" || status === "ERROR") && (
                 <div className="space-y-4">
                   {capabilities.length > 0 && (
-                    <div className="rounded-lg border border-border bg-muted/30 p-3 text-sm">
+                    <div className="rounded-[var(--r-2)] border border-hair bg-[var(--s-sunken)] p-3 text-sm">
                       <div className="font-medium text-muted-foreground">Available features</div>
                       <div className="mt-1 flex flex-wrap gap-1">
                             {capabilities.map((cap) => (
@@ -523,7 +523,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                   )}
 
                   {cmsType === "wordpress" && (
-                    <div className="rounded-xl border border-border/60 bg-muted/20 p-4 space-y-4">
+                    <div className="rounded-[var(--r-3)] border border-hair bg-[var(--s-sunken)] p-4 space-y-4">
                       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                         <div className="space-y-1">
                           <div className="flex items-center gap-2">
@@ -531,16 +531,12 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                             {companionInstalled ? (
                               <Badge
                                 variant="outline"
-                                className={
-                                  companionCompatible
-                                    ? "border-green-200 bg-green-50 text-green-700"
-                                    : "border-amber-200 bg-amber-50 text-amber-700"
-                                }
+                                className={companionCompatible ? "tone-ok" : "tone-warn"}
                               >
                                 {companionCompatible ? "Installed" : "Needs attention"}
                               </Badge>
                             ) : (
-                              <Badge variant="outline" className="border-slate-200 bg-slate-50 text-slate-700">
+                              <Badge variant="outline" className="tone-neutral">
                                 Not installed
                               </Badge>
                             )}
@@ -594,7 +590,7 @@ export function CmsConnectionCard({ projectId }: CmsConnectionCardProps) {
                         </div>
                       )}
 
-                      <div className="rounded-lg border border-dashed border-border bg-background/60 p-3 text-xs text-muted-foreground space-y-1">
+                      <div className="rounded-[var(--r-2)] border border-dashed border-hair-2 bg-fg-faint p-3 text-xs text-muted-foreground space-y-1">
                         <p>Install steps:</p>
                         <p>1. Download the ZIP.</p>
                         <p>2. Upload it in WordPress under Plugins &gt; Add New &gt; Upload Plugin.</p>

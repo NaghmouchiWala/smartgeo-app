@@ -124,10 +124,10 @@ export function GoogleSignInButton({ locale, mode, onCredential }: GoogleSignInB
   }
 
   return (
-    <div className="rounded-2xl border border-border/70 bg-background/80 p-3 shadow-sm">
+    <div className="rounded-[var(--r-3)] border border-[var(--hair-2)] bg-[var(--s-raised)] p-3 text-[var(--ink-1)] shadow-[0_8px_24px_-18px_rgb(0_0_0/0.9)] transition-colors duration-[var(--t-hover)] ease-[var(--e-out-quart)] hover:bg-[var(--s-raised-hi)]">
       <div ref={wrapperRef} className="relative flex min-h-11 items-center justify-center">
         <div ref={containerRef} className="flex w-full justify-center" />
-        {!isReady ? <div className="h-11 w-full rounded-xl border border-border/60 bg-muted/50 animate-pulse" /> : null}
+        {!isReady ? <div className="h-11 w-full rounded-[var(--r-2)] border border-[var(--hair)] bg-[rgb(var(--c-fg)/0.05)] animate-pulse" /> : null}
       </div>
     </div>
   )

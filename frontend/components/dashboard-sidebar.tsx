@@ -83,7 +83,7 @@ export function DashboardSidebar({
   const sidebarContent = (
     <>
       {/* Logo */}
-      <div className="p-6 border-b border-border">
+      <div className="p-6 border-b border-hair">
         <Link href="/" className="flex items-center justify-center pl-3">
           <BrandLogo iconClassName="h-12 w-[170px]" />
         </Link>
@@ -103,10 +103,10 @@ export function DashboardSidebar({
                 onTabChange(item.id)
                 onMobileClose?.()
               }}
-              className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors text-sm font-medium ${
+              className={`side-item w-full flex items-center gap-3 px-4 py-3 text-sm font-medium ${
                 isActive
-                  ? "bg-primary text-primary-foreground"
-                  : "text-foreground/70 hover:text-foreground hover:bg-muted"
+                  ? "is-active"
+                  : ""
               }`}
             >
               <span className="flex items-center gap-3">
@@ -115,8 +115,10 @@ export function DashboardSidebar({
               </span>
               {count !== null && count > 0 && (
                 <span
-                  className={`ml-auto text-[10px] font-bold rounded-full px-1.5 py-0.5 min-w-5 text-center ${
-                    isActive ? "bg-primary-foreground/20 text-primary-foreground" : "bg-primary/10 text-primary"
+                  className={`ml-auto tabular text-[10px] font-bold rounded-full px-1.5 py-0.5 min-w-5 text-center ${
+                    isActive
+                      ? "bg-chrome text-chrome-ink"
+                      : "bg-[rgb(var(--c-chrome)/0.12)] text-ink-2"
                   }`}
                 >
                   {count > 99 ? "99+" : count}
@@ -128,10 +130,10 @@ export function DashboardSidebar({
       </nav>
 
       {/* User & Logout */}
-      <div className="p-6 border-t border-border space-y-4">
+      <div className="p-6 border-t border-hair space-y-4">
         {userName && (
-          <div className="text-xs text-muted-foreground">
-            <p className="font-medium text-foreground">{userName}</p>
+          <div className="text-xs text-ink-3">
+            <p className="font-medium text-ink-1">{userName}</p>
           </div>
         )}
         <Button onClick={onLogout} variant="outline" size="sm" className="w-full gap-2 bg-transparent">
@@ -145,7 +147,7 @@ export function DashboardSidebar({
   return (
     <>
       {/* Desktop Sidebar */}
-      <aside className="hidden lg:flex fixed left-0 top-0 h-screen w-64 bg-card border-r border-border flex-col">
+      <aside className="dash-rail hidden lg:flex fixed left-0 top-0 h-screen w-64 flex-col">
         {sidebarContent}
       </aside>
 

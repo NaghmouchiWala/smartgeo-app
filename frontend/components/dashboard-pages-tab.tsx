@@ -55,27 +55,27 @@ function getHealthBadge(healthStatus: PageItem["health_status"]) {
     return {
       label: "Healthy",
       variant: "outline" as const,
-      className: "border-green-500/40 text-green-600 bg-green-500/10",
+      className: "tone-ok",
     }
   }
   if (healthStatus === "warning") {
     return {
       label: "Needs attention",
       variant: "outline" as const,
-      className: "border-amber-500/40 text-amber-600 bg-amber-500/10",
+      className: "tone-warn",
     }
   }
   return {
     label: "Urgent",
-    variant: "destructive" as const,
-    className: "",
+    variant: "outline" as const,
+    className: "tone-bad",
   }
 }
 
 function getScoreColor(score: number) {
-  if (score >= 80) return "text-green-600"
-  if (score >= 60) return "text-amber-600"
-  return "text-red-600"
+  if (score >= 80) return "text-ok"
+  if (score >= 60) return "text-warn"
+  return "text-bad"
 }
 
 export function DashboardPagesTab({
@@ -162,9 +162,9 @@ export function DashboardPagesTab({
   const SortButton = ({ field, children }: { field: SortField; children: ReactNode }) => (
     <button
       onClick={() => handleSort(field)}
-      className={`flex items-center gap-1 text-xs font-medium uppercase transition-colors ${
-        sortField === field ? "text-foreground" : "text-muted-foreground"
-      } hover:text-foreground`}
+      className={`th-label flex items-center gap-1 transition-colors ${
+        sortField === field ? "text-[var(--ink-1)]" : "text-[var(--ink-3)]"
+      } hover:text-[var(--ink-1)]`}
     >
       {children}
       {sortField === field ? <ArrowUpDown className="h-3 w-3" /> : null}
@@ -198,10 +198,10 @@ export function DashboardPagesTab({
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium">Healthy</CardTitle>
-                <CheckCircle2 className="h-4 w-4 text-green-600" />
+                <CheckCircle2 className="h-4 w-4 text-ok" />
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold font-data text-green-600">{summary.healthy}</div>
+                <div className="text-2xl font-bold font-data text-ok">{summary.healthy}</div>
                 <p className="text-xs text-muted-foreground">Score 80+</p>
               </CardContent>
             </Card>
@@ -209,10 +209,10 @@ export function DashboardPagesTab({
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium">Needs Attention</CardTitle>
-                <AlertTriangle className="h-4 w-4 text-amber-600" />
+                <AlertTriangle className="h-4 w-4 text-warn" />
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold font-data text-amber-600">{summary.needs_attention}</div>
+                <div className="text-2xl font-bold font-data text-warn">{summary.needs_attention}</div>
                 <p className="text-xs text-muted-foreground">Score 60-79</p>
               </CardContent>
             </Card>
@@ -220,10 +220,10 @@ export function DashboardPagesTab({
             <Card>
               <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
                 <CardTitle className="text-sm font-medium">Urgent</CardTitle>
-                <AlertCircle className="h-4 w-4 text-red-600" />
+                <AlertCircle className="h-4 w-4 text-bad" />
               </CardHeader>
               <CardContent>
-                <div className="text-2xl font-bold font-data text-red-600">{summary.urgent}</div>
+                <div className="text-2xl font-bold font-data text-bad">{summary.urgent}</div>
                 <p className="text-xs text-muted-foreground">Score {"<"} 60</p>
               </CardContent>
             </Card>
@@ -275,10 +275,10 @@ export function DashboardPagesTab({
           ) : (
             <>
               <div className="overflow-x-auto">
-                <table className="w-full text-sm">
+                <table className="data-table w-full text-sm">
                   <thead>
-                    <tr className="border-b border-border">
-                      <th className="px-2 py-3 text-left text-xs font-medium uppercase text-muted-foreground">
+                    <tr className="border-b border-hair-2">
+                      <th className="px-2 py-3 text-left">
                         URL / Title
                       </th>
                       <th className="hidden px-2 py-3 text-center md:table-cell">Status</th>
@@ -303,12 +303,12 @@ export function DashboardPagesTab({
                     {pages.map((page) => {
                       const health = getHealthBadge(page.health_status)
                       return (
-                        <tr key={page.id} className="border-b border-border transition-colors hover:bg-muted/30">
+                        <tr key={page.id} className="transition-colors">
                           <td className="max-w-xs px-2 py-3">
-                            <p className="truncate text-sm font-medium" title={page.title}>
+                            <p className="truncate text-sm font-medium text-[var(--ink-1)]" title={page.title}>
                               {page.title}
                             </p>
-                            <p className="truncate font-mono text-xs text-muted-foreground" title={page.url}>
+                            <p className="truncate font-data text-xs text-[var(--ink-2)]" title={page.url}>
                               {page.url.replace(/^https?:\/\//, "")}
                             </p>
                           </td>

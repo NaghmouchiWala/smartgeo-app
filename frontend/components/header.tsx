@@ -4,11 +4,12 @@ import Link from "next/link"
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Menu, X } from "lucide-react"
-import { Button } from "@/components/ui/button"
 import { getUser, hasProject, isAuthenticated, logout } from "@/lib/auth"
 import { BrandLogo } from "@/components/brand-logo"
+import { Reveal } from "@/components/reveal"
 import { getMarketingCopy } from "@/lib/marketing-copy"
 import { buildLocaleHref, getLocalizedPath, getMarketingHomePath, type MarketingLocale } from "@/lib/marketing-locale"
+import { cn } from "@/lib/utils"
 
 type HeaderAuthState = "guest" | "authed_with_project" | "authed_no_project"
 
@@ -16,9 +17,13 @@ type HeaderProps = {
   locale: MarketingLocale
 }
 
+const QUIET_ACTION =
+  "inline-flex items-center justify-center rounded-full text-sm font-medium text-ink-3 transition-colors duration-[240ms] [transition-timing-function:var(--e-out-quart)] hover:text-ink-1"
+
 export function Header({ locale }: HeaderProps) {
   const router = useRouter()
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [scrolled, setScrolled] = useState(false)
   const [authState, setAuthState] = useState<HeaderAuthState>("guest")
   const [userName, setUserName] = useState("")
   const [currentPathname, setCurrentPathname] = useState(getMarketingHomePath(locale))
@@ -31,6 +36,14 @@ export function Header({ locale }: HeaderProps) {
   const onboardingPath = getLocalizedPath(locale, "/onboarding")
   const switchToEnHref = buildLocaleHref("en", currentPathname, currentSearch, hash)
   const switchToFrHref = buildLocaleHref("fr", currentPathname, currentSearch, hash)
+
+  const navItems = [
+    { href: "#how-it-works", label: copy.header.nav.howItWorks },
+    { href: "#features", label: copy.header.nav.features },
+    { href: "#integrations", label: copy.header.nav.integrations },
+    { href: "#pricing", label: copy.header.nav.pricing },
+    { href: "#faq", label: copy.header.nav.faq },
+  ]
 
   useEffect(() => {
     const syncLocation = () => {
@@ -45,6 +58,16 @@ export function Header({ locale }: HeaderProps) {
     return () => {
       window.removeEventListener("popstate", syncLocation)
       window.removeEventListener("hashchange", syncLocation)
+    }
+  }, [])
+
+  useEffect(() => {
+    const syncScrolled = () => setScrolled(window.scrollY > 8)
+
+    syncScrolled()
+    window.addEventListener("scroll", syncScrolled, { passive: true })
+    return () => {
+      window.removeEventListener("scroll", syncScrolled)
     }
   }, [])
 
@@ -83,12 +106,12 @@ export function Header({ locale }: HeaderProps) {
     if (authState === "authed_with_project") {
       return (
         <>
-          <Button variant="ghost" size="sm" asChild>
-            <Link href="/dashboard">{copy.header.auth.dashboard}</Link>
-          </Button>
-          <Button variant="outline" size="sm" onClick={handleLogout}>
+          <Link href="/dashboard" className="btn-ghost btn-compact">
+            {copy.header.auth.dashboard}
+          </Link>
+          <button type="button" onClick={handleLogout} className={QUIET_ACTION}>
             {copy.header.auth.logout}
-          </Button>
+          </button>
         </>
       )
     }
@@ -96,25 +119,27 @@ export function Header({ locale }: HeaderProps) {
     if (authState === "authed_no_project") {
       return (
         <>
-          <span className="text-sm text-muted-foreground hidden lg:inline">{copy.header.auth.hi} {userName}</span>
-          <Button variant="ghost" size="sm" asChild>
-            <Link href={onboardingPath}>{copy.header.auth.completeSetup}</Link>
-          </Button>
-          <Button variant="outline" size="sm" onClick={handleLogout}>
+          <span className="hidden text-sm text-ink-3 lg:inline">
+            {copy.header.auth.hi} {userName}
+          </span>
+          <Link href={onboardingPath} className="btn-ghost btn-compact">
+            {copy.header.auth.completeSetup}
+          </Link>
+          <button type="button" onClick={handleLogout} className={QUIET_ACTION}>
             {copy.header.auth.logout}
-          </Button>
+          </button>
         </>
       )
     }
 
     return (
       <>
-        <Button variant="ghost" size="sm" asChild>
-          <Link href={loginPath}>{copy.header.auth.signIn}</Link>
-        </Button>
-        <Button size="sm" asChild>
-          <Link href={signupPath}>{copy.header.auth.startFreeTrial}</Link>
-        </Button>
+        <Link href={loginPath} className="btn-ghost btn-compact">
+          {copy.header.auth.signIn}
+        </Link>
+        <Link href={signupPath} className="btn-solid btn-compact">
+          {copy.header.auth.startFreeTrial}
+        </Link>
       </>
     )
   }
@@ -123,14 +148,12 @@ export function Header({ locale }: HeaderProps) {
     if (authState === "authed_with_project") {
       return (
         <>
-          <Button variant="ghost" size="sm" className="justify-start" asChild>
-            <Link href="/dashboard" onClick={closeMobileMenu}>
-              {copy.header.auth.dashboard}
-            </Link>
-          </Button>
-          <Button variant="outline" size="sm" className="justify-start" onClick={handleLogout}>
+          <Link href="/dashboard" onClick={closeMobileMenu} className="btn-ghost btn-compact w-full">
+            {copy.header.auth.dashboard}
+          </Link>
+          <button type="button" onClick={handleLogout} className={cn(QUIET_ACTION, "w-full py-2")}>
             {copy.header.auth.logout}
-          </Button>
+          </button>
         </>
       )
     }
@@ -138,30 +161,24 @@ export function Header({ locale }: HeaderProps) {
     if (authState === "authed_no_project") {
       return (
         <>
-          <Button variant="ghost" size="sm" className="justify-start" asChild>
-            <Link href={onboardingPath} onClick={closeMobileMenu}>
-              {copy.header.auth.completeSetup}
-            </Link>
-          </Button>
-          <Button variant="outline" size="sm" className="justify-start" onClick={handleLogout}>
+          <Link href={onboardingPath} onClick={closeMobileMenu} className="btn-ghost btn-compact w-full">
+            {copy.header.auth.completeSetup}
+          </Link>
+          <button type="button" onClick={handleLogout} className={cn(QUIET_ACTION, "w-full py-2")}>
             {copy.header.auth.logout}
-          </Button>
+          </button>
         </>
       )
     }
 
     return (
       <>
-        <Button variant="ghost" size="sm" className="justify-start" asChild>
-            <Link href={loginPath} onClick={closeMobileMenu}>
-            {copy.header.auth.signIn}
-          </Link>
-        </Button>
-        <Button size="sm" asChild>
-            <Link href={signupPath} onClick={closeMobileMenu}>
-            {copy.header.auth.startFreeTrial}
-          </Link>
-        </Button>
+        <Link href={loginPath} onClick={closeMobileMenu} className="btn-ghost btn-compact w-full">
+          {copy.header.auth.signIn}
+        </Link>
+        <Link href={signupPath} onClick={closeMobileMenu} className="btn-solid btn-compact w-full">
+          {copy.header.auth.startFreeTrial}
+        </Link>
       </>
     )
   }
@@ -169,112 +186,119 @@ export function Header({ locale }: HeaderProps) {
   const renderMobileQuickAction = () => {
     if (authState === "guest") {
       return (
-        <Button size="sm" asChild>
-          <Link href={signupPath}>{copy.header.auth.startFree}</Link>
-        </Button>
+        <Link href={signupPath} className="btn-solid btn-compact">
+          {copy.header.auth.startFree}
+        </Link>
       )
     }
 
     if (authState === "authed_with_project") {
       return (
-        <Button variant="outline" size="sm" asChild>
-          <Link href="/dashboard">{copy.header.auth.dashboard}</Link>
-        </Button>
+        <Link href="/dashboard" className="btn-ghost btn-compact">
+          {copy.header.auth.dashboard}
+        </Link>
       )
     }
 
     return (
-      <Button variant="outline" size="sm" asChild>
-        <Link href={onboardingPath}>{copy.header.auth.setup}</Link>
-      </Button>
+      <Link href={onboardingPath} className="btn-ghost btn-compact">
+        {copy.header.auth.setup}
+      </Link>
     )
   }
 
+  const localeLinkClass = (isActive: boolean) =>
+    cn(
+      "rounded-full px-2.5 py-1 text-xs font-semibold tracking-[0.08em] transition-colors duration-[240ms] [transition-timing-function:var(--e-out-quart)]",
+      isActive
+        ? "bg-chrome text-[var(--chrome-ink)]"
+        : "text-ink-3 hover:bg-[rgb(var(--c-fg)/0.06)] hover:text-ink-1",
+    )
+
   return (
-    <header className="fixed top-0 left-0 right-0 z-50 bg-background/80 backdrop-blur-md border-b border-border">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16">
-          <Link href={homePath} className="flex items-center gap-2">
+    <header
+      className={cn(
+        "fixed top-0 right-0 left-0 z-50 border-b transition-[background-color,border-color,backdrop-filter] duration-[240ms] [transition-timing-function:var(--e-out-quart)]",
+        scrolled || mobileMenuOpen
+          ? "border-hair bg-[rgb(var(--c-body)/0.72)] backdrop-blur-xl"
+          : "border-transparent bg-transparent",
+      )}
+    >
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="flex h-16 items-center justify-between md:h-20">
+          <Link href={homePath} className="flex items-center gap-2" aria-label="SmartGEO">
             <BrandLogo iconClassName="h-14 w-[170px]" />
           </Link>
 
-          <nav className="hidden md:flex items-center gap-8">
-            <Link href="#how-it-works" className="text-muted-foreground hover:text-foreground transition-colors text-sm">
-              {copy.header.nav.howItWorks}
-            </Link>
-            <Link href="#features" className="text-muted-foreground hover:text-foreground transition-colors text-sm">
-              {copy.header.nav.features}
-            </Link>
-            <Link href="#integrations" className="text-muted-foreground hover:text-foreground transition-colors text-sm">
-              {copy.header.nav.integrations}
-            </Link>
-            <Link href="#pricing" className="text-muted-foreground hover:text-foreground transition-colors text-sm">
-              {copy.header.nav.pricing}
-            </Link>
-            <Link href="#faq" className="text-muted-foreground hover:text-foreground transition-colors text-sm">
-              {copy.header.nav.faq}
-            </Link>
+          <nav className="hidden items-center gap-9 md:flex">
+            {navItems.map((item) => (
+              <Link key={item.href} href={item.href} className="nav-link text-sm font-medium">
+                {item.label}
+              </Link>
+            ))}
           </nav>
 
-          <div className="hidden md:flex items-center gap-4">
-            <div className="flex items-center border border-border rounded-lg overflow-hidden text-sm">
-              <Link
-                href={switchToEnHref}
-                className={`px-2.5 py-1.5 font-medium ${locale === "en" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
-              >
+          <div className="hidden items-center gap-3 md:flex">
+            <div className="flex items-center gap-1 rounded-full border border-hair p-1">
+              <Link href={switchToEnHref} className={localeLinkClass(locale === "en")}>
                 EN
               </Link>
-              <Link
-                href={switchToFrHref}
-                className={`px-2.5 py-1.5 font-medium ${locale === "fr" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted"}`}
-              >
+              <Link href={switchToFrHref} className={localeLinkClass(locale === "fr")}>
                 FR
               </Link>
             </div>
+            <span aria-hidden="true" className="h-5 w-px bg-[var(--hair)]" />
             {renderDesktopAuthActions()}
           </div>
 
-          <div className="md:hidden flex items-center gap-2">
+          <div className="flex items-center gap-2 md:hidden">
             {renderMobileQuickAction()}
             <button
-              className="p-2"
+              type="button"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-hair text-ink-2 transition-colors duration-[240ms] [transition-timing-function:var(--e-out-quart)] hover:border-hair-2 hover:text-ink-1"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
               aria-label="Toggle menu"
+              aria-expanded={mobileMenuOpen}
             >
-              {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </button>
           </div>
         </div>
+      </div>
 
-        {mobileMenuOpen && (
-          <div className="md:hidden py-4 border-t border-border">
-            <nav className="flex flex-col gap-4">
-              <div className="flex items-center gap-2 pb-2">
-                <Link href={switchToEnHref} className={`px-3 py-1.5 rounded-md text-sm ${locale === "en" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>EN</Link>
-                <Link href={switchToFrHref} className={`px-3 py-1.5 rounded-md text-sm ${locale === "fr" ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>FR</Link>
-              </div>
-              <Link href="#how-it-works" className="text-muted-foreground hover:text-foreground transition-colors text-sm">
-                {copy.header.nav.howItWorks}
-              </Link>
-              <Link href="#features" className="text-muted-foreground hover:text-foreground transition-colors text-sm">
-                {copy.header.nav.features}
-              </Link>
-              <Link href="#integrations" className="text-muted-foreground hover:text-foreground transition-colors text-sm">
-                {copy.header.nav.integrations}
-              </Link>
-              <Link href="#pricing" className="text-muted-foreground hover:text-foreground transition-colors text-sm">
-                {copy.header.nav.pricing}
-              </Link>
-              <Link href="#faq" className="text-muted-foreground hover:text-foreground transition-colors text-sm">
-                {copy.header.nav.faq}
-              </Link>
-              <div className="flex flex-col gap-2 pt-4 border-t border-border">
+      {mobileMenuOpen && (
+        <div className="border-t border-hair bg-[rgb(var(--c-body)/0.97)] backdrop-blur-xl md:hidden">
+          <div className="mx-auto max-w-7xl px-4 pb-8 sm:px-6">
+            <nav className="flex flex-col">
+              <Reveal index={0} className="flex items-center gap-1 self-start rounded-full border border-hair p-1 my-5">
+                <Link href={switchToEnHref} className={localeLinkClass(locale === "en")}>
+                  EN
+                </Link>
+                <Link href={switchToFrHref} className={localeLinkClass(locale === "fr")}>
+                  FR
+                </Link>
+              </Reveal>
+
+              {navItems.map((item, itemIndex) => (
+                <Reveal key={item.href} index={itemIndex + 1} className="border-t border-hair">
+                  <Link
+                    href={item.href}
+                    onClick={closeMobileMenu}
+                    className="group flex items-center justify-between py-4 text-[0.9375rem] font-medium text-ink-2 transition-colors duration-[240ms] [transition-timing-function:var(--e-out-quart)] hover:text-ink-1"
+                  >
+                    {item.label}
+                    <span aria-hidden="true" className="h-1 w-1 rounded-full bg-chrome opacity-0 transition-opacity duration-[240ms] group-hover:opacity-100" />
+                  </Link>
+                </Reveal>
+              ))}
+
+              <Reveal index={navItems.length + 1} className="flex flex-col gap-3 border-t border-hair pt-6">
                 {renderMobileAuthActions()}
-              </div>
+              </Reveal>
             </nav>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </header>
   )
 }

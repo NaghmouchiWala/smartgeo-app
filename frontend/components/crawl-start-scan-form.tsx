@@ -134,14 +134,14 @@ export function StartScanForm({
           <button
             type="button"
             onClick={() => handleModeSelect("QUICK")}
-            className={`flex flex-col items-start text-left p-5 rounded-xl border-2 transition-all ${
+            className={`flex flex-col items-start text-left p-5 rounded-xl border-2 transition-all duration-[240ms] ease-[var(--e-out-quart)] ${
               scanMode === "QUICK" 
-                ? "border-primary bg-primary/5" 
-                : "border-border hover:border-primary/30 hover:bg-muted/50"
+                ? "border-chrome bg-[rgb(var(--c-chrome)/0.06)]" 
+                : "border-hair-2 hover:border-[rgb(var(--c-chrome)/0.3)] hover:bg-[var(--s-raised)]"
             }`}
           >
             <div className="flex items-center gap-3 mb-2">
-              <div className={`p-2 rounded-lg ${scanMode === "QUICK" ? "bg-primary text-white" : "bg-muted text-muted-foreground"}`}>
+              <div className={`p-2 rounded-lg ${scanMode === "QUICK" ? "bg-chrome text-[var(--chrome-ink)]" : "bg-[var(--s-raised)] text-ink-3"}`}>
                 <Zap className="h-5 w-5" />
               </div>
               <h3 className="font-semibold text-base">Quick Scan</h3>
@@ -154,14 +154,14 @@ export function StartScanForm({
           <button
             type="button"
             onClick={() => handleModeSelect("DEEP")}
-            className={`flex flex-col items-start text-left p-5 rounded-xl border-2 transition-all ${
+            className={`flex flex-col items-start text-left p-5 rounded-xl border-2 transition-all duration-[240ms] ease-[var(--e-out-quart)] ${
               scanMode === "DEEP" 
-                ? "border-primary bg-primary/5" 
-                : "border-border hover:border-primary/30 hover:bg-muted/50"
+                ? "border-chrome bg-[rgb(var(--c-chrome)/0.06)]" 
+                : "border-hair-2 hover:border-[rgb(var(--c-chrome)/0.3)] hover:bg-[var(--s-raised)]"
             }`}
           >
             <div className="flex items-center gap-3 mb-2">
-              <div className={`p-2 rounded-lg ${scanMode === "DEEP" ? "bg-primary text-white" : "bg-muted text-muted-foreground"}`}>
+              <div className={`p-2 rounded-lg ${scanMode === "DEEP" ? "bg-chrome text-[var(--chrome-ink)]" : "bg-[var(--s-raised)] text-ink-3"}`}>
                 <Search className="h-5 w-5" />
               </div>
               <h3 className="font-semibold text-base">Deep Scan</h3>
@@ -176,7 +176,7 @@ export function StartScanForm({
         <div className="flex flex-col items-center gap-3 pt-2">
           <Button 
             size="lg" 
-            className="w-full md:w-auto px-12 py-6 text-base font-semibold shadow-md"
+            className="w-full md:w-auto px-12 py-6 text-base font-semibold"
             onClick={handleSubmit} 
             disabled={isSubmitting || hasActiveJob}
           >
@@ -194,7 +194,7 @@ export function StartScanForm({
           </Button>
           
           {hasActiveJob && (
-            <p className="text-sm text-amber-600 dark:text-amber-400 font-medium">
+            <p className="text-sm text-[var(--warn)] font-medium">
               {hasCancellingJob
                 ? "Cancellation in progress. Please wait..."
                 : "A scan is already running for this project."}
@@ -203,11 +203,11 @@ export function StartScanForm({
         </div>
 
         {/* Advanced settings */}
-        <div className="pt-4 border-t border-border">
+        <div className="pt-4 border-t border-hair">
           <button
             type="button"
             onClick={() => setShowAdvanced(!showAdvanced)}
-            className="flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors mx-auto"
+            className="flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors duration-[240ms] ease-[var(--e-out-quart)] mx-auto"
           >
             <Settings2 className="h-4 w-4" />
             Advanced Settings (Expert)
@@ -306,7 +306,7 @@ export function StartScanForm({
                   )}
                 </div>
                 {errors.max_urls_total && (
-                  <p className="text-xs text-destructive">{errors.max_urls_total}</p>
+                  <p className="text-xs text-bad">{errors.max_urls_total}</p>
                 )}
               </div>
 
@@ -324,7 +324,7 @@ export function StartScanForm({
                     }
                   />
                   {errors.max_depth && (
-                    <p className="text-xs text-destructive">{errors.max_depth}</p>
+                    <p className="text-xs text-bad">{errors.max_depth}</p>
                   )}
                 </div>
               )}
@@ -346,7 +346,7 @@ export function StartScanForm({
                   }
                 />
                 {errors.concurrency && (
-                  <p className="text-xs text-destructive">{errors.concurrency}</p>
+                  <p className="text-xs text-bad">{errors.concurrency}</p>
                 )}
               </div>
 
@@ -369,7 +369,7 @@ export function StartScanForm({
                     }
                   />
                   {errors.crawl_discovery_budget_ratio && (
-                    <p className="text-xs text-destructive">{errors.crawl_discovery_budget_ratio}</p>
+                    <p className="text-xs text-bad">{errors.crawl_discovery_budget_ratio}</p>
                   )}
                 </div>
               )}
@@ -393,7 +393,7 @@ export function StartScanForm({
                   }
                 />
                 {errors.pagination_max && (
-                  <p className="text-xs text-destructive">{errors.pagination_max}</p>
+                  <p className="text-xs text-bad">{errors.pagination_max}</p>
                 )}
               </div>
 
@@ -428,7 +428,7 @@ export function StartScanForm({
                       <button
                         type="button"
                         onClick={() => removeChip(p)}
-                        className="ml-0.5 hover:text-destructive"
+                        className="ml-0.5 transition-colors duration-[240ms] ease-[var(--e-out-quart)] hover:text-[var(--bad)]"
                       >
                         <X className="h-3 w-3" />
                         <span className="sr-only">Remove {p}</span>

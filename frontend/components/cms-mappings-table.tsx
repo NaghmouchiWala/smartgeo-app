@@ -58,24 +58,24 @@ export function CmsMappingsTable({ projectId, refreshKey = 0 }: CmsMappingsTable
     switch (status) {
       case "SYNCED":
         return (
-          <Badge variant="outline" className="border-green-600/20 bg-green-600/10 text-green-600">
+          <Badge variant="outline" className="tone-ok">
             Synced
           </Badge>
         )
       case "STALE":
         return (
-          <Badge variant="outline" className="border-amber-600/20 bg-amber-600/10 text-amber-600">
+          <Badge variant="outline" className="tone-warn">
             Stale
           </Badge>
         )
       case "ERROR":
         return (
-          <Badge variant="outline" className="border-red-600/20 bg-red-600/10 text-red-600">
+          <Badge variant="outline" className="tone-bad">
             Error
           </Badge>
         )
       default:
-        return <Badge variant="outline">{status}</Badge>
+        return <Badge variant="outline" className="tone-neutral">{status}</Badge>
     }
   }
 
@@ -86,7 +86,7 @@ export function CmsMappingsTable({ projectId, refreshKey = 0 }: CmsMappingsTable
 
   return (
     <>
-      <Card>
+      <Card className="dash-card">
         <CardHeader>
           <CardTitle className="text-lg">Page Mappings</CardTitle>
           <CardDescription>Pages mapped to WordPress resources ({total} total)</CardDescription>
@@ -99,13 +99,13 @@ export function CmsMappingsTable({ projectId, refreshKey = 0 }: CmsMappingsTable
               ))}
             </div>
           ) : mappings.length === 0 ? (
-            <div className="rounded-md border border-border bg-muted/20 p-8 text-center text-sm text-muted-foreground">
+            <div className="rounded-[var(--r-2)] border border-hair bg-[var(--s-sunken)] p-8 text-center text-sm text-muted-foreground">
               No page mappings found. Sync CMS pages to create mappings.
             </div>
           ) : (
             <>
-              <div className="rounded-md border">
-                <Table>
+              <div className="rounded-[var(--r-2)] border border-hair bg-[var(--s-sunken)] px-3">
+                <Table className="data-table">
                   <TableHeader>
                     <TableRow>
                       <TableHead>Page URL</TableHead>
@@ -119,13 +119,13 @@ export function CmsMappingsTable({ projectId, refreshKey = 0 }: CmsMappingsTable
                   <TableBody>
                     {mappings.map((mapping) => (
                       <TableRow key={`${mapping.page_id}:${mapping.cms_resource_id}`}>
-                        <TableCell className="max-w-xs truncate font-mono text-xs" title={mapping.url}>
+                        <TableCell className="max-w-xs truncate font-data text-xs" title={mapping.url}>
                           {mapping.url}
                         </TableCell>
                         <TableCell>
                           <Badge variant="secondary">{mapping.cms_resource_type}</Badge>
                         </TableCell>
-                        <TableCell className="font-mono text-xs">{mapping.cms_resource_id}</TableCell>
+                        <TableCell className="font-data text-xs text-ink-3">{mapping.cms_resource_id}</TableCell>
                         <TableCell>{getSyncStatusBadge(mapping.sync_status)}</TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           {mapping.updated_at ? new Date(mapping.updated_at).toLocaleDateString() : "—"}

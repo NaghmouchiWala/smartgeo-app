@@ -6,10 +6,10 @@ advice and should be reviewed by counsel before broad commercial launch.
 ## Ownership
 
 - Product: SmartGEO / geo4seo
-- Author: Mohamed Wassim Azaiez
-- Company: Galylio
+- Author: Wala Naghmouchi
+- Company: Epoxa
 - Primary domain: `geo4seo.com`
-- Copyright: (c) 2026 Galylio. All rights reserved.
+- Copyright: (c) 2026 Epoxa. All rights reserved.
 
 The main SmartGEO SaaS repository is proprietary. The root `LICENSE` and
 `NOTICE.md` files define the repository-level ownership position.

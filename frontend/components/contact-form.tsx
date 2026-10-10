@@ -97,12 +97,12 @@ export function ContactForm({ mode, locale }: ContactFormProps) {
 
   if (submitted) {
     return (
-      <Card className="border-border p-8 text-center sm:p-12">
-        <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full bg-accent/15">
-          <CheckCircle className="h-8 w-8 text-accent" />
+      <Card className="border-[var(--hair)] p-8 text-center sm:p-12">
+        <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-full border border-[var(--ok-line)] bg-[var(--ok-bg)]">
+          <CheckCircle className="h-8 w-8 text-[var(--ok)]" />
         </div>
-        <h2 className="mb-3 text-2xl font-bold text-foreground">{copy.submitSuccessTitle}</h2>
-        <p className="mx-auto max-w-md text-lg text-muted-foreground">{copy.submitSuccessSubtitle}</p>
+        <h2 className="mb-3 text-2xl font-semibold tracking-[-0.028em] text-[var(--ink-1)]">{copy.submitSuccessTitle}</h2>
+        <p className="sec-lede mx-auto max-w-md text-lg">{copy.submitSuccessSubtitle}</p>
       </Card>
     )
   }
@@ -110,30 +110,30 @@ export function ContactForm({ mode, locale }: ContactFormProps) {
   return (
     <div className="grid grid-cols-1 gap-10 lg:grid-cols-5 lg:gap-14">
       <div className="flex flex-col justify-center lg:col-span-2">
-        <h1 className="mb-3 text-3xl font-bold tracking-tight text-foreground sm:text-4xl">{config.title}</h1>
-        <p className="mb-10 text-lg text-muted-foreground">{config.subtitle}</p>
+        <h1 className="sec-title mb-3">{config.title}</h1>
+        <p className="sec-lede mb-10 text-lg">{config.subtitle}</p>
 
         <div className="mb-2 space-y-1">
-          <h3 className="text-sm font-semibold tracking-wider text-foreground uppercase">{copy.builtFor}</h3>
+          <h3 className="text-[0.6875rem] font-bold tracking-[0.2em] text-[var(--ink-3)] uppercase">{copy.builtFor}</h3>
         </div>
         <ul className="mt-4 space-y-4">
           {copy.qualificationItems.map((item, index) => {
             const Icon = qualificationIcons[index]
             return (
               <li key={item} className="flex items-start gap-3">
-                <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-                  <Icon className="h-4 w-4 text-primary" />
+                <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--r-2)] border border-[var(--hair-2)] bg-[rgb(var(--c-chrome)/0.06)]">
+                  <Icon className="h-4 w-4 text-[var(--chrome)]" />
                 </div>
-                <span className="pt-1 text-sm leading-relaxed text-foreground">{item}</span>
+                <span className="pt-1 text-sm leading-relaxed text-[var(--ink-2)]">{item}</span>
               </li>
             )
           })}
         </ul>
       </div>
 
-      <Card className="border-border p-6 sm:p-8 lg:col-span-3">
+      <Card className="border-[var(--hair)] p-6 sm:p-8 lg:col-span-3">
         <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-          {submitError && <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{submitError}</div>}
+          {submitError && <div className="rounded-[var(--r-2)] border border-[var(--bad-line)] bg-[var(--bad-bg)] p-3 text-sm text-[var(--bad)]">{submitError}</div>}
 
           <div aria-hidden="true" className="pointer-events-none absolute -left-[10000px] top-auto h-px w-px overflow-hidden">
             <Label htmlFor="faxNumber">Fax number</Label>
@@ -142,38 +142,38 @@ export function ContactForm({ mode, locale }: ContactFormProps) {
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="firstName">{copy.labels.firstName} <span className="text-destructive">*</span></Label>
+              <Label htmlFor="firstName" className="text-[var(--ink-2)]">{copy.labels.firstName} <span className="text-[var(--bad)]">*</span></Label>
               <Input id="firstName" placeholder={copy.placeholders.firstName} {...register("firstName")} aria-invalid={!!errors.firstName} />
-              {errors.firstName && <p className="text-sm text-destructive">{errors.firstName.message}</p>}
+              {errors.firstName && <p className="text-sm text-[var(--bad)]">{errors.firstName.message}</p>}
             </div>
             <div className="space-y-2">
-              <Label htmlFor="lastName">{copy.labels.lastName} <span className="text-destructive">*</span></Label>
+              <Label htmlFor="lastName" className="text-[var(--ink-2)]">{copy.labels.lastName} <span className="text-[var(--bad)]">*</span></Label>
               <Input id="lastName" placeholder={copy.placeholders.lastName} {...register("lastName")} aria-invalid={!!errors.lastName} />
-              {errors.lastName && <p className="text-sm text-destructive">{errors.lastName.message}</p>}
+              {errors.lastName && <p className="text-sm text-[var(--bad)]">{errors.lastName.message}</p>}
             </div>
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="workEmail">{copy.labels.workEmail} <span className="text-destructive">*</span></Label>
+            <Label htmlFor="workEmail" className="text-[var(--ink-2)]">{copy.labels.workEmail} <span className="text-[var(--bad)]">*</span></Label>
             <Input id="workEmail" type="email" placeholder={copy.placeholders.workEmail} {...register("workEmail")} aria-invalid={!!errors.workEmail} />
-            {errors.workEmail && <p className="text-sm text-destructive">{errors.workEmail.message}</p>}
+            {errors.workEmail && <p className="text-sm text-[var(--bad)]">{errors.workEmail.message}</p>}
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="companyName">{copy.labels.companyName} <span className="text-destructive">*</span></Label>
+            <Label htmlFor="companyName" className="text-[var(--ink-2)]">{copy.labels.companyName} <span className="text-[var(--bad)]">*</span></Label>
             <Input id="companyName" placeholder={copy.placeholders.companyName} {...register("companyName")} aria-invalid={!!errors.companyName} />
-            {errors.companyName && <p className="text-sm text-destructive">{errors.companyName.message}</p>}
+            {errors.companyName && <p className="text-sm text-[var(--bad)]">{errors.companyName.message}</p>}
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="website">{copy.labels.website} <span className="text-destructive">*</span></Label>
+            <Label htmlFor="website" className="text-[var(--ink-2)]">{copy.labels.website} <span className="text-[var(--bad)]">*</span></Label>
             <Input id="website" type="url" placeholder={copy.placeholders.website} {...register("website")} aria-invalid={!!errors.website} />
-            {errors.website && <p className="text-sm text-destructive">{errors.website.message}</p>}
+            {errors.website && <p className="text-sm text-[var(--bad)]">{errors.website.message}</p>}
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="companySize">{copy.labels.companySize}</Label>
+              <Label htmlFor="companySize" className="text-[var(--ink-2)]">{copy.labels.companySize}</Label>
               <Select onValueChange={(val) => setValue("companySize", val)}>
                 <SelectTrigger id="companySize">
                   <SelectValue placeholder={copy.placeholders.companySize} />
@@ -186,7 +186,7 @@ export function ContactForm({ mode, locale }: ContactFormProps) {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="phone">{copy.labels.phone}</Label>
+              <Label htmlFor="phone" className="text-[var(--ink-2)]">{copy.labels.phone}</Label>
               <PhoneInput
                 international
                 defaultCountry="FR"
@@ -195,22 +195,22 @@ export function ContactForm({ mode, locale }: ContactFormProps) {
                   setPhoneValue(val ?? "")
                   setPhoneError("")
                 }}
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-[color,box-shadow] file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-within:border-ring focus-within:ring-ring/50 focus-within:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex h-9 w-full rounded-md border border-[var(--hair-2)] bg-[var(--s-raised)] px-3 py-1 text-sm text-[var(--ink-1)] shadow-xs transition-[color,box-shadow,border-color] duration-[var(--t-hover)] ease-[var(--e-out-quart)] file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-[var(--ink-4)] focus-within:border-[rgb(var(--c-chrome)/0.55)] focus-within:ring-[rgb(var(--c-chrome)/0.28)] focus-within:ring-[3px] disabled:cursor-not-allowed disabled:opacity-[0.45]"
               />
-              {phoneError && <p className="text-sm text-destructive">{phoneError}</p>}
+              {phoneError && <p className="text-sm text-[var(--bad)]">{phoneError}</p>}
             </div>
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="useCase">{copy.labels.useCase}</Label>
+            <Label htmlFor="useCase" className="text-[var(--ink-2)]">{copy.labels.useCase}</Label>
             <Textarea id="useCase" rows={3} placeholder={copy.placeholders.useCase} {...register("useCase")} />
           </div>
 
-          <Button type="submit" size="lg" className="h-12 w-full text-base font-semibold" disabled={isSubmitting}>
+          <Button type="submit" size="lg" className="btn-solid h-12 w-full rounded-full text-base font-semibold" disabled={isSubmitting}>
             {config.buttonText}
           </Button>
 
-          <p className="text-center text-xs text-muted-foreground">{copy.footer}</p>
+          <p className="text-center text-xs text-[var(--ink-3)]">{copy.footer}</p>
         </form>
       </Card>
     </div>

@@ -42,7 +42,7 @@ export function ProjectSwitcher({
           ))}
         </SelectContent>
       </Select>
-      <Button variant="outline" size="sm" onClick={onAddWebsite} className="shrink-0 gap-1.5">
+      <Button variant="outline" size="sm" onClick={onAddWebsite} className="h-9 shrink-0 gap-1.5">
         <Plus className="h-3.5 w-3.5" />
         <span className="hidden sm:inline">Add Website</span>
         <span className="sm:hidden">Add</span>

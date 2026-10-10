@@ -73,11 +73,11 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
                   key={job.id}
                   type="button"
                   onClick={() => onViewJob(job)}
-                  className="w-full rounded-lg border border-border bg-background p-4 text-left transition-colors hover:bg-muted/50"
+                  className="w-full rounded-lg border border-hair bg-[var(--s-sunken)] p-4 text-left transition-colors duration-[240ms] ease-[var(--e-out-quart)] hover:border-[var(--hair-2)] hover:bg-[var(--s-raised)]"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <p className="font-mono text-xs text-muted-foreground">{shortId(job.id)}</p>
+                      <p className="font-data text-xs text-ink-3">{shortId(job.id)}</p>
                       <p className="mt-1 text-sm font-semibold text-foreground">
                         {job.strategy.replaceAll("_", " ")}
                       </p>
@@ -112,7 +112,7 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
                   {hasProgress ? (
                     <div className="mt-4">
                       <Progress value={progressPercent} className="h-2" />
-                      <p className="mt-2 text-xs text-muted-foreground">
+                      <p className="mt-2 font-data tabular text-xs text-muted-foreground">
                         {handled.toLocaleString()} / {progressDenominator.toLocaleString()} URLs handled
                       </p>
                     </div>
@@ -125,7 +125,7 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
           <div className="hidden max-w-full overflow-x-auto md:block">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border text-muted-foreground text-xs font-medium uppercase">
+                <tr className="th-label border-b border-hair-2">
                   <th className="text-left py-3 px-2">Job ID</th>
                   <th className="text-center py-3 px-2">Status</th>
                   <th className="text-left py-3 px-2">Strategy</th>
@@ -153,10 +153,10 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
                   return (
                     <Fragment key={job.id}>
                       <tr
-                        className="border-b border-border hover:bg-muted/50 cursor-pointer transition-colors"
+                        className="border-b border-hair cursor-pointer transition-colors duration-[240ms] ease-[var(--e-out-quart)] hover:bg-[rgb(var(--c-fg)/0.03)]"
                         onClick={() => onViewJob(job)}
                       >
-                        <td className="py-3 px-2 font-mono text-xs text-muted-foreground">
+                        <td className="py-3 px-2 font-data text-xs text-ink-3">
                           {shortId(job.id)}
                         </td>
                         <td className="py-3 px-2 text-center">
@@ -174,12 +174,12 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
                             {job.strategy}
                           </Badge>
                         </td>
-                        <td className="py-3 px-2 text-xs text-muted-foreground">{fmtDate(job.created_at)}</td>
-                        <td className="py-3 px-2 text-xs text-muted-foreground">{fmtDate(job.started_at)}</td>
-                        <td className="py-3 px-2 text-xs text-muted-foreground">{fmtDate(job.finished_at)}</td>
-                        <td className="py-3 px-2 text-right font-semibold font-data tabular-nums">{handled}</td>
-                        <td className="py-3 px-2 text-right font-semibold font-data tabular-nums">{job.stats.failed ?? 0}</td>
-                        <td className="py-3 px-2 text-right font-semibold font-data tabular-nums">{job.stats.actions_created ?? 0}</td>
+                        <td className="py-3 px-2 font-data tabular text-xs text-muted-foreground">{fmtDate(job.created_at)}</td>
+                        <td className="py-3 px-2 font-data tabular text-xs text-muted-foreground">{fmtDate(job.started_at)}</td>
+                        <td className="py-3 px-2 font-data tabular text-xs text-muted-foreground">{fmtDate(job.finished_at)}</td>
+                        <td className="py-3 px-2 text-right font-data font-semibold tabular-nums text-ink-1">{handled}</td>
+                        <td className="py-3 px-2 text-right font-data font-semibold tabular-nums text-ink-1">{job.stats.failed ?? 0}</td>
+                        <td className="py-3 px-2 text-right font-data font-semibold tabular-nums text-ink-1">{job.stats.actions_created ?? 0}</td>
                         <td className="py-3 px-2 text-right">
                           <Button
                             variant="ghost"
@@ -197,11 +197,11 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
                       
                       {/* Progress bar row for RUNNING jobs */}
                       {hasProgress && (
-                        <tr className="border-b border-border">
+                        <tr className="border-b border-hair">
                           <td colSpan={10} className="py-2 px-2">
                             <div className="flex items-center gap-3">
                               <Progress value={progressPercent} className="flex-1 h-2" />
-                              <span className="text-xs text-muted-foreground whitespace-nowrap font-data tabular-nums">
+                              <span className="font-data text-xs text-muted-foreground whitespace-nowrap tabular-nums">
                                 {handled.toLocaleString()} / {progressDenominator.toLocaleString()} URLs
                               </span>
                             </div>
@@ -223,9 +223,9 @@ export function CrawlJobTable({ jobs, loading, onViewJob, onStartScanClick }: Cr
 
 function CrawlJobMobileStat({ label, value }: { label: string; value: number }) {
   return (
-    <div className="rounded-md border border-border bg-muted/30 px-3 py-2">
+    <div className="rounded-md border border-hair bg-fg-subtle px-3 py-2">
       <p className="text-[11px] text-muted-foreground">{label}</p>
-      <p className="mt-1 font-data text-base font-semibold tabular-nums text-foreground">{value}</p>
+      <p className="mt-1 font-data text-base font-semibold tabular-nums text-ink-1">{value}</p>
     </div>
   )
 }

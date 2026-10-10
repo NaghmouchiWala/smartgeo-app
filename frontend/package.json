@@ -2,7 +2,7 @@
   "name": "smartgeo-frontend",
   "version": "0.1.0",
   "private": true,
-  "author": "Mohamed Wassim Azaiez / Galylio",
+  "author": "Wala Naghmouchi / Epoxa",
   "license": "UNLICENSED",
   "scripts": {
     "build": "next build",

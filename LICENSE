@@ -1,15 +1,15 @@
 SmartGEO Proprietary License
 
-Copyright (c) 2026 Galylio. All rights reserved.
+Copyright (c) 2026 Epoxa. All rights reserved.
 
-Author: Mohamed Wassim Azaiez
-Company: Galylio
+Author: Wala Naghmouchi
+Company: Epoxa
 Product: SmartGEO / geo4seo
 
 This repository and its source code are proprietary and confidential unless a
 file or directory states otherwise. You may not copy, modify, distribute,
 sublicense, publish, host, or use this software for commercial or production
-purposes without prior written permission from Galylio.
+purposes without prior written permission from Epoxa.
 
 This license does not replace or restrict third-party dependency licenses.
 Third-party packages remain governed by their own license terms.
@@ -26,6 +26,6 @@ No warranty:
 
 This software is provided "as is", without warranty of any kind, express or
 implied, including but not limited to the warranties of merchantability, fitness
-for a particular purpose, and noninfringement. In no event shall Galylio,
-Mohamed Wassim Azaiez, or contributors be liable for any claim, damages, or
+for a particular purpose, and noninfringement. In no event shall Epoxa,
+Wala Naghmouchi, or contributors be liable for any claim, damages, or
 other liability arising from the software or its use.

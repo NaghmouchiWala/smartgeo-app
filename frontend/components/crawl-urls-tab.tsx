@@ -150,7 +150,7 @@ export function CrawlUrlsTab({ projectId, jobId, refreshKey }: CrawlUrlsTabProps
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-border text-muted-foreground text-xs font-medium uppercase">
+              <tr className="th-label border-b border-hair-2">
                 <th className="text-left py-2 px-2">Page</th>
                 <th className="text-center py-2 px-2">State</th>
                 <th className="text-left py-2 px-2">Crawl Note</th>
@@ -165,12 +165,12 @@ export function CrawlUrlsTab({ projectId, jobId, refreshKey }: CrawlUrlsTabProps
             </thead>
             <tbody>
               {items.map((item, idx) => (
-                <tr key={`${item.url_key}-${idx}`} className="border-b border-border hover:bg-muted/50 transition-colors">
+                <tr key={`${item.url_key}-${idx}`} className="border-b border-hair transition-colors duration-[240ms] ease-[var(--e-out-quart)] hover:bg-[rgb(var(--c-fg)/0.03)]">
                   <td className="py-2 px-2 max-w-50">
                     <TooltipProvider>
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <span className="text-xs text-muted-foreground truncate block">
+                          <span className="font-data text-xs text-ink-2 truncate block">
                             {item.url_normalized ?? item.url ?? item.url_key}
                           </span>
                         </TooltipTrigger>
@@ -187,7 +187,7 @@ export function CrawlUrlsTab({ projectId, jobId, refreshKey }: CrawlUrlsTabProps
                     <TooltipProvider>
                       <Tooltip>
                         <TooltipTrigger asChild>
-                          <span className="text-xs text-muted-foreground truncate block">
+                          <span className="text-xs text-ink-3 truncate block">
                             {item.issue_label ?? "\u2014"}
                           </span>
                         </TooltipTrigger>
@@ -197,17 +197,17 @@ export function CrawlUrlsTab({ projectId, jobId, refreshKey }: CrawlUrlsTabProps
                       </Tooltip>
                     </TooltipProvider>
                   </td>
-                  <td className="py-2 px-2 text-xs text-muted-foreground">
+                  <td className="py-2 px-2 font-data text-xs text-ink-3">
                     {item.sources?.join(", ") ?? "\u2014"}
                   </td>
-                  <td className="py-2 px-2 text-right text-xs font-data tabular-nums">{item.depth ?? "\u2014"}</td>
-                  <td className="py-2 px-2 text-right text-xs font-data tabular-nums">{item.attempts ?? "\u2014"}</td>
-                  <td className="py-2 px-2 text-right text-xs font-data tabular-nums">{item.priority ?? "\u2014"}</td>
-                  <td className="py-2 px-2 text-right text-xs font-data tabular-nums">{item.http_status ?? "\u2014"}</td>
-                  <td className="py-2 px-2 text-xs text-muted-foreground truncate max-w-25">
+                  <td className="py-2 px-2 text-right font-data text-xs tabular-nums text-ink-2">{item.depth ?? "\u2014"}</td>
+                  <td className="py-2 px-2 text-right font-data text-xs tabular-nums text-ink-2">{item.attempts ?? "\u2014"}</td>
+                  <td className="py-2 px-2 text-right font-data text-xs tabular-nums text-ink-2">{item.priority ?? "\u2014"}</td>
+                  <td className="py-2 px-2 text-right font-data text-xs tabular-nums text-ink-2">{item.http_status ?? "\u2014"}</td>
+                  <td className="py-2 px-2 font-data text-xs text-ink-3 truncate max-w-25">
                     {item.content_type ?? "\u2014"}
                   </td>
-                  <td className="py-2 px-2 text-xs text-muted-foreground">
+                  <td className="py-2 px-2 font-data tabular text-xs text-muted-foreground">
                     {new Date(item.updated_at).toLocaleString(undefined, {
                       month: "short",
                       day: "numeric",
@@ -224,7 +224,7 @@ export function CrawlUrlsTab({ projectId, jobId, refreshKey }: CrawlUrlsTabProps
 
       {/* Pagination */}
       <div className="flex items-center justify-between pt-2">
-        <p className="text-xs text-muted-foreground">
+        <p className="font-data tabular text-xs text-muted-foreground">
           Showing {offset + 1}&ndash;{offset + items.length}
         </p>
         <div className="flex items-center gap-2">
